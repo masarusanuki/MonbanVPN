@@ -1,0 +1,33 @@
+[Unit]
+Description=vpngate web proxy (started and stopped by vpngate-core)
+After=vpngate-core.service
+ConditionPathExists=/run/vpngate/proxy/squid.conf
+
+[Service]
+User=squid
+Group=squid
+UMask=0077
+ExecStartPre=/bin/sh -c '[ -d /var/lib/vpngate-proxy/ssl_db ] || exec /usr/lib64/squid/security_file_certgen -c -s /var/lib/vpngate-proxy/ssl_db -M 16MB'
+ExecStart=/usr/sbin/squid --foreground -f /run/vpngate/proxy/squid.conf
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+RuntimeDirectory=vpngate-proxy
+StateDirectory=vpngate-proxy
+StateDirectoryMode=0700
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
