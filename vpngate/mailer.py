@@ -1,0 +1,29 @@
+"""SMTP 送信。平文 SMTP は使わず、証明書も必ず検証する。"""
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
+
+
+def send(conf, to, subject, body):
+    if not conf.get("smtp_host") or not conf.get("smtp_from"):
+        raise RuntimeError("SMTP が未設定です")
+    msg = EmailMessage()
+    msg["From"] = conf["smtp_from"]
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=conf["smtp_from"].rpartition("@")[2])
+    msg.set_content(body)
+    ctx = ssl.create_default_context()
+    host, port = conf["smtp_host"], int(conf["smtp_port"])
+    if conf["smtp_security"] == "tls":
+        client = smtplib.SMTP_SSL(host, port, timeout=15, context=ctx)
+    else:
+        client = smtplib.SMTP(host, port, timeout=15)
+    with client:
+        if conf["smtp_security"] != "tls":
+            client.starttls(context=ctx)
+        if conf.get("smtp_user"):
+            client.login(conf["smtp_user"], conf["smtp_password"])
+        client.send_message(msg)
