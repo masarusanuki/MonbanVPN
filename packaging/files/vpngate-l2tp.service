@@ -8,7 +8,8 @@ Conflicts=xl2tpd.service
 ExecStartPre=/usr/sbin/modprobe l2tp_ppp
 # 遮断ルールが入っていない状態では絶対に起動しない
 ExecStartPre=/usr/sbin/nft list chain inet vpngate forward_vpn
-ExecStart=/usr/sbin/xl2tpd -D -c /run/vpngate/l2tp/xl2tpd.conf -p /run/vpngate/l2tp/xl2tpd.pid -C /run/vpngate/l2tp/control
+# env を挟み、SELinux の追加ポリシーで l2tpd_t に移って /run/vpngate を読めなくなるのを防ぐ
+ExecStart=/usr/bin/env /usr/sbin/xl2tpd -D -c /run/vpngate/l2tp/xl2tpd.conf -p /run/vpngate/l2tp/xl2tpd.pid -C /run/vpngate/l2tp/control
 Restart=always
 RestartSec=3
 ProtectHome=yes
