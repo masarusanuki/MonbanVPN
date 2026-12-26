@@ -1,0 +1,118 @@
+#!/bin/bash
+# vpngate の初期設定。何度実行しても既存の鍵・共通フレーズは上書きしない。
+set -euo pipefail
+umask 077
+[ "$(id -u)" = 0 ] || { echo "root で実行してください"; exit 1; }
+
+ADMIN="" EMAIL="" WAN="" NETS="" FIREWALL=yes
+usage() {
+    cat <<'U'
+使い方: vpngate-setup --admin 名前 --email アドレス [オプション]
+  --wan IF名              既定ルートのインターフェースを自動検出 (省略可)
+  --admin-networks CIDR,… 管理画面に接続できるネットワーク (省略時はサーバーと同じ LAN)
+  --no-firewalld          firewalld を変更しない
+管理者パスワードは対話で入力します (標準入力からも渡せます)。
+U
+    exit 1
+}
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --admin) ADMIN=${2:?}; shift 2;;
+        --email) EMAIL=${2:?}; shift 2;;
+        --wan) WAN=${2:?}; shift 2;;
+        --admin-networks) NETS=${2:?}; shift 2;;
+        --no-firewalld) FIREWALL=no; shift;;
+        *) usage;;
+    esac
+done
+[ -n "$ADMIN" ] && [ -n "$EMAIL" ] || usage
+WAN=${WAN:-$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)}
+[ -n "$WAN" ] || { echo "既定ルートが見つかりません。--wan を指定してください"; exit 1; }
+
+if ! modprobe l2tp_ppp; then
+    echo "カーネルモジュール l2tp_ppp を読み込めません。"
+    echo "  dnf install kernel-modules-extra-$(uname -r) を試すか、更新後のカーネルで再起動してください"
+    exit 1
+fi
+
+grep -qm1 -w aes /proc/cpuinfo || echo "注意: CPU に AES 命令がないため、暗号化で速度が落ちます"
+
+C=/etc/vpngate
+python3 -I - "$C/config.toml" "$WAN" "$NETS" <<'P'
+import ipaddress, json, re, subprocess, sys
+path, wan, nets = sys.argv[1:]
+text = open(path).read()
+if nets:
+    nets = [str(ipaddress.IPv4Network(n.strip())) for n in nets.split(",")]
+elif 'wan_iface = "eth0"' in text and 'admin_networks = ["192.168.0.0/16"]' in text:
+    info = json.loads(subprocess.check_output(["ip", "-j", "-4", "addr", "show", "dev", wan]))
+    # グローバル IP の場合は、外部に公開しないようサーバー自身だけにする
+    nets = [str(n) for a in info[0]["addr_info"]
+            if (n := ipaddress.IPv4Interface(f"{a['local']}/{a['prefixlen']}").network).is_private] or ["127.0.0.0/8"]
+text = re.sub(r'(?m)^wan_iface = .*$', lambda m: f'wan_iface = "{wan}"', text)
+if nets:
+    text = re.sub(r'(?m)^admin_networks = .*$', lambda m: "admin_networks = " + json.dumps(nets), text)
+open(path, "w").write(text)
+P
+chmod 644 $C/config.toml
+
+python3 -I -c 'from vpngate.crypto import Vault; Vault.from_file("/etc/vpngate/master.key")'
+if [ ! -s $C/radius/servers ]; then
+    openssl rand -hex 24 | tr -d '\n' > $C/radius/secret
+    printf '127.0.0.1 %s\n' "$(cat $C/radius/secret)" > $C/radius/servers
+fi
+if [ ! -s $C/tls/admin.crt ]; then
+    ADDR=$(ip -4 -o addr show dev "$WAN" | awk '{split($4,a,"/"); print a[1]; exit}')
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+        -subj "/CN=$(hostname)" -addext "subjectAltName=DNS:$(hostname),IP:$ADDR" \
+        -keyout $C/tls/admin.key -out $C/tls/admin.crt 2>/dev/null
+    chown root:vpngate-admin $C/tls/admin.key; chmod 640 $C/tls/admin.key; chmod 644 $C/tls/admin.crt
+fi
+PSK=/etc/strongswan/swanctl/conf.d/vpngate-secrets.conf
+if [ ! -s $PSK ]; then
+    python3 -I - <<'P'
+from vpngate import config, crypto
+from vpngate.engine import Engine
+class E(Engine):
+    def __init__(self): self.cfg = config.load()
+E().write_psk(crypto.generate_secret(32))
+P
+fi
+
+cat > /etc/sysctl.d/90-vpngate.conf <<'S'
+net.ipv4.ip_forward = 1
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+# 復号したパケットの取りこぼしを防ぐ
+net.core.netdev_max_backlog = 5000
+S
+sysctl -q -p /etc/sysctl.d/90-vpngate.conf
+
+PORT=$(python3 -I -c 'from vpngate import config; print(config.load().admin_port)')
+if [ $FIREWALL = yes ] && systemctl -q is-active firewalld; then
+    # VPN 側インターフェースは firewalld では素通しにし、vpngate の nftables が既定拒否で制御する
+    firewall-cmd --permanent --get-zones | grep -qw vpngate || firewall-cmd -q --permanent --new-zone=vpngate
+    firewall-cmd -q --permanent --zone=vpngate --set-target=ACCEPT
+    [ "${WAN#ppp}" != "$WAN" ] || firewall-cmd -q --permanent --zone=vpngate --add-interface=ppp+
+    Z=$(firewall-cmd --get-zone-of-interface="$WAN" 2>/dev/null || firewall-cmd --get-default-zone)
+    for p in 500/udp 4500/udp 1701/udp "$PORT/tcp"; do firewall-cmd -q --permanent --zone="$Z" --add-port="$p"; done
+    firewall-cmd -q --permanent --zone="$Z" --add-protocol=esp
+    firewall-cmd -q --reload
+fi
+
+systemctl daemon-reload
+systemctl enable -q strongswan vpngate-core vpngate-l2tp vpngate-portal vpngate-portal-tls vpngate-admin
+systemctl restart strongswan vpngate-core
+systemctl restart vpngate-l2tp vpngate-portal vpngate-portal-tls vpngate-admin
+vpngate-ctl admin-set "$ADMIN" "$EMAIL"
+
+cat <<M
+
+初期設定が終わりました。
+  管理画面: https://$(ip -4 -o addr show dev "$WAN" | awk '{split($4,a,"/"); print a[1]; exit}'):$PORT/
+  メール設定前の最初のログインコードは、次のコマンドで発行します:
+    vpngate-ctl admin-code $ADMIN
+  ログイン後、「アドレス」でサーバーアドレス、「設定」でメール送信を設定してください。
+M

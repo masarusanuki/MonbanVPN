@@ -1,0 +1,82 @@
+Name:           vpngate
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        L2TP/IPsec remote access VPN with e-mail MFA and a web console
+License:        Proprietary
+URL:            https://github.com/masarusanuki/ipsec_vpn
+Source0:        %{name}-%{version}.tar.gz
+BuildArch:      noarch
+BuildRequires:  python3-devel systemd-rpm-macros
+Requires:       python3-flask python3-gunicorn python3-argon2-cffi python3-cryptography
+Requires:       strongswan xl2tpd ppp nftables iproute openssl logrotate kmod squid
+Requires:       (kernel-modules-extra if kernel-core)
+%{?systemd_requires}
+
+%description
+Windows / macOS の標準 VPN 機能 (事前共有キーを使う L2TP/IPsec) で接続できる
+リモートアクセス VPN。ユーザーごとのメール多要素認証、IP アドレスの自動割り当て、
+改ざん検知つき監査ログを Web 画面で管理する。
+
+%prep
+%autosetup
+
+%build
+
+%install
+install -d %{buildroot}%{python3_sitelib}
+cp -r vpngate %{buildroot}%{python3_sitelib}/
+cd packaging/files
+install -Dpm644 config.toml %{buildroot}%{_sysconfdir}/vpngate/config.toml
+install -d -m755 %{buildroot}%{_sysconfdir}/vpngate/tls
+install -d -m700 %{buildroot}%{_sysconfdir}/vpngate/radius
+install -pm600 radiusclient.conf %{buildroot}%{_sysconfdir}/vpngate/radius/radiusclient.conf
+install -pm600 radius-dictionary %{buildroot}%{_sysconfdir}/vpngate/radius/dictionary
+install -m600 /dev/null %{buildroot}%{_sysconfdir}/vpngate/radius/port-id-map
+install -Dpm600 strongswan-vpngate.conf %{buildroot}%{_sysconfdir}/strongswan/swanctl/conf.d/vpngate.conf
+install -Dpm644 charon-vpngate.conf %{buildroot}%{_sysconfdir}/strongswan/strongswan.d/vpngate.conf
+install -Dpm755 ip-up %{buildroot}%{_libexecdir}/vpngate/ip-up
+install -Dpm755 ip-down %{buildroot}%{_libexecdir}/vpngate/ip-down
+install -Dpm755 vpngate-ctl %{buildroot}%{_sbindir}/vpngate-ctl
+install -Dpm755 vpngate-setup %{buildroot}%{_sbindir}/vpngate-setup
+install -Dpm644 gunicorn-admin.py %{buildroot}%{_datadir}/vpngate/gunicorn-admin.py
+install -Dpm644 vpngate.sysusers %{buildroot}%{_sysusersdir}/vpngate.conf
+install -Dpm644 vpngate.logrotate %{buildroot}%{_sysconfdir}/logrotate.d/vpngate
+install -d -m750 %{buildroot}%{_sysconfdir}/vpngate/proxy
+for u in core l2tp portal portal-tls admin proxy; do
+  install -Dpm644 vpngate-$u.service %{buildroot}%{_unitdir}/vpngate-$u.service
+done
+
+%post
+%systemd_post vpngate-core.service vpngate-l2tp.service vpngate-portal.service vpngate-portal-tls.service vpngate-admin.service
+[ $1 -gt 1 ] || echo "続けて vpngate-setup --admin 名前 --email アドレス を実行してください"
+
+%preun
+%systemd_preun vpngate-proxy.service vpngate-l2tp.service vpngate-admin.service vpngate-portal-tls.service vpngate-portal.service vpngate-core.service
+
+%postun
+%systemd_postun_with_restart vpngate-core.service vpngate-portal.service vpngate-portal-tls.service vpngate-admin.service
+# 遮断ルールは、L2TP が確実に止まる完全削除のときだけ消す
+[ $1 -gt 0 ] || nft delete table inet vpngate 2>/dev/null || :
+
+%files
+%doc README.md
+%{python3_sitelib}/vpngate
+%dir %{_sysconfdir}/vpngate
+%dir %{_sysconfdir}/vpngate/tls
+%dir %attr(750,root,squid) %{_sysconfdir}/vpngate/proxy
+%dir %attr(700,root,root) %{_sysconfdir}/vpngate/radius
+%config(noreplace) %{_sysconfdir}/vpngate/config.toml
+%config(noreplace) %{_sysconfdir}/vpngate/radius/*
+%config(noreplace) %{_sysconfdir}/strongswan/swanctl/conf.d/vpngate.conf
+%config(noreplace) %{_sysconfdir}/strongswan/strongswan.d/vpngate.conf
+%config(noreplace) %{_sysconfdir}/logrotate.d/vpngate
+%{_libexecdir}/vpngate
+%{_sbindir}/vpngate-ctl
+%{_sbindir}/vpngate-setup
+%{_datadir}/vpngate
+%{_sysusersdir}/vpngate.conf
+%{_unitdir}/vpngate-*.service
+
+%changelog
+* Sat Dec 26 2026 vpngate developers <noreply@github.com> - 0.1.0-1
+- 最初のリリース
