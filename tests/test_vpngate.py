@@ -805,6 +805,16 @@ class Busy(Base):
         # 最初の照会より後に頼んだ 19 人は、2 回目の結果を共有する
         self.assertEqual((sorted(out), len(calls)), ([1] + [2] * 19, 2))
 
+    def test_shared_lookup_gathers(self):
+        calls = []
+        shared = origin.Shared(lambda: calls.append(1), gather=0.3)
+        threads = [threading.Thread(target=shared) for _ in range(20)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(calls), 1)
+
     def test_find_peer(self):
         text = "".join(f"Tunnel {t}, encap UDP\n  From 203.0.113.1 to 203.0.113.{t}\n  Peer tunnel 9\n"
                        f"  UDP source / dest ports: 1701/{p}\n" for t, p in ((12, 23799), (1, 1701)))

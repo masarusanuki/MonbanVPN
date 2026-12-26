@@ -132,6 +132,8 @@ Found by making real IPsec connections in a throwaway VM. Except for no. 1, unit
 10. **ルーターの内側でグローバル IP の端末だけ接続できない / Clients with a global IP could not connect behind the router** — xl2tpd の返事の送信元がサーバーの社内 IP になり、IPsec の対象から外れていた。待ち受ける IP を指定した。 / xl2tpd answered from the server's private address, outside the IPsec policy. It now listens on the global IP explicitly.
 11. **グローバル IP の設定が、直前まで接続していた端末に効かない / The global IP setting did not apply to clients that had just been connected** — 古い接続追跡が残り、以前の変換を使い続けていた。設定を変えたときに消すようにした。 / Stale connection-tracking entries kept the old translation. They are now cleared when the setting changes.
 12. **100 人の一斉接続で約 25 人が失敗 / About 25 of 100 simultaneous sign-ins failed** — 接続元を調べる外部コマンドが人数分起動し、認証の応答が時間切れになっていた。待っている全員で 1 回の結果を共有し、接続時に動くプログラムも軽くした。修正後は 100 人全員が接続できた。 / One external command per user was started to look up the origin, so sign-ins timed out. Waiting users now share one lookup and the per-connection hook is lighter. All 100 connect after the fix.
+13. **接続追跡が数万件あると再接続が遅れる / Reconnecting was slow with tens of thousands of tracked flows** — 接続元の詳細を調べる処理が表を何度も読み、認証を遅らせていた。数秒分をまとめて 1 回だけ、別のプロセスで読むようにした。 / Collecting origin details kept re-reading the whole table and delayed sign-ins. Requests are now gathered for a few seconds and the table is filtered once in a separate process.
+14. **正しいパケットを捨てていた / Valid packets were dropped** — 並行処理で順序が入れ替わると、IPsec の再送検査が狭すぎて捨てていた。検査の幅を 32 から 1024 に広げ、L2TP の受信バッファーも大きくした。 / Parallel processing reorders packets beyond the default IPsec replay window. It was widened from 32 to 1024, and the L2TP receive buffer was enlarged.
 
 ### 未検証 / Not verified
 

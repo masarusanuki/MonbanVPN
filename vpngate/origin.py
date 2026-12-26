@@ -10,17 +10,18 @@ class Shared:
     """重い照会の結果を、同時に待っている全員で使う。
 
     100 人が一斉に接続しても、照会は人数分ではなく数回で済む。自分が頼むより前に始まった照会の結果は、
-    自分の接続を含まないかもしれないので使わない。
+    自分の接続を含まないかもしれないので使わない。gather 秒だけ待つと、その間に来た人の分も 1 回にまとまる。
     """
 
-    def __init__(self, func):
-        self.func, self.lock, self.began, self.value = func, threading.Lock(), 0, None
+    def __init__(self, func, gather=0):
+        self.func, self.gather, self.lock, self.began, self.value = func, gather, threading.Lock(), 0, None
 
     def __call__(self):
         asked = time.monotonic()
         with self.lock:
             if self.began < asked:
                 self.began = 0          # 失敗したら次の人がやり直す
+                time.sleep(self.gather)
                 began = time.monotonic()
                 self.value = self.func()
                 self.began = began
@@ -37,9 +38,8 @@ def _read(path):
 
 
 def _flows():
-    """接続追跡のうち L2TP の行だけ。表は数万件になり得るので、全体は持たない。"""
-    with open("/proc/net/nf_conntrack") as f:
-        return [line for line in f if " sport=1701 " in line]
+    """接続追跡のうち L2TP の行だけ。表は数万件になり得るので、認証を妨げないよう別のプロセスで絞り込む。"""
+    return _run("sed", "-n", "/ sport=1701 /p", "/proc/net/nf_conntrack").splitlines()
 
 
 def find_tunnel(text, ifname):
@@ -72,7 +72,7 @@ def find_peer(text, tunnel):
 
 
 tunnels = Shared(lambda: (_read("/proc/net/pppol2tp"), _run("ip", "l2tp", "show", "tunnel")))
-associations = Shared(lambda: (_flows(), _run("swanctl", "--list-sas", "--raw")))
+associations = Shared(lambda: (_flows(), _run("swanctl", "--list-sas", "--raw")), gather=3)
 
 
 def peer(ifname):
