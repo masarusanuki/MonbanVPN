@@ -17,6 +17,12 @@
 <label for="k">新しい共通フレーズ</label><input id="k" name="psk" autocomplete="off"><p class="hint">変更するときに使います。空欄なら強いものを自動生成します。変更すると、全員の端末で設定し直しが必要です。</p><label class="check"><input type="checkbox" name="legacy"> 既存の VPN と同じフレーズを引き継ぐ</label><p class="hint">短いフレーズも登録できます。利用者の設定を変えずに移行するためのもので、弱くなります。移行後に長いものへ変えることを勧めます。</p>
 <label for="kp">あなたの管理者パスワード</label><input id="kp" type="password" name="password" autocomplete="current-password" required>
 <button>今のフレーズを表示</button> <button class="danger" formaction="/settings/psk/rotate">フレーズを変更</button></form>
+<h2>バックアップ</h2><form method="post" class="panel" action="/settings/backup"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<p>設定、利用者、鍵、証明書、接続履歴、監査ログを、暗号化した 1 つのファイルで保存します。通信記録と Web 記録は含みません。</p>
+<label for="b1">バックアップのパスフレーズ</label><input id="b1" type="password" name="passphrase" autocomplete="new-password" minlength="12" required><p class="hint">12 文字以上。復元に必要です。忘れるとバックアップは使えません。</p>
+<label for="b2">もう一度入力</label><input id="b2" type="password" name="passphrase2" autocomplete="new-password" minlength="12" required>
+<label for="b3">あなたの管理者パスワード</label><input id="b3" type="password" name="password" autocomplete="current-password" required>
+<button>バックアップを保存</button><p class="hint">復元は、サーバーで <code>sudo vpngate-ctl restore ファイル名</code> を実行します。</p></form>
 <h2>あなたのパスワード</h2><form method="post" class="panel" action="/settings/admin-password"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label for="o">今のパスワード</label><input id="o" type="password" name="password" autocomplete="current-password" required>
 <label for="n1">新しいパスワード</label><input id="n1" type="password" name="new_password" autocomplete="new-password" minlength="12" required>

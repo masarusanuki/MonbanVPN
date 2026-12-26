@@ -65,6 +65,13 @@ done
 %systemd_postun_with_restart vpngate-core.service vpngate-portal.service vpngate-admin.service
 # 遮断ルールは、L2TP が確実に止まる完全削除のときだけ消す
 [ $1 -gt 0 ] || nft delete table inet vpngate 2>/dev/null || :
+# 転送を許したまま、全て通す ppp+ のゾーンを残さない
+if [ $1 -eq 0 ]; then
+    rm -f %{_sysconfdir}/sysctl.d/90-vpngate.conf
+    if firewall-cmd -q --state 2>/dev/null && firewall-cmd -q --permanent --delete-zone=vpngate 2>/dev/null; then
+        firewall-cmd -q --reload || :
+    fi
+fi
 # 実行時に Python が作ったキャッシュを残さない
 [ $1 -gt 0 ] || rm -rf %{_datadir}/vpngate
 
@@ -88,8 +95,8 @@ done
 
 %changelog
 * Sun Dec 27 2026 vpngate developers <noreply@github.com> - 0.2.0-1
-- パッケージ名を vpngate_secure に変更。複数端末の同時接続と、端末ごとの記録に対応
-- 詳しくは CHANGELOG.md / Renamed; several devices per account; per-device records
+- パッケージ名を vpngate_secure に変更。複数端末の同時接続、端末ごとの記録、バックアップに対応。セキュリティの修正
+- 詳しくは CHANGELOG.md / Renamed; several devices per account; per-device records; backups; security fixes
 
 * Sat Dec 26 2026 vpngate developers <noreply@github.com> - 0.1.0-1
 - 最初のリリース

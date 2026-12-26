@@ -19,10 +19,10 @@ log = logging.getLogger("vpngate.audit")
 WARNING = {"vpn.auth_failed", "vpn.locked", "vpn.rejected", "mfa.failed", "mfa.mail_failed",
            "mfa.mail_limited", "admin.login_failed", "admin.locked", "admin.code_failed",
            "admin.confirm_failed", "admin.mail_failed", "admin.mail_limited", "firewall.restored", "log.pruned", "log.forward_dropped",
-           "traffic.lost", "user.mail_failed"}
+           "traffic.lost", "user.mail_failed", "log.base_sealed", "psk.load_failed", "proxy.apply_failed"}
 NOTICE = {"psk.viewed", "psk.rotated", "settings.updated", "network.updated", "user.created",
           "user.deleted", "user.updated", "user.password_reset", "admin.set", "admin.deleted", "admin.updated",
-          "admin.password_changed", "admin.bypass_issued", "admin.bypass_used", "log.exported", "proxy.updated", "vpn.lease_lost",
+          "admin.password_changed", "backup.created", "admin.bypass_issued", "admin.bypass_used", "log.exported", "proxy.updated", "vpn.lease_lost",
           "access.updated", "access.reset"}
 
 
@@ -79,7 +79,7 @@ class Forwarder:
                         data = str(len(data)).encode() + b" " + data        # RFC 6587
                     conn.sendall(data)
                     break
-                except OSError as e:
+                except Exception as e:      # 不正なホスト名は UnicodeError になる。スレッドを止めない
                     log.warning("syslog 転送に失敗、再試行します: %s", e)
                     if conn:
                         conn.close()
@@ -92,6 +92,10 @@ class Audit:
         self.db, self.lock, self.clock, self.path = db, lock, clock, path
         self.key = hmac.digest(key, b"vpngate audit chain", "sha256")
         self.forwarder = Forwarder()
+        base = db.execute("SELECT mac FROM audit_base WHERE mac LIKE '%.legacy'").fetchone()
+        if base:
+            self._seal_base(base["mac"].removesuffix(".legacy"))
+            self.write("log.base_sealed", "system")
 
     def _mac(self, prev, ts, kind, actor, remote, detail):
         text = json.dumps([prev, repr(ts), kind, actor, remote, detail], ensure_ascii=False)
@@ -100,10 +104,15 @@ class Audit:
     def _head_mac(self, last_id, mac):
         return hmac.digest(self.key, f"head:{last_id}:{mac}".encode(), "sha256").hex()
 
+    def _base_mac(self, mac):
+        return hmac.digest(self.key, f"base:{mac}".encode(), "sha256").hex()
+
+    def _seal_base(self, mac):
+        self.db.execute("REPLACE INTO audit_base VALUES(1,?)", (mac + "." + self._base_mac(mac),))
+
     def write(self, kind, actor="", remote="", **detail):
         # ログ行の偽造 (改行の挿入など) を防ぐ
-        actor, remote = (re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", "?", str(v))[:200]
-                         for v in (actor, remote))
+        actor, remote = ("".join(c if c.isprintable() else "?" for c in str(v))[:200] for v in (actor, remote))
         text = json.dumps(detail, ensure_ascii=False) if detail else ""
         if len(text) > 8000:                # JSON として壊さずに切り詰める
             text = json.dumps({"truncated": text[:4000]}, ensure_ascii=False)
@@ -142,13 +151,15 @@ class Audit:
             for r in self.db.execute("SELECT * FROM events ORDER BY id"):
                 if prev is None:        # 保持期限で削除した直後の先頭は、直前の MAC を保存してある
                     base = self.db.execute("SELECT mac FROM audit_base").fetchone()
-                    prev = base["mac"] if base else ""
+                    prev, _, seal = base["mac"].partition(".") if base else ("", "", "")
+                    if base and not hmac.compare_digest(seal, self._base_mac(prev)):
+                        return {"ok": False, "count": count, "bad_id": r["id"]}
                 if self._mac(prev, r["ts"], r["kind"], r["actor"], r["remote"], r["detail"]) != r["mac"]:
                     return {"ok": False, "count": count, "bad_id": r["id"]}
                 prev, last, count = r["mac"], r["id"], count + 1
             head = self.db.execute("SELECT * FROM audit_head").fetchone()
-            if (head is None) != (count == 0) or (head and (
-                    head["last"] != last or head["mac"] != self._head_mac(last, prev))):
+            # 起動のたびに必ず 1 件書くので、空なら消されている
+            if head is None or not count or head["last"] != last or head["mac"] != self._head_mac(last, prev):
                 return {"ok": False, "count": count, "bad_id": last + 1}
             return {"ok": True, "count": count, "bad_id": None}
 
@@ -161,7 +172,7 @@ class Audit:
             self.db.execute("BEGIN")
             try:
                 n = self.db.execute("DELETE FROM events WHERE id<=?", (row["id"],)).rowcount
-                self.db.execute("REPLACE INTO audit_base VALUES(1,?)", (row["mac"],))
+                self._seal_base(row["mac"])
                 self.db.execute("COMMIT")
             except BaseException:
                 self.db.execute("ROLLBACK")

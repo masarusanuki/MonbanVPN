@@ -71,8 +71,13 @@ class Names:
         """mark を調べ終わる前の見込み。直前の 1 分に同じ IP から来て、まだどの接続とも
         結び付いていない端末が 1 台だけなら、その名前。"""
         with self.lock:
-            names = {name for ip, name, ts in self.seen.values() if ip == remote and ts > self.clock() - 60}
-        return names.pop() if len(names) == 1 else ""
+            found = [mark for mark, (ip, _, ts) in self.seen.items() if ip == remote and ts > self.clock() - 60]
+            if len({self.seen[mark][1] for mark in found}) != 1:
+                return ""
+            name = self.seen[found[0]][1]
+            for mark in found:          # 数秒以内に来る次の端末の候補から外す。違っていれば by_mark が直す
+                self.seen[mark] = remote, name, 0
+            return name
 
 
 def label(info, remote=""):

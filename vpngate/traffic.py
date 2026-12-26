@@ -7,6 +7,7 @@ import errno
 import ipaddress
 import logging
 import os
+import shutil
 import socket
 import sqlite3
 import struct
@@ -17,6 +18,9 @@ log = logging.getLogger("vpngate.traffic")
 
 GROUP = 30320
 SNAPLEN = 96            # IP ヘッダー (最大 60) とポート番号に足りる長さ
+MANY = 1000             # 1 人が 1 分に残せる宛先の種類。超えた分は OTHERS の行に回数だけを足す
+OTHERS = "(その他)"
+MIN_FREE = 200 << 20    # ディスクの空きがこれを下回ったら、監査ログのために記録を止める
 RULE = f"log group {GROUP} snaplen {SNAPLEN} queue-threshold 50"
 
 PROTOCOLS = {1: "ICMP", 2: "IGMP", 6: "TCP", 17: "UDP", 47: "GRE", 50: "ESP", 51: "AH", 132: "SCTP"}
@@ -121,6 +125,10 @@ def add_device(db, table):
         db.execute(f"ALTER TABLE {table} ADD COLUMN device TEXT NOT NULL DEFAULT ''")
 
 
+def has_room(path):
+    return path == ":memory:" or shutil.disk_usage(os.path.dirname(path)).free > MIN_FREE
+
+
 class TrafficLog:
     def __init__(self, path, who, clock=time.time):
         if path != ":memory:":
@@ -137,6 +145,7 @@ class TrafficLog:
             CREATE INDEX IF NOT EXISTS traffic_dst ON traffic(dst, ts);""")
         add_device(self.db, "traffic")
         self.lock, self.who, self.clock, self.buffer, self.lost = threading.Lock(), who, clock, {}, 0
+        self.path, self.kinds = path, {}        # kinds: ユーザー -> [1 分の始まり, 宛先の種類の数]
         self.recent = {}        # 直近 1 分に書いた行: 宛先など -> (id, 時刻)
         # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
         self.reader, self.read_lock = self.db, self.lock
@@ -152,7 +161,17 @@ class TrafficLog:
 
     def add_flow(self, ts, ip, dst, proto, port):
         with self.lock:                 # 数秒以内の同じ宛先への通信は 1 行にまとめ、回数を数える
-            self.buffer.setdefault((*self.who(ip), ip, dst, proto, port), [ts, 0])[1] += 1
+            who = self.who(ip)
+            key = (*who, ip, dst, proto, port)
+            if key not in self.buffer and key not in self.recent:
+                now = self.clock()
+                kinds = self.kinds.get(who[0])
+                if not kinds or now >= kinds[0] + 60:
+                    kinds = self.kinds[who[0]] = [now, 0]
+                kinds[1] += 1
+                if kinds[1] > MANY:
+                    key = (*who, ip, OTHERS, proto, None)
+            self.buffer.setdefault(key, [ts, 0])[1] += 1
 
     def flush(self):
         """数秒ごとに書く。同じ宛先への通信は 1 分間は同じ行に足し、行数を抑える。"""
@@ -160,17 +179,26 @@ class TrafficLog:
             rows, self.buffer = self.buffer, {}
             if not rows:
                 return
+            if not has_room(self.path):
+                self.lost += len(rows)
+                return
             old = self.clock() - 60
             self.recent = {k: v for k, v in self.recent.items() if v[1] > old}
             self.db.execute("BEGIN")
-            for key, (ts, count) in rows.items():
-                if key in self.recent:
-                    self.db.execute("UPDATE traffic SET count=count+? WHERE id=?", (count, self.recent[key][0]))
-                else:
-                    self.recent[key] = (self.db.execute(
-                        "INSERT INTO traffic(ts,user,device,ip,dst,proto,port,count) VALUES(?,?,?,?,?,?,?,?)",
-                        (ts, *key, count)).lastrowid, ts)
-            self.db.execute("COMMIT")
+            try:
+                for key, (ts, count) in rows.items():
+                    if key in self.recent:
+                        self.db.execute("UPDATE traffic SET count=count+? WHERE id=?", (count, self.recent[key][0]))
+                    else:
+                        self.recent[key] = (self.db.execute(
+                            "INSERT INTO traffic(ts,user,device,ip,dst,proto,port,count) VALUES(?,?,?,?,?,?,?,?)",
+                            (ts, *key, count)).lastrowid, ts)
+                self.db.execute("COMMIT")
+            except sqlite3.Error as e:      # 書けなくても、接続の時間切れなどの定期処理は続ける
+                log.error("記録を書けません: %s", e)
+                self.lost, self.recent = self.lost + len(rows), {}
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
 
     def rename(self, user, ip, since, device):
         """端末名は接続の数秒後に確定することがある。それまでに書いた分を直す。"""

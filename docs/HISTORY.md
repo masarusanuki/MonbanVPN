@@ -39,6 +39,9 @@ The initial commits were split by component after the first version was complete
 | 24 | ログを端末ごとに保存する | Keep logs per device |
 | 25 | 版を管理し、変更履歴を日本語と英語で書く | Manage versions, with a changelog in Japanese and English |
 | 26 | RPM の名前を、ほかで使われていないものにする | Use an RPM name that is not already in use |
+| 27 | バックアップを取れるようにする | Provide backups |
+| 28 | 見つかった問題や開発の記録を Issues にも載せる | Post findings and development history to Issues too |
+| 29 | 共通フレーズをユーザーごとに変えられるようにする (方式上できず、見送り) | Let the shared phrase differ per user (declined: not possible with this protocol) |
 
 ### 主な判断 / Key decisions
 
@@ -138,6 +141,16 @@ The initial commits were split by component after the first version was complete
 - 同じ接続元で許す失敗の合計を 30 回から 100 回に増やした。同じ拠点の数人の設定ミスで、全員が締め出されるのを防ぐ。ユーザーごとの上限 (5 回) は変えていない。
 - The failure limit per origin address went from 30 to 100, so a few misconfigured devices do not lock out a whole office. The per-user limit of 5 is unchanged.
 
+**共通フレーズはユーザーごとに分けられない / The shared phrase cannot differ per user**
+- 要望を受けて検証したが、できなかった。標準機能の L2TP/IPsec (IKEv1 の main mode) では、サーバーが共通フレーズを選ぶ時点で分かるのは相手の IP アドレスだけで、ユーザー名はまだ届いていない (RFC 2409 の 5.4 節)。2 つ登録すると、片方しか使えないことを VM で確かめた。
+- Requested and tested, but not possible. With the built-in L2TP/IPsec clients (IKEv1 main mode), the server must pick the phrase knowing only the peer's IP address; the user name arrives later (RFC 2409, section 5.4). In the VM, with two phrases registered, only one of them worked.
+- 個人を見分けるのは、ユーザーごとのパスワードと確認コードの役目とする。共通フレーズは、全員分を管理画面から変更できる。
+- Individuals are told apart by their own password and e-mail code. The phrase can be changed for everyone from the console.
+
+**バックアップは暗号化した 1 つのファイル / Backups are one encrypted file**
+- 鍵とパスワード情報が入るため、パスフレーズ (scrypt) と AES-256-GCM で暗号化しないと作れないようにした。復元の前の状態は別の場所に残す。通信記録と Web 記録は大きくなるので含めない。
+- They hold keys and password data, so they are always encrypted with a passphrase (scrypt) and AES-256-GCM. The state before a restore is kept aside. Traffic and web records can be large and are not included.
+
 ### 検証で見つけて直した不具合 / Defects found by testing and fixed
 
 使い捨ての VM で実際に IPsec 接続を行って見つけたものです。1 を除き、単体テストでは見つかりませんでした。
@@ -157,6 +170,39 @@ Found by making real IPsec connections in a throwaway VM. Except for no. 1, unit
 12. **100 人の一斉接続で約 25 人が失敗 / About 25 of 100 simultaneous sign-ins failed** — 接続元を調べる外部コマンドが人数分起動し、認証の応答が時間切れになっていた。待っている全員で 1 回の結果を共有し、接続時に動くプログラムも軽くした。修正後は 100 人全員が接続できた。 / One external command per user was started to look up the origin, so sign-ins timed out. Waiting users now share one lookup and the per-connection hook is lighter. All 100 connect after the fix.
 13. **接続追跡が数万件あると再接続が遅れる / Reconnecting was slow with tens of thousands of tracked flows** — 接続元の詳細を調べる処理が表を何度も読み、認証を遅らせていた。数秒分をまとめて 1 回だけ、別のプロセスで読むようにした。 / Collecting origin details kept re-reading the whole table and delayed sign-ins. Requests are now gathered for a few seconds and the table is filtered once in a separate process.
 14. **正しいパケットを捨てていた / Valid packets were dropped** — 並行処理で順序が入れ替わると、IPsec の再送検査が狭すぎて捨てていた。検査の幅を 32 から 1024 に広げ、L2TP の受信バッファーも大きくした。 / Parallel processing reorders packets beyond the default IPsec replay window. It was widened from 32 to 1024, and the L2TP receive buffer was enlarged.
+
+### 公開前の安全性の点検 / Security review before 0.2.0
+
+3 つの AI エージェントが、管理画面、認証とセッション、ネットワークとパッケージを分担して調べた。見つかったものは次のとおりで、全て 0.2.0 で直し、同じ問題が戻らないよう試験を加えた。
+Three AI agents reviewed the console, authentication and sessions, and networking and packaging. Everything listed here is fixed in 0.2.0, with tests to keep it fixed.
+
+1. **[重大] 少数の接続で認証ページと管理画面を止められる / [High] A few idle connections could block the sign-in page and the console** — 送信を終えない接続を 16 本開くと、ほかの人がページを開けなくなった。1 つの IP アドレスから開ける接続の数を制限し、15 秒で受信を終えない接続を切るようにした。 / Sixteen connections that never finished sending kept everyone else out. Connections per address are now capped and requests must arrive within 15 seconds.
+2. **[重大] 認証前の DNS への接続で、全員の接続処理を止められる / [High] Slow DNS connections before MFA could stop sign-ins for everyone** — ゆっくり送り続ける TCP 接続が core のスレッドを使い尽くした。全体の時間 (5 秒)、同時に処理する数、1 台あたりの数に上限を付けた。 / Slow TCP connections used up threads in core. There is now a total time limit of 5 seconds and caps overall and per device.
+3. **[重大] VPN 利用者が、ほかの人の IPsec の接続を横取りできる / [High] A VPN user could divert another user's IPsec connection** — アドレス変換が送信元ポート 500 と 4500 をそのまま使ったため、ほかの人からサーバーへの通信が「返事」とみなされ、攻撃者へ転送された。変換に使うポートを 16384 以上に限り、VPN の中からの ESP を止めた。 / Address translation kept source ports 500 and 4500, so another user's packets to the server were treated as replies and forwarded to the attacker. Translation now uses ports from 16384 up, and ESP from inside the VPN is dropped.
+4. **[重大] プロキシの管理用の照会から、ほかの人が開いている URL が見える / [High] The proxy's management page exposed URLs other users were opening** — プロキシを有効にしたときだけの問題。URL の「?」以降も見えた。管理用の照会を全て断るようにした。 / Only when the proxy was on. It showed even the part after "?". All management requests are now refused.
+5. **[中] ログイン中の管理画面を乗っ取られると、利用者を自由に変えられる / [Medium] A hijacked console session could change users freely** — 利用者の追加、変更、パスワード再設定、ロック解除、削除のときに、管理者パスワードを確かめるようにした。通知先にもメールで知らせる。 / Adding, changing, unlocking or deleting users and resetting their passwords now asks for the administrator's password, and additions, changes, resets and deletions are reported by e-mail.
+6. **[中] パスワードだけを知る人が、本人の認証済みの接続を切れる / [Medium] Someone with only the password could disconnect the user's verified sessions** — 確認コードの入力が済むまで、認証済みの接続を切らないようにした。 / Verified sessions are no longer dropped until the new connection has passed the code check.
+7. **[中] 1 つのアカウントで、割り当てるアドレスを使い切れる / [Medium] One account could use up the address pool** — 接続を途中でやめることを繰り返すと、アドレスが仮押さえされ続けた。1 人が仮押さえできる数を、使える端末の数までにした。 / Repeatedly abandoning a connection kept addresses reserved. Reservations are now limited to the user's device limit.
+8. **[中] LAN の DHCP を使う設定で、同じ人の 2 台が同時に接続すると両方切れる / [Medium] With LAN DHCP, two devices of one user connecting together were both dropped** — 2 台が同じアドレスを受け取っていた。接続の途中の端末も数えて、別のアドレスを取るようにした。 / Both received the same address. Devices still connecting are now counted, so each gets its own.
+9. **[中] 攻撃者が決めた文章が、確認コードのメールに載る / [Medium] Text chosen by an attacker appeared in code e-mails** — 端末名に URL や文章を入れられた。英数字、ハイフン、下線だけの 32 文字までの名前に限って載せ、それ以外は「不明」と書くようにした。警告メールの名前も同じように確かめる。 / A device name could carry a URL or a message. Mails now show only names of up to 32 letters, digits, hyphens and underscores, and say "unknown" otherwise. Names in alerts are checked too.
+10. **[中] 記録を際限なく増やして、ディスクを埋められる / [Medium] Records could be grown without limit to fill the disk** — 拒否の記録は 1 分に 1 件へまとめ、件数を残す。通信記録は 1 人 1 分に 1,000 種類の宛先までとし、残りは「(その他)」の行で数える。空きが 200 MB を切ると、監査ログのために通信記録と Web 記録を止める。 / Repeated refusals are merged into one entry per minute with a count. Traffic records keep up to 1,000 distinct destinations per user per minute and count the rest in one row. Below 200 MB of free space, traffic and web records stop so the audit log can continue.
+11. **[中] ディスクがいっぱいになると、利用者を切断できない / [Medium] Users could not be disconnected when the disk was full** — 記録より先に通信を止めるようにした。記録に失敗しても、接続は切れたままになる。 / Traffic is now cut before anything is written, and stays cut even if writing fails.
+12. **[中] サーバーで PPPoE を使うと、認証前の遮断が効かないことがある / [Medium] With PPPoE on the server itself, blocking before MFA could fail** — 端末のインターフェース名が、インターネット側と同じになり得た。`wan_iface` に ppp で始まる名前を使えないようにした。 / A client's interface could take the same name as the Internet side. Interface names starting with ppp are now refused for `wan_iface`.
+13. **[中] Web 画面のプロセスを奪われると、core を止められる / [Medium] A compromised web process could stall core** — Web 画面から core への接続に、時間と同時数の上限を付けた。 / Connections from the web processes to core now have limits on time and number.
+14. **[中] VPN の名前から、Windows 用スクリプトに命令を入れられる / [Medium] The VPN name could inject commands into the Windows script** — PowerShell は曲がった引用符も引用符として扱う。名前に使えないようにし、以前の版で保存した名前も無害にしてから書き込む。 / PowerShell also treats curly quotes as quotes. They are refused in the name, and names saved by older versions are escaped.
+15. **[中] 共通フレーズを知る人が、ほかの人の接続へパケットを送り込める / [Medium] Someone with the shared phrase could inject packets into another user's connection** — カーネルは L2TP の番号だけで利用者を見分けるため、番号を総当たりで当てると、その人の通信として片方向に送れた。IPsec の接続ごとに、新しい番号を試せる回数を 1 分に 6 回程度までにした。 / The kernel identifies users only by L2TP numbers, so guessing them allowed one-way packets in another user's name. Each IPsec connection may now try only about six new numbers a minute.
+16. **[軽] 警告メールを止めたり、記録を残さずに設定を変えたりできる / [Low] Alerts could be silenced and some changes left no record** — 通知先や送信サーバーを変えると、変更前の通知先にも知らせる。省いた通知は後で件数を送る。設定の変更は、反映に失敗しても先に記録する。 / Changing recipients or the mail server now also notifies the previous recipients. Suppressed alerts are summarized later. Changes are logged before they are applied, so failures leave a record.
+17. **[軽] 監査ログの先頭を消しても検査を通る。syslog 転送が止まることがある / [Low] Removing the start of the audit log passed verification; syslog forwarding could stop** — 先頭の位置を鍵つきで封印した。更新後に 1 回だけ「ログの起点を封印」と記録されることがある。不正なホスト名で転送が止まり続ける不具合も直した。 / The starting point is now sealed with a key. After upgrading, one entry may note this. An invalid host name no longer stops forwarding for good.
+18. **[軽] わざと失敗を続けて、ほかの人を締め出せる / [Low] Deliberate failures could lock other people out** — 過去 30 日に認証を終えた接続元からは、よそでの失敗があっても接続できるようにした。作業中の管理者も、外からの失敗では止まらない。初めての接続元からは、引き続き 15 分間制限される。 / Users can still connect from places where they signed in within the last 30 days, and a working administrator is not blocked by outside failures. New places are still blocked for 15 minutes.
+19. **[軽] パスワードを変えても、接続の途中だった人は入れる / [Low] A sign-in in progress survived a password reset** — 利用者の変更や削除のときに、接続の途中のものも取り消すようにした。 / Changing or deleting a user now also cancels connections being set up.
+20. **[軽] 切断した人のアドレスが、すぐ別の人に割り当てられる / [Low] A freed address was given to someone else at once** — 前の人あての通信が届くおそれがあった。別の人には、2 時間は後回しにする。 / Packets meant for the previous user might have reached the next one. Such addresses are now used last for two hours.
+21. **[軽] 遮断の細かな漏れ (利用者どうしの通信、サーバー内からのプロキシ利用) / [Low] Small gaps in blocking (client-to-client, proxy use from the server itself)** — 利用者どうしの通信を許可しているとき、認証前の端末へ片方向で送れた。サーバーの一般ユーザーが VPN のアドレスを使ってプロキシを使えた。どちらも止めた。 / With client-to-client traffic allowed, packets could be sent one way to devices before MFA. Local users of the server could use the proxy through the VPN address. Both are blocked.
+22. **[軽] パッケージを削除しても、転送とファイアウォールの許可が残る / [Low] Removing the package left forwarding and firewall openings behind** — 削除のときに、転送の設定と vpngate のゾーンも消すようにした。残るものと消し方は、手引きに書いた。 / Removal now also deletes the forwarding settings and the vpngate zone. The guide lists what remains and how to remove it.
+23. **[軽] L2TP のサービスの権限が広い / [Low] The L2TP service had broad privileges** — 使える権限と書き込める場所を、必要なものだけに絞った。 / Its capabilities and writable paths are now limited to what it needs.
+24. **[軽] CSV とログの表示を乱す文字 / [Low] Characters that could disturb CSV files and log displays** — 表計算ソフトが式とみなす全角の記号を無害にし、表示の向きを変える文字などを記録から除いた。8 MB を超える CSV を出力できない不具合も直した。 / Full-width symbols that spreadsheets may treat as formulas are neutralized, and invisible formatting characters are removed from logs. CSV exports over 8 MB now work.
+
+直していないものは、[変更履歴](../CHANGELOG.md)の「既知の問題」に書いた。
+What remains is listed under "Known issues" in the [changelog](../CHANGELOG.md).
 
 ### 未検証 / Not verified
 

@@ -28,6 +28,7 @@ done
 [ -n "$ADMIN" ] && [ -n "$EMAIL" ] || usage
 WAN=${WAN:-$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -1)}
 [ -n "$WAN" ] || { echo "既定ルートが見つかりません。--wan を指定してください"; exit 1; }
+case "$WAN" in ppp*) echo "PPPoE のインターフェース ($WAN) では使えません。PPPoE の終端はルーターで行ってください"; exit 1;; esac
 
 if ! modprobe l2tp_ppp; then
     echo "カーネルモジュール l2tp_ppp を読み込めません。"
@@ -108,7 +109,7 @@ if [ $FIREWALL = yes ] && systemctl -q is-active firewalld; then
     # VPN 側インターフェースは firewalld では素通しにし、vpngate の nftables が既定拒否で制御する
     firewall-cmd --permanent --get-zones | grep -qw vpngate || firewall-cmd -q --permanent --new-zone=vpngate
     firewall-cmd -q --permanent --zone=vpngate --set-target=ACCEPT
-    [ "${WAN#ppp}" != "$WAN" ] || firewall-cmd -q --permanent --zone=vpngate --add-interface=ppp+
+    firewall-cmd -q --permanent --zone=vpngate --add-interface=ppp+
     Z=$(firewall-cmd --get-zone-of-interface="$WAN" 2>/dev/null || firewall-cmd --get-default-zone)
     for p in 500/udp 4500/udp 1701/udp "$PORT/tcp"; do firewall-cmd -q --permanent --zone="$Z" --add-port="$p"; done
     firewall-cmd -q --permanent --zone="$Z" --add-protocol=esp

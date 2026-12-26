@@ -26,6 +26,8 @@ def ui(path, data=None):
 
 def post(path, data):
     csrf = re.search(r'name="csrf" value="([^"]+)"', ui("/login/code") if path == "/login/code" else ui("/network"))
+    if path.startswith("/users"):
+        data = {"admin_password": "Admin-Battery-77"} | data
     return ui(path, data | {"csrf": csrf[1]})
 
 

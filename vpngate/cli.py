@@ -2,10 +2,43 @@
 import argparse
 import getpass
 import os
+import sqlite3
 import sys
+import tempfile
 
 from . import config, rpc
 from .errors import UserError
+
+
+def passphrase(again):
+    """自動実行のときは、標準入力の 1 行目から読む。"""
+    if not sys.stdin.isatty():
+        return sys.stdin.readline().rstrip("\n")
+    text = getpass.getpass("バックアップのパスフレーズ: ")
+    if again and text != getpass.getpass("もう一度: "):
+        sys.exit("一致しません")
+    return text
+
+
+def backup_or_restore(cfg, cmd, path):
+    from . import backup
+    if cmd == "restore":
+        with open(path, "rb") as f:
+            parts = backup.read(f.read(), passphrase(False), cfg)
+        keep, notes = backup.restore(cfg, parts)
+        print(f"復元しました。それまでの状態は {keep} に残しています", *notes, sep="\n")
+        return
+    phrase = passphrase(True)
+    backup.check_passphrase(phrase)
+    with tempfile.TemporaryDirectory(dir=cfg.state_dir) as d:
+        source = sqlite3.connect(f"file:{cfg.state_dir}/{backup.DATABASE}?mode=ro", uri=True)
+        try:
+            blob = backup.create(cfg, backup.snapshot(source, d), phrase)
+        finally:
+            source.close()
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        f.write(blob)
+    print(f"{path} に保存しました ({len(blob) / 1e6:.1f} MB)")
 
 
 def main():
@@ -18,11 +51,15 @@ def main():
                        ("admin-code", "メール不通時のログインコードを発行 (10 分有効)")):
         sub.add_parser(name, help=text).add_argument("name")
     sub.add_parser("access-reset", help="IP アドレスによるアクセス制限を解除 (管理画面を開けなくなったとき)")
+    sub.add_parser("backup", help="暗号化したバックアップを作る").add_argument("file")
+    sub.add_parser("restore", help="バックアップから戻す (接続中の利用者は切断されます)").add_argument("file")
     args = p.parse_args()
     if os.geteuid():
         sys.exit("root で実行してください")
     sock = config.load().run_dir + "/root.sock"
     try:
+        if args.cmd in ("backup", "restore"):
+            return backup_or_restore(config.load(), args.cmd, args.file)
         if args.cmd == "admin-set":
             if sys.stdin.isatty():
                 password = getpass.getpass("新しいパスワード (12 文字以上): ")
@@ -42,8 +79,10 @@ def main():
             print(rpc.call(sock, "admin_code", name=args.name)["code"])
     except UserError as e:
         sys.exit(str(e))
+    except FileExistsError as e:
+        sys.exit(f"同じ名前のファイルがあります: {e.filename}")
     except OSError as e:
-        sys.exit(f"core に接続できません: {e}")
+        sys.exit(f"{e}" if args.cmd in ("backup", "restore") else f"core に接続できません: {e}")
 
 
 if __name__ == "__main__":

@@ -118,6 +118,10 @@ shutdown_lifetime 2 seconds
 logformat vpngate {FORMAT}
 access_log tcp://127.0.0.1:{LOG_PORT} logformat=vpngate on-error=drop
 acl vpn src {net.client_network()}
+acl server src {" ".join(sorted({str(i) for i in (net.gateway_ip, net.lan_ip) if i}))}
+# 他の利用者が開いている URL を見られないよう、管理用の照会は最初に断る
+http_access deny manager
+http_access deny server
 acl local dst 127.0.0.0/8 169.254.0.0/16
 acl step1 at_step SslBump1
 acl step2 at_step SslBump2
@@ -200,7 +204,7 @@ class WebLog:
             CREATE INDEX IF NOT EXISTS web_user ON web(user, ts);""")
         traffic.add_device(self.db, "web")
         self.lock, self.who, self.clock, self.buffer = threading.Lock(), who, clock, []
-        self.on_flow = on_flow
+        self.on_flow, self.path, self.lost = on_flow, path, 0
         # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
         self.reader, self.read_lock = self.db, self.lock
         if path != ":memory:":
@@ -232,16 +236,25 @@ class WebLog:
             ip = m[1] if m else ""
             row = (self.clock(), *self.who(ip), ip, "?", "(解釈できない記録)", line[:1000], 0, 0, 0, 0, "", "", 0)
         with self.lock:
-            self.buffer.append(row)
+            # DB に書けない文字 (単独のサロゲート) で、まとめて書く分を全て失わないようにする
+            self.buffer.append(tuple(v.encode("utf-8", "replace").decode() if isinstance(v, str) else v for v in row))
 
     def flush(self):
         with self.lock:
             rows, self.buffer = self.buffer, []
-            if rows:
+            if rows and not traffic.has_room(self.path):
+                self.lost += len(rows)
+            elif rows:
                 self.db.execute("BEGIN")
-                self.db.executemany("INSERT INTO web(ts,user,device,ip,method,host,url,status,bytes,up,ms,type,action,"
-                                    "decrypted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
-                self.db.execute("COMMIT")
+                try:
+                    self.db.executemany("INSERT INTO web(ts,user,device,ip,method,host,url,status,bytes,up,ms,type,action,"
+                                        "decrypted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                    self.db.execute("COMMIT")
+                except sqlite3.Error as e:
+                    traffic.log.error("記録を書けません: %s", e)
+                    self.lost += len(rows)
+                    if self.db.in_transaction:
+                        self.db.execute("ROLLBACK")
 
     def rename(self, user, ip, since, device):
         self.flush()

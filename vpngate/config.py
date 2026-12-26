@@ -34,6 +34,8 @@ def load(path=None):
     wan, port = raw["wan_iface"], int(raw.get("admin_port", 8443))
     if not re.match(r"^[A-Za-z0-9_.-]{1,15}$", wan):
         raise ValueError("wan_iface が不正です")
+    if re.match(r"^ppp\d*$", wan):          # VPN の端末と見分けられず、認証前の遮断が効かなくなる
+        raise ValueError("wan_iface に ppp で始まる名前は使えません。PPPoE の終端はルーターで行ってください")
     if not 1 <= port <= 65535:
         raise ValueError("admin_port が不正です")
     nets = tuple(ipaddress.IPv4Network(n) for n in raw["admin_networks"])

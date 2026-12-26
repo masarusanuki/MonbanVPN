@@ -27,6 +27,8 @@ See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found i
 - The console shows the version at the bottom of each page.
 - いつも最新版を指すダウンロード用のリンクを用意しました。
 - A download link that always points to the latest version.
+- 設定、利用者、ログを、暗号化した 1 つのファイルにバックアップして、復元できるようにしました。管理画面の「設定」か `vpngate-ctl backup` で作り、`vpngate-ctl restore` で戻します。
+- Settings, users and logs can be backed up to one encrypted file and restored. Create it on the settings page or with `vpngate-ctl backup`, and restore it with `vpngate-ctl restore`.
 - この変更履歴を加えました。
 - Added this changelog.
 
@@ -40,6 +42,77 @@ See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found i
 - The RTX configuration example now covers everything from preparation to rollback.
 - Web プロキシが初期状態でオフであることを、手引きに明記し、試験で確認するようにしました。動作は変わりません。
 - The guides now state that the web proxy is off by default, and a test checks it. Behaviour is unchanged.
+- 利用者の追加、変更、パスワード再設定、ロック解除、削除に、管理者パスワードの入力が必要になりました。
+- Adding, changing, unlocking or deleting users and resetting their passwords now requires the administrator's password.
+- 接続先を 1 分に 1,000 種類より多く使った人の通信記録は、残りを「(その他)」の行にまとめます。
+- When one user contacts more than 1,000 distinct destinations in a minute, the rest are counted in a single "(その他)" (others) row.
+- 英数字、ハイフン、下線以外を含む端末名は、確認コードのメールでは「不明」と表示します。管理画面には元の名前が出ます。
+- Device names with anything other than letters, digits, hyphens and underscores appear as "不明" (unknown) in code e-mails. The console still shows them.
+- `wan_iface` に `ppp0` のような名前は使えなくなりました。PPPoE の終端はルーターで行ってください。
+- `wan_iface` no longer accepts names such as `ppp0`. Terminate PPPoE on the router.
+
+### セキュリティ / Security
+
+公開前の点検で見つけた問題を直しました。0.1.0 を使っている場合は、更新してください。
+Problems found in a review before this release are fixed. If you run 0.1.0, please upgrade.
+
+- [重大] 少数の接続で認証ページと管理画面を止められる
+- [High] A few idle connections could block the sign-in page and the console
+- [重大] 認証前の DNS への接続で、全員の接続処理を止められる
+- [High] Slow DNS connections before MFA could stop sign-ins for everyone
+- [重大] VPN 利用者が、ほかの人の IPsec の接続を横取りできる
+- [High] A VPN user could divert another user's IPsec connection
+- [重大] プロキシの管理用の照会から、ほかの人が開いている URL が見える
+- [High] The proxy's management page exposed URLs other users were opening
+- [中] ログイン中の管理画面を乗っ取られると、利用者を自由に変えられる
+- [Medium] A hijacked console session could change users freely
+- [中] パスワードだけを知る人が、本人の認証済みの接続を切れる
+- [Medium] Someone with only the password could disconnect the user's verified sessions
+- [中] 1 つのアカウントで、割り当てるアドレスを使い切れる
+- [Medium] One account could use up the address pool
+- [中] LAN の DHCP を使う設定で、同じ人の 2 台が同時に接続すると両方切れる
+- [Medium] With LAN DHCP, two devices of one user connecting together were both dropped
+- [中] 攻撃者が決めた文章が、確認コードのメールに載る
+- [Medium] Text chosen by an attacker appeared in code e-mails
+- [中] 記録を際限なく増やして、ディスクを埋められる
+- [Medium] Records could be grown without limit to fill the disk
+- [中] ディスクがいっぱいになると、利用者を切断できない
+- [Medium] Users could not be disconnected when the disk was full
+- [中] サーバーで PPPoE を使うと、認証前の遮断が効かないことがある
+- [Medium] With PPPoE on the server itself, blocking before MFA could fail
+- [中] Web 画面のプロセスを奪われると、core を止められる
+- [Medium] A compromised web process could stall core
+- [中] VPN の名前から、Windows 用スクリプトに命令を入れられる
+- [Medium] The VPN name could inject commands into the Windows script
+- [中] 共通フレーズを知る人が、ほかの人の接続へパケットを送り込める
+- [Medium] Someone with the shared phrase could inject packets into another user's connection
+- [軽] 警告メールを止めたり、記録を残さずに設定を変えたりできる
+- [Low] Alerts could be silenced and some changes left no record
+- [軽] 監査ログの先頭を消しても検査を通る。syslog 転送が止まることがある
+- [Low] Removing the start of the audit log passed verification; syslog forwarding could stop
+- [軽] わざと失敗を続けて、ほかの人を締め出せる
+- [Low] Deliberate failures could lock other people out
+- [軽] パスワードを変えても、接続の途中だった人は入れる
+- [Low] A sign-in in progress survived a password reset
+- [軽] 切断した人のアドレスが、すぐ別の人に割り当てられる
+- [Low] A freed address was given to someone else at once
+- [軽] 遮断の細かな漏れ (利用者どうしの通信、サーバー内からのプロキシ利用)
+- [Low] Small gaps in blocking (client-to-client, proxy use from the server itself)
+- [軽] パッケージを削除しても、転送とファイアウォールの許可が残る
+- [Low] Removing the package left forwarding and firewall openings behind
+- [軽] L2TP のサービスの権限が広い
+- [Low] The L2TP service had broad privileges
+- [軽] CSV とログの表示を乱す文字
+- [Low] Characters that could disturb CSV files and log displays
+
+### 既知の問題 / Known issues
+
+- **サーバーの一般ユーザーが、内部用のポートを先に使える**: 認証ページとプロキシが使うポート (10080 など) は 1024 より大きいため、サービスが止まっている間に、サーバーにログインできる一般ユーザーが先に開けます。偽の認証ページを出されるおそれがあります。このサーバーには、管理者以外のアカウントを作らないでください。
+- **Local users of the server can take the internal ports first**: The sign-in page and the proxy use ports above 1024 (such as 10080), so a user who can log in to the server could open them while a service is down and show a fake sign-in page. Do not create accounts for anyone but administrators on this server.
+- **RPM に署名がない**: GPG の署名がないため、ダウンロードしたファイルは、リリースのページにある SHA-256 と見比べて確かめてください。
+- **The RPM is not signed**: There is no GPG signature. Check downloads against the SHA-256 on the release page.
+- **パスワードを知る人が、確認コードのメールを上限まで送らせられる**: 1 時間に 30 通 (初期値の 5 台の場合) の上限に達すると、本人もしばらくコードを受け取れません。心当たりのないコードが続くときは、管理画面でパスワードを再設定してください。
+- **Someone with a user's password can use up that user's code e-mails**: Once the hourly limit is reached (30 with the default of 5 devices), the user cannot receive codes for a while either. If unexpected codes keep arriving, reset the password in the console.
 
 ### 0.1.0 からの更新 / Upgrading from 0.1.0
 

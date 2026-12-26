@@ -8,6 +8,7 @@ import os
 import socket
 import time
 
+from . import limits
 from .errors import UserError
 
 MAX = 1 << 20
@@ -33,13 +34,14 @@ def call(path, method, patience=2, **params):
     with _connect(path, patience) as s:
         s.sendall(json.dumps({"method": method, "params": params}).encode() + b"\n")
         with s.makefile("rb") as f:
-            reply = json.loads(f.readline(8 * MAX))
+            reply = json.loads(f.readline(256 * MAX))      # 相手は root の core。バックアップは大きくなる
     if "error" in reply:
         raise UserError(reply["error"])
     return reply["result"]
 
 
-def serve(path, methods, group=None):
+def serve(path, methods, group=None, limit=None, deadline=10):
+    """limit は同時に受け付ける接続の数。権限の低いプロセスが、ほかのソケットまで止めるのを防ぐ。"""
     # 接続のたびに起動する pppd のフックを軽くするため、サーバー側だけで使うものはここで読み込む
     import logging
     import shutil
@@ -51,7 +53,12 @@ def serve(path, methods, group=None):
 
         def handle(self):
             try:
-                req = json.loads(self.rfile.readline(MAX))
+                with limits.deadline(self.connection, deadline):
+                    line = self.rfile.readline(MAX)
+            except OSError:
+                return
+            try:
+                req = json.loads(line)
                 func = methods[req["method"]]
                 out = {"result": func(**req["params"])}
             except UserError as e:

@@ -1,4 +1,5 @@
 """管理画面。権限を持たず、全操作をログイントークン付きで core に依頼する。"""
+import base64
 import csv
 import datetime
 import functools
@@ -19,7 +20,7 @@ EVENT_FIELDS = ["id", "ts", "severity", "kind", "actor", "remote", "detail", "ma
 HISTORY_FIELDS = ["sid", "user", "device", "ip", "remote", "mfa", "started", "authorized", "ended", "reason",
                   "bytes_in", "bytes_out", "origin"]
 KINDS = [("vpn.", "VPN 接続"), ("mfa.", "メール認証"), ("admin.", "管理者"), ("user.", "ユーザー管理"),
-         ("network.", "アドレス設定"), ("access.", "アクセス制限"), ("proxy.", "Web プロキシ"), ("web.", "閲覧記録の参照"), ("traffic.", "通信記録"), ("settings.", "設定"), ("psk.", "共通フレーズ"),
+         ("network.", "アドレス設定"), ("access.", "アクセス制限"), ("proxy.", "Web プロキシ"), ("web.", "閲覧記録の参照"), ("traffic.", "通信記録"), ("settings.", "設定"), ("psk.", "共通フレーズ"), ("backup.", "バックアップ"),
          ("mail.", "テストメール"), ("alert.", "警告の通知"), ("log.", "ログ"), ("firewall.", "ファイアウォール"), ("system.", "システム")]
 
 KIND_LABELS = {
@@ -63,6 +64,7 @@ KIND_LABELS = {
     "settings.updated": "設定の変更",
     "psk.viewed": "共通フレーズを表示",
     "psk.rotated": "共通フレーズを変更",
+    "backup.created": "バックアップを作成",
     "proxy.updated": "プロキシ設定の変更",
     "proxy.consent": "記録に同意",
     "mail.test": "テストメール", "alert.mail_sent": "警告を通知", "alert.mail_failed": "警告の通知失敗", "admin.updated": "管理者のメール変更",
@@ -74,6 +76,7 @@ KIND_LABELS = {
     "log.pruned": "古いログを削除",
     "log.forward_dropped": "syslog 転送の取りこぼし",
     "firewall.restored": "遮断ルールを復旧",
+    "log.base_sealed": "ログの起点を封印 (更新時に 1 回)", "psk.load_failed": "共通フレーズの反映失敗", "proxy.apply_failed": "プロキシへの反映失敗",
     "system.started": "システム起動",
 }
 
@@ -279,7 +282,7 @@ def create_app(call=None):
             form = user_form() | {"name": request.form.get("name", "")}
             notify = request.form.get("notify", "none")
             try:
-                out = api("create_user", password=request.form.get("password", ""), legacy="legacy" in request.form,
+                out = api("create_user", admin_password=request.form.get("admin_password", ""), password=request.form.get("password", ""), legacy="legacy" in request.form,
                           notify=request.form.get("notify", "none"), **form)
                 return render_template("secret.html", title="ユーザーを作成しました", mail=out["mail"], email=out["email"],
                                        label=f"{form['name']} のパスワード", value=out["password"],
@@ -295,7 +298,7 @@ def create_app(call=None):
         if request.method == "POST":
             form = user_form()
             try:
-                api("update_user", name=name, **form)
+                api("update_user", name=name, admin_password=request.form.get("admin_password", ""), **form)
                 flash("保存しました", "ok")
                 return redirect(url_for("users"), 303)
             except UserError as e:
@@ -305,14 +308,14 @@ def create_app(call=None):
     @app.post("/users/<name>/password")
     @handles("user_edit")
     def user_password(name):
-        out = api("reset_password", name=name, password=request.form.get("password", ""), legacy="legacy" in request.form)
+        out = api("reset_password", name=name, admin_password=request.form.get("admin_password", ""), password=request.form.get("password", ""), legacy="legacy" in request.form)
         return render_template("secret.html", title="パスワードを変更しました",
                                label=f"{name} の新しいパスワード", value=out["password"], back=url_for("users"))
 
     @app.post("/users/<name>/unlock")
     @handles("user_edit")
     def user_unlock(name):
-        api("unlock_user", name=name)
+        api("unlock_user", name=name, admin_password=request.form.get("admin_password", ""))
         flash("ロックを解除しました", "ok")
         return redirect(url_for("user_edit", name=name), 303)
 
@@ -321,7 +324,7 @@ def create_app(call=None):
     def user_delete(name):
         if request.form.get("confirm") != name:
             raise UserError("削除するには確認欄にユーザー名を入力してください")
-        api("delete_user", name=name)
+        api("delete_user", name=name, admin_password=request.form.get("admin_password", ""))
         flash(f"{name} を削除しました", "ok")
         return redirect(url_for("users"), 303)
 
@@ -476,6 +479,16 @@ def create_app(call=None):
         return render_template("secret.html", title="共通フレーズ", label="事前共有キー (PSK)",
                                value=out["psk"] or "(未設定)", back=url_for("settings"))
 
+    @app.post("/settings/backup")
+    @handles("settings")
+    def backup():
+        phrase = request.form.get("passphrase", "")
+        if phrase != request.form.get("passphrase2", ""):
+            raise UserError("パスフレーズが一致しません")
+        out = api("create_backup", password=request.form.get("password", ""), passphrase=phrase)
+        return Response(base64.b64decode(out["data"]), mimetype="application/octet-stream",
+                        headers={"Content-Disposition": f"attachment; filename={out['name']}"})
+
     @app.post("/settings/psk/rotate")
     @handles("settings")
     def psk_rotate():
@@ -557,7 +570,7 @@ def create_app(call=None):
                 return datetime.datetime.fromtimestamp(value).astimezone().isoformat() if value else ""
             text = "" if value is None else str(value)
             # 表計算ソフトで数式として実行されるのを防ぐ
-            return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+            return "'" + text if text[:1] in tuple("=+-@\t\r\n＝＋－＠") else text
         buf = io.StringIO()
         w = csv.writer(buf)
         w.writerow(fields)

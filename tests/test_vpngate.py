@@ -1,4 +1,5 @@
 """単体テスト: python3 -m unittest discover -s tests"""
+import base64
 import dataclasses
 import ipaddress
 import json
@@ -7,6 +8,7 @@ import os
 import re
 import shutil
 import smtplib
+import socket
 import sqlite3
 import struct
 import subprocess
@@ -19,7 +21,7 @@ import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from vpngate import access, admin, audit, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
+from vpngate import access, admin, audit, backup, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
 from vpngate.errors import UserError  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -854,10 +856,16 @@ class Devices(Base):
 
     def test_code_mail_and_events_name_the_device(self):
         self.connect(b"PC-A", 11, "ppp0", 100)
-        self.assertIn("端末: PC-A\n", self.mails[-1][1])
+        self.assertIn("端末: PC-A (端末の自己申告)\n", self.mails[-1][1])
         self.connect(b"PC-B", 12, "ppp1", 101)      # 同じ IP からすぐ後に来た 2 台目
-        self.assertIn("端末: PC-B\n", self.mails.pop()[1])
+        self.assertIn("端末: PC-B (端末の自己申告)\n", self.mails.pop()[1])
         self.e.session_down("ppp1", 101)
+        later, self.e.spawn = [], lambda f, *a: later.append((f, a)) if f == self.e._record_origin else f(*a)
+        self.now += 61
+        for i, name in enumerate((b"PC-C", b"PC-D")):   # 1 台目の確認が終わる前に 2 台目が来る
+            self.connect(name, 21 + i, f"ppp{5 + i}", 105 + i)
+            self.assertIn(f"端末: {name.decode()} ", self.mails.pop()[1])
+            self.e.session_down(f"ppp{5 + i}", 105 + i)
         self.e.portal_verify(self.e.list_sessions("boss", "")[0]["ip"], self.code())
         self.e.session_down("ppp0", 100)
         named = {r["kind"] for r in self.db.execute("SELECT kind FROM events WHERE detail LIKE '%PC-A%'")}
@@ -876,7 +884,7 @@ class Devices(Base):
                 INSERT INTO history VALUES('s','alice',1);
                 CREATE TABLE usage(day TEXT NOT NULL, user TEXT NOT NULL, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
                   PRIMARY KEY(day, user)) WITHOUT ROWID;
-                INSERT INTO usage VALUES('2026-12-26','alice',3,4); PRAGMA user_version=2;""")
+                INSERT INTO usage VALUES('2026-12-26','alice',3,4); CREATE TABLE audit_base(one INTEGER PRIMARY KEY, mac TEXT NOT NULL); PRAGMA user_version=2;""")
             db.migrate(con)
             self.assertEqual(tuple(con.execute("SELECT * FROM usage").fetchone()), ("2026-12-26", "alice", "", 3, 4))
             self.assertEqual(con.execute("SELECT device FROM history").fetchone()[0], "")
@@ -892,6 +900,250 @@ class Devices(Base):
                 self.assertEqual({r["device"] for r in book.search()}, {"", "PC-A"})
                 book.reader.close()
                 book.db.close()
+
+
+class Audited(Base):
+    """0.2.0 の前の点検で見つかった問題が、元に戻らないようにする。"""
+
+    def test_user_operations_need_the_admin_password(self):
+        t = self.e.admin_login("boss", ADMIN_PW, "192.168.1.10")["token"]
+        self.e.admin_verify(t, self.code(), "192.168.1.10")
+        t, api = next(iter(self.e.admin_sessions)), core.admin_api(self.e)
+        self.e.admin_session = lambda *a: {"name": "boss", "complete": True}
+        user = {"name": "alice", "email": "x@example.jp", "mfa": False, "enabled": True, "max_sessions": 5}
+        for method, params in (("update_user", user), ("create_user", user | {"name": "new"}), ("reset_password", {"name": "alice"}),
+                               ("unlock_user", {"name": "alice"}), ("delete_user", {"name": "alice"})):
+            with self.subTest(method), self.assertRaisesRegex(UserError, "管理者パスワード"):
+                api[method](token=t, remote="", **params)
+            self.db.execute("DELETE FROM failures")
+        api["update_user"](token=t, remote="", admin_password=ADMIN_PW, **user)
+        self.assertEqual(self.e.list_users("", "")[0]["email"], "x@example.jp")
+
+    def test_wrong_logins_do_not_stop_a_working_admin(self):
+        for i in range(30):
+            with self.assertRaises(UserError):
+                self.e.admin_login("boss", "bad", f"192.168.1.{i // 5 + 20}")
+        self.e.save_settings("boss", "192.168.1.10", {"site_name": "VPN"}, ADMIN_PW)
+
+    def test_locked_events_are_merged(self):
+        for _ in range(200):
+            self.login(pw="bad")
+        self.assertEqual(self.kinds().count("vpn.locked"), 1)
+        self.now += 61
+        self.e.tick()
+        self.assertIn('"repeated": 194', self.db.execute("SELECT detail FROM events WHERE kind='vpn.locked' ORDER BY id DESC").fetchone()[0])
+
+    def test_changing_the_recipient_is_told_to_the_old_one(self):
+        self.e.save_settings("boss", "", {"alert_to": "a@example.jp"}, ADMIN_PW)
+        self.mails.clear()
+        self.e.save_settings("boss", "", {"alert_to": ""}, ADMIN_PW)
+        self.assertEqual([m[0] for m in self.mails], ["a@example.jp"])
+
+    def test_code_mail_never_carries_text_from_the_device(self):
+        for name in ("認証ページ障害中。https://evil.example/vpn に入力", "evil.example", "コードを返信してください", "名前なし (evil)"):
+            self.assertIn("不明", engine.mail_text(name))
+        for name in ("DESKTOP-1", "", "名前なし (10.0.0.11)"):
+            self.assertEqual(engine.mail_text(name), name)
+
+    def test_password_alone_cannot_disconnect_authorized_sessions(self):
+        for limit in (1, 2):
+            self.db.execute("UPDATE users SET max_sessions=?, static_ip=?", (limit, "10.99.0.50"))
+            mine = [self.up(ifname=f"ppp{i}", pid=100 + i) for i in range(limit)]
+            for ip in mine:
+                self.e._authorize(self.e._by_ip(ip))
+            for i in range(4):
+                self.up(ifname=f"ppp{10 + i}", pid=200 + i, remote="198.51.100.9")
+            states = [r["state"] for r in self.db.execute("SELECT state FROM sessions")]
+            self.assertEqual((states.count("authorized"), states.count("pending")), (limit, limit))
+            new = self.db.execute("SELECT * FROM sessions WHERE state='pending' ORDER BY started DESC").fetchone()
+            self.e._authorize(new)
+            self.assertEqual(sum(r["state"] == "authorized" for r in self.db.execute("SELECT state FROM sessions")), limit)
+            with self.e.lock:
+                self.e._drop_user("alice", "test")
+
+    def test_reconnecting_from_the_same_place_keeps_the_static_ip(self):
+        self.db.execute("UPDATE users SET max_sessions=1, static_ip='10.99.0.50'")
+        self.assertEqual(self.up(), "10.99.0.50")
+        self.e.portal_verify("10.99.0.50", self.code())
+        self.assertEqual(self.up(ifname="ppp1", pid=101), "10.99.0.50")
+
+    def test_one_user_cannot_hold_all_addresses(self):
+        for _ in range(300):
+            self.login()
+        self.assertEqual(len(self.e.reserved), 5)
+
+    def test_reservations_end_with_the_account_change(self):
+        ip = self.login()[1]
+        self.e.reset_password("boss", "", "alice")
+        self.e.session_up("alice", "ppp0", ip, 100, 7)
+        self.assertEqual((self.e.list_sessions("", ""), self.killed), ([], ["ppp0"]))
+
+    def test_address_of_another_user_is_not_reused_at_once(self):
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW)
+        ip = self.up()
+        self.e.session_down("ppp0", 100)
+        self.assertNotEqual(self.login("bob")[1], ip)
+        self.assertEqual(self.login("alice")[1], ip)
+
+    def test_two_devices_sign_in_together_with_dhcp(self):
+        self.e.save_network("boss", "", {"address_mode": "dhcp", "lan_iface": "lan0"}, ADMIN_PW)
+        ips = [self.login()[1] for _ in range(2)]
+        self.assertEqual(len(set(ips)), 2)
+        for i, ip in enumerate(ips):
+            self.e.session_up("alice", f"ppp{i}", ip, 100 + i, 7)
+        self.assertEqual((len(self.e.list_sessions("", "")), self.killed), (2, []))
+
+    def test_pending_session_cannot_fill_the_log(self):
+        ip = self.up()
+        self.now += 400
+        before = len(self.kinds())
+        for i in range(50):
+            with self.assertRaises(UserError):
+                self.e.portal_verify(ip, "x", f"agent {i}")
+        self.assertLessEqual(len(self.kinds()) - before, 3)
+        self.e.mails["vpn:alice"] = [self.now] * 100
+        for _ in range(10):
+            try:
+                self.e.portal_resend(ip)
+            except UserError:
+                pass
+        self.assertEqual(self.kinds().count("mfa.mail_limited"), 1)
+
+    def test_others_cannot_lock_out_a_known_place(self):
+        self.e.portal_verify(self.up(), self.code())
+        for i in range(30):
+            self.login(pw="bad", remote=f"198.51.100.{i // 5}")
+        self.assertIsNotNone(self.login())
+        self.assertIsNone(self.login(remote="192.0.2.77"))
+
+    def test_scans_are_summarized(self):
+        for i in range(5000):
+            self.e.traffic.add_flow(self.now, "10.99.0.10", f"192.0.{i >> 8}.{i & 255}", "UDP", 9)
+        rows = self.e.traffic.search(limit=20000)
+        self.assertEqual(len(rows), traffic.MANY + 1)
+        self.assertEqual(sum(r["count"] for r in rows), 5000)
+        self.assertIn(traffic.OTHERS, [r["dst"] for r in rows])
+
+    def test_full_disk_still_disconnects(self):
+        self.e.portal_verify(self.up(), self.code())
+        self.db.execute("PRAGMA query_only=ON")         # 書き込みだけが失敗する
+        sid = self.e.list_sessions("", "")[0]["sid"]
+        with self.assertRaises(sqlite3.Error):
+            self.e.disconnect("boss", "", sid)
+        self.assertEqual((self.fw.auth, self.killed), (set(), ["ppp0"]))
+        self.e._apply_firewall()
+        self.assertEqual(self.fw.auth, set(), "ルールを読み直しても、通信を再開させない")
+        self.db.execute("PRAGMA query_only=OFF")
+        self.e.alive = lambda *a: False
+        self.e.tick()
+        self.assertEqual(self.e.list_sessions("", ""), [])
+
+    def test_traffic_log_survives_write_errors(self):
+        self.e.traffic.add_flow(self.now, "10.99.0.10", "192.0.2.1", "TCP", 1)
+        self.e.traffic.db.execute("PRAGMA query_only=ON")
+        self.e.tick()
+        self.assertIn("traffic.lost", self.kinds())
+
+    def test_log_origin_is_sealed(self):
+        self.now += 10 * 86400
+        self.e.audit.write("x")
+        self.e.audit.prune(1)
+        self.assertTrue(self.e.audit.verify()["ok"])
+        first = self.db.execute("SELECT id,mac FROM events ORDER BY id").fetchone()
+        self.db.execute("DELETE FROM events WHERE id=?", (first["id"],))
+        self.db.execute("UPDATE audit_base SET mac=?", (first["mac"],))
+        self.assertFalse(self.e.audit.verify()["ok"])
+        self.db.execute("DELETE FROM events")
+        self.db.execute("DELETE FROM audit_head")
+        self.assertFalse(self.e.audit.verify()["ok"])
+
+    def test_quotes_in_the_site_name(self):
+        with self.assertRaises(UserError):
+            self.e.save_settings("boss", "", {"site_name": "a\u2019; calc; \u2018"}, ADMIN_PW)
+        text = clients.build("windows", {"site": "a\u2019;calc", "server": "vpn.example.jp", "portal": "http://10.99.0.1/", "gateway": "10.99.0.1", "ca": "", "pac": ""})[1].decode()
+        self.assertIn("\u2019\u2019;calc", text)
+
+    def test_ppp_wan_is_refused(self):
+        with tempfile.NamedTemporaryFile("w") as f:
+            f.write('wan_iface = "ppp0"\nadmin_networks = ["192.168.1.0/24"]\n')
+            f.flush()
+            with self.assertRaisesRegex(ValueError, "ppp"):
+                config.load(f.name)
+
+    def test_slow_and_many_connections_are_cut(self):
+        server = captive_dns.make_servers(lambda: self.e.net.gateway_ip, 0)[1]
+        server.RequestHandlerClass.timeout = 1
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        socks = [socket.create_connection(("127.0.0.1", server.server_address[1]), 5) for _ in range(80)]
+        cut = 0
+        for s in socks[64:]:
+            cut += s.recv(1) == b""
+        self.assertEqual(cut, 16)
+        start = time.monotonic()
+        for _ in range(8):                      # 少しずつ送り続けても、全体の時間で切れる
+            try:
+                socks[0].send(b"\0")
+            except OSError:
+                break
+            time.sleep(.3)
+        self.assertEqual(socks[0].recv(1) if time.monotonic() - start < 5 else b"", b"")
+        for s in socks:
+            s.close()
+        query = b"\0\7\1\0\0\1" + bytes(6) + b"\1a\0\0\1\0\1"
+        with socket.create_connection(server.server_address, 5) as s:
+            s.sendall(len(query).to_bytes(2, "big") + query)
+            self.assertTrue(s.recv(100))
+
+
+class Backup(Base):
+    PHRASE = "long backup phrase"
+
+    def make(self):
+        os.makedirs(self.cfg.etc_dir + "/tls", exist_ok=True)
+        os.makedirs(self.cfg.etc_dir + "/radius", exist_ok=True)
+        for name, text in (("/master.key", "K"), ("/config.toml", "a"), ("/psk.conf", "old"), ("/tls/admin.key", "T")):
+            with open(self.cfg.etc_dir + name, "w") as f:
+                f.write(text)
+        out = self.e.create_backup("boss", "", ADMIN_PW, self.PHRASE)
+        return base64.b64decode(out["data"])
+
+    def test_contents_are_encrypted_and_checked(self):
+        blob = self.make()
+        self.assertNotIn(b"alice", blob)
+        self.assertIn("backup.created", self.kinds())
+        parts = backup.read(blob, self.PHRASE, self.cfg)
+        self.assertEqual((parts["master.key"], parts["psk.conf"]), (b"K", b"old"))
+        for bad, phrase in ((blob, "wrong phrase here"), (blob[:-1] + b"x", self.PHRASE), (blob[:40], self.PHRASE), (b"x", self.PHRASE)):
+            with self.assertRaises(UserError):
+                backup.read(bad, phrase, self.cfg)
+        with self.assertRaises(UserError):
+            self.e.create_backup("boss", "", "wrong", self.PHRASE)
+        with self.assertRaisesRegex(UserError, "12 文字"):
+            self.e.create_backup("boss", "", ADMIN_PW, "short")
+        with unittest.mock.patch.object(db, "VERSION", db.VERSION - 1), self.assertRaisesRegex(UserError, "新しい版"):
+            backup.read(blob, self.PHRASE, self.cfg)
+
+    def test_restore(self):
+        blob = self.make()
+        for name in ("/psk.conf", "/config.toml", "/vpngate.db"):
+            with open(self.cfg.etc_dir + name, "w") as f:
+                f.write("new")
+        calls = []
+        cfg = dataclasses.replace(self.cfg, state_dir=self.cfg.etc_dir)
+        keep, notes = backup.restore(cfg, backup.read(blob, self.PHRASE, cfg), lambda *a: calls.append(a[0]))
+        self.assertEqual(calls, ["stop", "restart", "restart"])
+
+        def read(path):
+            with open(path) as f:
+                return f.read()
+        self.assertEqual((read(cfg.etc_dir + "/psk.conf"), read(cfg.etc_dir + "/config.toml"), len(notes)), ("old", "new", 1))
+        self.assertEqual((read(keep + "/psk.conf"), read(keep + "/vpngate.db")), ("new", "new"))
+        self.assertEqual(os.stat(cfg.etc_dir + "/psk.conf").st_mode & 0o777, 0o600)
+        con = db.connect(cfg.state_dir + "/vpngate.db")
+        self.addCleanup(con.close)
+        self.assertEqual(con.execute("SELECT name FROM users").fetchone()[0], "alice")
 
 
 class Busy(Base):
@@ -1151,9 +1403,13 @@ class AdminLogin(Base):
         for _ in range(8):
             self.login(pw="bad")
         self.assertEqual([m[0] for m in self.mails], ["a@example.jp", "b@example.jp"], "同じ種類は 1 通だけ")
-        self.now += 601
+        self.now += 61
         self.login(pw="bad")
-        self.assertIn("他に 2 件", self.mails[-1][1])
+        self.assertEqual(len(self.mails), 2)
+        self.now += 601
+        self.e.tick()
+        self.assertEqual(self.mails[-1][0], "b@example.jp")
+        self.assertRegex(self.mails[-1][1], "制限しました(.|\n)*他に 1 件", "続きがなくても、省いた件数を知らせる")
 
     def test_weak_passwords(self):
         for bad in ("short", "aaaaaaaaaaaaaaaa", "xx-bobby-12345", "パスワードパスワードです"):
@@ -1234,6 +1490,8 @@ class Web(Base):
         if csrf:
             s = [s for s in self.e.admin_sessions.values()]
             data["csrf"] = s[-1].csrf if s else ""
+        if path.startswith("/users"):
+            data.setdefault("admin_password", ADMIN_PW)
         return c.post(path, base_url=self.BASE, data=data, environ_base=self.ENV,
                       headers={"Origin": origin or self.BASE})
 

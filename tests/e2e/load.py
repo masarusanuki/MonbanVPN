@@ -99,7 +99,7 @@ r = post("/mail", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_secur
 csrf = re.search(r'name="csrf" value="([^"]+)"', ui("/network"))[1]
 def create(n):
     """ui() は cookie のファイルを書き換えるので、並行して呼ばない。"""
-    q = {"csrf": csrf, "name": n, "email": f"{n}@example.jp", "password": "Correct-Horse-9", "enabled": "on", "max_sessions": "1"}
+    q = {"csrf": csrf, "name": n, "email": f"{n}@example.jp", "password": "Correct-Horse-9", "admin_password": "Admin-Battery-77", "enabled": "on", "max_sessions": "1"}
     q |= {"mfa": "on"} if n in mfa else {}
     args = " ".join(f"--data-urlencode '{k}={v}'" for k, v in q.items())
     return sh(f"ip netns exec lan curl -sk -m 60 -b /tmp/jar -H 'Origin: {A}' {args} '{A}/users/new'")

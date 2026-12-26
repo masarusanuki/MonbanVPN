@@ -1,4 +1,5 @@
 """端末側の設定ファイルを生成する。共通フレーズは含めず、端末上で入力してもらう。"""
+import re
 import uuid
 from xml.sax.saxutils import escape
 
@@ -145,6 +146,8 @@ def build(kind, info):
     if kind == "ca" and ca:
         return "vpn-ca.crt", ca.encode() + b"\n"
     if kind == "windows":       # PowerShell 5.1 が UTF-8 と認識できるよう BOM を付ける
+        # PowerShell は ‘ ’ ‚ ‛ も引用符として扱う。以前の版で保存した名前でも、文字列を閉じさせない
+        info = {k: re.sub("(['\u2018-\u201b])", r"\1\1", v) if isinstance(v, str) else v for k, v in info.items()}
         return "vpn-windows.ps1", b"\xef\xbb\xbf" + (
             fill(WINDOWS + (WINDOWS_PAC if info.get("pac") else "")) + (WINDOWS_CA.replace("@CA@", ca) if ca else "")).replace("\n", "\r\n").encode()
     if kind == "mac-profile":

@@ -6,6 +6,8 @@
 import socketserver
 import struct
 
+from . import limits
+
 
 def answer(query, ip):
     if len(query) < 12:
@@ -45,16 +47,21 @@ def make_servers(gateway, port):
 
         def handle(self):
             try:
-                head = self.rfile.read(2)
-                if len(head) == 2:
-                    reply = answer(self.rfile.read(min(struct.unpack("!H", head)[0], 1024)),
-                                   gateway().packed)
-                    if reply:
-                        self.wfile.write(struct.pack("!H", len(reply)) + reply)
+                with limits.deadline(self.connection, self.timeout):
+                    self.reply()
             except OSError:
                 pass
 
-    class TCPServer(socketserver.ThreadingTCPServer):
+        def reply(self):
+            head = self.rfile.read(2)
+            if len(head) == 2:
+                reply = answer(self.rfile.read(min(struct.unpack("!H", head)[0], 1024)),
+                               gateway().packed)
+                if reply:
+                    self.wfile.write(struct.pack("!H", len(reply)) + reply)
+
+    class TCPServer(limits.Slots, socketserver.ThreadingTCPServer):
+        limit = 64
         allow_reuse_address = True
         daemon_threads = True
 

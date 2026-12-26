@@ -15,10 +15,13 @@ log = logging.getLogger("vpngate")
 
 ADMIN_METHODS = ("list_users", "create_user", "update_user", "reset_password", "unlock_user",
                  "delete_user", "list_sessions", "disconnect", "list_events", "get_settings",
-                 "save_settings", "test_mail", "change_admin_password", "show_psk", "rotate_psk",
+                 "save_settings", "test_mail", "change_admin_password", "show_psk", "rotate_psk", "create_backup",
                  "client_info", "get_network", "save_network", "list_history", "export_events",
                  "verify_log", "list_usage", "list_devices", "get_access", "save_access", "get_proxy", "save_proxy", "web_log", "traffic_log",
                  "list_admins", "add_admin", "update_admin_email", "delete_admin")
+
+# ログイン済みの画面を乗っ取られても、利用者のアカウントを作られたり奪われたりしないようにする
+CONFIRMED = {"create_user", "update_user", "reset_password", "unlock_user", "delete_user"}
 
 
 def admin_api(engine):
@@ -32,6 +35,8 @@ def admin_api(engine):
             # actor/remote は必ず core 側の値を使う
             if "actor" in params:
                 raise UserError("不正な要求です")
+            if name in CONFIRMED:
+                engine.confirm(session["name"], params.pop("admin_password", ""), remote)
             return func(session["name"], remote, **params)
         return run
     api = {n: guarded(n) for n in ADMIN_METHODS}
@@ -89,8 +94,8 @@ def main():
         *captive_dns.make_servers(lambda: engine.net.gateway_ip, config.CAPTIVE_DNS),
         engine.weblog.server(),
         rpc.serve(f"{run}/root.sock", root_api(engine)),
-        rpc.serve(f"{run}/portal.sock", portal_api(engine), "vpngate-portal"),
-        rpc.serve(f"{run}/admin.sock", admin_api(engine), "vpngate-admin"),
+        rpc.serve(f"{run}/portal.sock", portal_api(engine), "vpngate-portal", 64),
+        rpc.serve(f"{run}/admin.sock", admin_api(engine), "vpngate-admin", 64),
     ]
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True).start()
@@ -106,9 +111,9 @@ def main():
     while not stop.wait(5):
         try:
             engine.tick()
-            notify("WATCHDOG=1")
         except Exception:
             log.exception("定期処理エラー")
+        notify("WATCHDOG=1")            # 止まっていないことだけを知らせる。ディスク不足などで再起動を繰り返さない
     engine.close()
 
 

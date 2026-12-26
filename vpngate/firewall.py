@@ -46,14 +46,16 @@ def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, acce
               if net.denied_networks else "")
     conn_log = (f"ct state new {traffic.RULE}" if net.log_connections else "")
     blocked = 'limit rate 5/second burst 20 packets log prefix "vpngate-blocked: " level warn'
-    # WAN 自体が PPPoE (ppp0 など) の場合があるので VPN 側と区別する
-    vpn_in = f'iifname "ppp*" iifname != "{cfg.wan_iface}"'
-    vpn_out = f'oifname "ppp*" oifname != "{cfg.wan_iface}"'
-    c2c = "" if net.client_to_client else f"{vpn_out} drop"
+    # WAN が ppp* でないことは config.load が確かめている
+    vpn_in, vpn_out = 'iifname "ppp*"', 'oifname "ppp*"'
+    c2c = f"{vpn_out} oifname . ip daddr != @authorized drop" if net.client_to_client else f"{vpn_out} drop"
     c2c_out = f"{vpn_in} accept" if net.client_to_client else ""
     # DHCP で得た LAN のアドレスは、その LAN の中ではそのまま使う
     same_lan = f'oifname != "{net.lan_iface}"' if net.dhcp else ""
-    masq = f'{vpn_in} oifname != "ppp*" {same_lan} masquerade' if net.masquerade else ""
+    # 変換後のポートを 500 や 4500 などのサーバー自身のポートに重ねない。重なると、他の利用者から
+    # サーバーへ届く IKE が「返事」とみなされ、送った端末へ転送されてしまう
+    out = f'{vpn_in} oifname != "ppp*" {same_lan}'
+    masq = f"{out} meta l4proto {{ tcp, udp }} masquerade to :16384-65535\n    {out} masquerade" if net.masquerade else ""
     allowed = _elements(net.allowed_networks)
     ports = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT} }}"
     inner = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT}, {proxy.EXPLICIT_PORT} }}"
@@ -96,6 +98,29 @@ delete table {TABLE}
 table {TABLE} {{
   set sessions {{ type ifname . ipv4_addr; {pairs(sessions)} }}
   set authorized {{ type ifname . ipv4_addr; {pairs(authorized)} }}
+
+  # 1 つの IP アドレスから同時に開ける接続の数
+  set portal_conns {{ type ipv4_addr; flags dynamic; size 65535; }}
+  set dns_conns {{ type ipv4_addr; flags dynamic; size 65535; }}
+  set admin_conns {{ type ipv4_addr; flags dynamic; size 65535; }}
+
+  # IPsec の接続 (mark) ごとの、使ったことのある L2TP のトンネル番号とセッション番号の組
+  set l2tp_ids {{ typeof meta mark . @th,96,32; flags dynamic,timeout; size 65535; }}
+  set l2tp_tries {{ type mark; flags dynamic,timeout; size 65535; timeout 1h; }}
+
+  # カーネルは、番号さえ合えば別の IPsec 接続から来たパケットも、その番号の利用者のものとして受け取る。
+  # 正しい端末が使う組は数個なので、新しい組を試せる回数を抑え、他人の番号を総当たりで探させない
+  chain l2tp_guess {{
+    @th,65,1 1 goto l2tp_guess_long
+    meta mark . @th,80,32 @l2tp_ids return
+    add @l2tp_tries {{ meta mark limit rate 6/minute burst 10 packets }} add @l2tp_ids {{ meta mark . @th,80,32 timeout 1h }} return
+    drop
+  }}
+  chain l2tp_guess_long {{
+    meta mark . @th,96,32 @l2tp_ids return
+    add @l2tp_tries {{ meta mark limit rate 6/minute burst 10 packets }} add @l2tp_ids {{ meta mark . @th,96,32 timeout 1h }} return
+    drop
+  }}
 
   chain early {{
     type filter hook prerouting priority raw; policy accept;
@@ -148,11 +173,13 @@ table {TABLE} {{
     type filter hook input priority filter - 5; policy accept;
     # IPsec を通っていない L2TP は受け付けない (共通フレーズの迂回防止)
     udp dport 1701 meta secpath missing counter drop
+    udp dport 1701 jump l2tp_guess
     # L2TP の接続要求 (制御メッセージで、トンネル番号が 0) だけを core に渡し、端末名を読み取る
     udp dport 1701 @th,64,1 1 @th,96,16 0 {origin.RULE}
     {sources}
     tcp dport {cfg.admin_port} iifname != "lo" ip saddr != {{ {_elements(admins)} }} drop
     tcp dport {cfg.admin_port} meta nfproto ipv6 iifname != "lo" drop
+    tcp dport {cfg.admin_port} ct state new add @admin_conns {{ ip saddr ct count over 20 }} reject with tcp reset
     {vpn_in} jump input_vpn
     iifname != "lo" tcp dport {inner} drop
     # 認証ページと内部 DNS は VPN の内側専用
@@ -161,8 +188,10 @@ table {TABLE} {{
     iifname != "lo" ip daddr {gw} drop
   }}
   chain input_vpn {{
+    ip daddr {gw} tcp dport {portal} ct state new add @portal_conns {{ ip saddr ct count over 8 }} reject with tcp reset
     ip daddr {gw} tcp dport {portal} accept
     {web_in}
+    ip daddr {gw} tcp dport {CAPTIVE_DNS} ct state new add @dns_conns {{ ip saddr ct count over 4 }} reject with tcp reset
     ip daddr {gw} meta l4proto {{ tcp, udp }} th dport {CAPTIVE_DNS} accept
     ip daddr {gw} icmp type echo-request limit rate 10/second accept
     ct state established,related accept
@@ -178,6 +207,8 @@ table {TABLE} {{
   }}
   chain forward_vpn {{
     ct state invalid drop
+    # ポート番号がなく変換で区別できないので、他の利用者からサーバーへの IPsec を横取りできてしまう
+    meta l4proto {{ esp, ah }} drop
     iifname . ip saddr != @authorized {blocked}
     iifname . ip saddr != @authorized meta l4proto tcp reject with tcp reset
     iifname . ip saddr != @authorized reject with icmpx admin-prohibited

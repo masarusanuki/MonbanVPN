@@ -49,7 +49,9 @@ CREATE TABLE usage_new(
   PRIMARY KEY(day, user, device)) WITHOUT ROWID;
 INSERT INTO usage_new SELECT day, user, '', bytes_in, bytes_out FROM usage;
 DROP TABLE usage;
-ALTER TABLE usage_new RENAME TO usage"""]
+ALTER TABLE usage_new RENAME TO usage""",
+              # 以前の版は封印していなかった。Audit が起動時に一度だけ封印し、記録に残す
+              "UPDATE audit_base SET mac=mac || '.legacy'"]
 VERSION = 1 + len(MIGRATIONS)
 
 

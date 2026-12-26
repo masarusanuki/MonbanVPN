@@ -19,6 +19,7 @@
 ## 設計上の要点
 
 - **既定で遮断**: nftables の `authorized` に「インターフェース + IP」が載るまで転送しない。通知の失敗、メール不通、core の停止は、どれも遮断側に倒れる。`vpngate-l2tp` は遮断ルールがないと起動しない。
+- **L2TP の番号の総当たり対策**: カーネルは L2TP の番号だけで利用者を見分けるので、IPsec の接続 (mark) ごとに、使ったことのある番号の組を nftables の集合に持ち、新しい組を試せる回数を抑える。正しい端末が使う組は数個だけ。
 - **同じ NAT の内側から複数台**: Windows も macOS も送信元が UDP 1701 固定なので、普通は 2 台目で混線する。strongSwan で SA ごとに mark を付け、conntrack の zone を分け、INPUT の NAT で送信元ポートを変えて区別している。zone のハッシュの seed は必ず固定すること (変わると既存接続が切れる)。
 - **接続元の特定**: pppd は接続元を知らないので、RADIUS の NAS-Port → pppN → L2TP トンネル → conntrack の RADIUS の NAS-Port → pppN → L2TP トンネルとたどって IP を得る。特定できない接続は拒否する。詳しい情報 (IPsec SA) は、接続後に conntrack の mark から調べる。
 - **IP アドレスの制限**: 接続元は IPsec の入口 (UDP 500/4500 と ESP) で捨て、認証時にもう一度確認する。
