@@ -245,6 +245,8 @@ sudo vpngate-ctl admin-code 管理者名
 
 すでに RTX の L2TP/IPsec を使っている場合の手順です。利用者の端末は触りません。
 
+今の共通フレーズとユーザーは、RTX の `show config` で確認できます。共通フレーズは `ipsec ike pre-shared-key`、ユーザー名とパスワードは `pp auth username` の行です。暗号化して保存する設定なら読めないので、控えを使います。取り出した設定はパスワードを含むため、作業後に消すか、厳重に保管してください。
+
 ### 事前の準備 (サーバー管理者)
 
 1. 「アドレス」の「サーバーアドレス」に、利用者が今使っている接続先をそのまま入れます。
@@ -255,29 +257,191 @@ sudo vpngate-ctl admin-code 管理者名
 
 ### 切り替え (ネットワーク管理者)
 
-変更するのは **RTX の設定だけ**です。
+変更するのは **RTX の設定だけ**です。RTX が自分で受けていた VPN を止め、同じ通信を vpngate サーバーへ転送します。
 
-1. 今の設定を保存します (`show config` の内容を控えます)。
-2. RTX 自身の L2TP/IPsec の待ち受けを止めます。
-3. NAT の設定で、次の 3 つを vpngate サーバーの社内 IP へ転送します。
+> コマンドは [Yamaha のコマンドリファレンス](http://www.rtpro.yamaha.co.jp/RT/manual/rt-common/) と公式の設定例に沿っていますが、**実機では確認していません**。お使いの機種とファームウェアの資料で確かめてから入力してください。
 
-| プロトコル | ポート |
+**始める前の注意**
+
+- **社内の LAN から作業します。** RTX の VPN を通して作業すると、途中で自分の接続が切れます。
+- 接続中の VPN 利用者は切れます。利用の少ない時間に行います。
+- 確認が終わるまで `save` を実行しません。保存していなければ、RTX の再起動で元の設定に戻ります。
+- **拠点間 VPN を同じ RTX で使っている場合は、この手順を実行しないでください。** 拠点間の IPsec も UDP 500 と ESP を使うため、接続が切れます。vpngate に別のグローバル IP を割り当てるなど、先に受け口を分ける必要があります。
+
+#### 例で使う値
+
+自分の環境の値に読み替えてください。今の値は、次の手順 1 の `show config` で分かります。
+
+| 項目 | 例 | 今の設定での見つけ方 |
+|---|---|---|
+| RTX の LAN 側 IP | `192.168.10.1` | `ip lan1 address` の行 |
+| vpngate サーバーの IP | `192.168.10.5` | サーバーに固定で割り当てた IP |
+| インターネット側 | `pp 1` (PPPoE) | `pp select 1` の下に `pppoe use` がある。PPPoE でなければ `lan2` など |
+| NAT ディスクリプター番号 | `1` | `ip pp nat descriptor 1` か `ip lan2 nat descriptor 1` の行 |
+| 静的 IP マスカレードの番号 | `1`〜`3` | `nat descriptor masquerade static 1 <番号> …` の行 |
+| リモート接続用のトンネル | `1`〜`20` | `pp select anonymous` の下の `pp bind tunnel1-tunnel20` |
+| フィルター番号 | `200080`〜`200083` | `ip pp secure filter in …` に並ぶ番号のうち、`esp` と `udp * 500` などを通しているもの |
+
+vpngate サーバーのデフォルトゲートウェイは、RTX の LAN 側 IP にしておきます。
+
+#### 手順 1. 今の設定を控える
+
+管理者モードに入り、表示された内容を全てファイルに保存します。
+
+```
+administrator
+show config
+```
+
+RTX で L2TP/IPsec を使っている場合、次のような行があります。**切り替えで変わるのは、おもにこの部分です。**
+
+```
+pp select anonymous
+ pp bind tunnel1-tunnel20
+ pp enable anonymous
+nat descriptor masquerade static 1 1 192.168.10.1 esp
+nat descriptor masquerade static 1 2 192.168.10.1 udp 500
+nat descriptor masquerade static 1 3 192.168.10.1 udp 4500
+ip filter 200080 pass * 192.168.10.1 esp * *
+ip filter 200081 pass * 192.168.10.1 udp * 500
+ip filter 200082 pass * 192.168.10.1 udp * 1701
+ip filter 200083 pass * 192.168.10.1 udp * 4500
+l2tp service on
+```
+
+`tunnel select` の設定のうち、`pp bind` の範囲に**入っていない** IPsec のトンネルがあれば、拠点間 VPN の可能性があります。上の注意のとおり、ここで中止してください。
+
+#### 手順 2. RTX 自身の L2TP/IPsec を止める
+
+```
+pp disable anonymous
+tunnel disable 1-20
+l2tp service off
+ipsec sa delete all
+ipsec use off
+```
+
+| コマンド | 働き |
 |---|---|
-| UDP | 500 |
-| UDP | 4500 |
-| ESP | (ポートなし) |
+| `pp disable anonymous` | リモート接続の受け付けを止める。PPTP も同じ設定で受けていれば、それも止まる |
+| `tunnel disable 1-20` | リモート接続用のトンネルを止める。範囲は `pp bind` に合わせる |
+| `l2tp service off` | UDP 1701 を閉じ、L2TP の接続を全て切る |
+| `ipsec sa delete all` | 残っている暗号化の鍵を消す |
+| `ipsec use off` | RTX の IPsec 機能そのものを止める |
 
-RTX では、静的 IP マスカレードの設定がこれに当たります。NAT ディスクリプター番号が `1`、サーバーが `192.168.10.5` の場合の例です。番号と IP は、今の設定に合わせて変えてください。
+設定は消さずに止めるだけなので、すぐに戻せます。
+
+#### 手順 3. 転送先を vpngate サーバーに変える
+
+RTX 自身を指していた 3 行を消し、サーバーの IP で入れ直します。
 
 ```
-nat descriptor masquerade static 1 101 192.168.10.5 udp 500
-nat descriptor masquerade static 1 102 192.168.10.5 udp 4500
-nat descriptor masquerade static 1 103 192.168.10.5 esp
+no nat descriptor masquerade static 1 1
+no nat descriptor masquerade static 1 2
+no nat descriptor masquerade static 1 3
+nat descriptor masquerade static 1 1 192.168.10.5 esp
+nat descriptor masquerade static 1 2 192.168.10.5 udp 500
+nat descriptor masquerade static 1 3 192.168.10.5 udp 4500
 ```
 
-書式は [Yamaha のコマンドリファレンス](http://www.rtpro.yamaha.co.jp/RT/manual/rt-common/nat/nat_descriptor_masquerade_static.html) に沿っていますが、**実機では確認していません**。お使いの機種とファームウェアの資料で確かめてください。インターネット側の IP フィルターでも、この 3 つを通す必要があります。UDP 1701 と TCP 8443 は転送しないでください。
+- 書式は `nat descriptor masquerade static <NAT ディスクリプター番号> <番号> <転送先の IP> <プロトコル> [<ポート>]` です。ESP にはポートがないので、何も付けません。
+- `<番号>` は、ほかの用途で使っているものと重ならないようにします。**Web サーバーの公開など、VPN と関係のない行は消さないでください。**
+- **UDP 1701 と TCP 8443 は転送しません。** 1701 は暗号化された通信の中で運ばれます。8443 は管理画面なので、インターネットに公開しません。
 
-> **拠点間 VPN を RTX で使っている場合**: 拠点間の IPsec も UDP 500 と ESP を使います。全て vpngate へ転送すると、拠点間の接続が切れます。この場合は、vpngate に別のグローバル IP を割り当てるなど、受け口を分けてください。
+#### 手順 4. インターネット側のフィルターで通す
+
+`ip pp secure filter in` (PPPoE でなければ `ip lan2 secure filter in` など) の行がなければ、この手順は不要です。
+
+**すでに VPN 用のフィルターがある場合**は、同じ番号のまま、宛先だけをサーバーの IP に変えます。`secure filter in` の並びは変えずに済みます。入力後に `show config` で、同じ番号の行の宛先が変わったことを確かめてください。
+
+```
+ip filter 200080 pass * 192.168.10.5 esp * *
+ip filter 200081 pass * 192.168.10.5 udp * 500
+ip filter 200083 pass * 192.168.10.5 udp * 4500
+```
+
+宛先はグローバル IP ではなく、**転送先であるサーバーの社内 IP** です。公式の設定例も、この形で書かれています。UDP 1701 用の `200082` は、もう使わないのでそのままでかまいません。
+
+**VPN 用のフィルターがない場合**は、上の 3 行を空いている番号で作り、今の並びに加えます。`secure filter in` は、**入力した内容で並び全体が置き換わります**。`show config` の行を写し、番号を足して入力してください。先に一致したものが使われるので、拒否のフィルターより前に置きます。
+
+```
+pp select 1
+ip pp secure filter in 200003 200020 200080 200081 200083 200030 200032
+pp select none
+```
+
+(`200003 200020 200030 200032` は、元からあった番号の例です。)
+
+`ip pp secure filter out` で社内から外への通信も絞っている場合は、サーバーから出る ESP、UDP 500、UDP 4500 が通ることも確かめます。
+
+#### 手順 5. 確認して保存する
+
+RTX で、設定とその働きを確かめます。
+
+```
+show config
+show nat descriptor address 1
+show status l2tp
+show ipsec sa
+```
+
+- `show config` で、3 つの転送先と、VPN 用フィルターの宛先が `192.168.10.5` になっていること。
+- `show status l2tp` と `show ipsec sa` に、RTX 自身の接続が残っていないこと。
+
+次に、**社外の回線** (スマートフォンのテザリングなど) から接続し、管理画面の「接続状況」に表示されることを確かめます。問題がなければ、RTX で保存します。
+
+```
+save
+```
+
+#### つながらないとき
+
+サーバーで次を実行したまま、社外から接続してみます (`tcpdump` がなければ `sudo dnf install tcpdump`)。
+
+```bash
+sudo tcpdump -ni any 'udp port 500 or udp port 4500 or ip proto 50'
+```
+
+| 結果 | 確認すること |
+|---|---|
+| 何も表示されない | RTX から届いていません。手順 3 の転送先と NAT ディスクリプター番号、手順 4 のフィルター。RTX の `show log` に拒否の記録がないか |
+| 端末からの通信だけ表示される | サーバーが返事をしていません。「[うまく動かないとき](#12-うまく動かないとき)」 |
+| 両方向とも表示されるが、つながらない | サーバーのデフォルトゲートウェイが RTX か。「ルーターのグローバル IP」と共通フレーズが正しいか |
+| 切り替え前に接続していた端末だけ、つながらない | RTX に古い変換が残っている可能性があります。`clear nat descriptor dynamic 1` で消せますが、社内のほかの通信も一瞬途切れることがあります |
+
+#### 元に戻す
+
+**`save` の前なら**、`restart` で RTX を再起動すると元の設定に戻ります (再起動中はインターネットも切れます)。
+
+**`save` のあと、または再起動したくないとき**は、逆の操作をします。
+
+```
+no nat descriptor masquerade static 1 1
+no nat descriptor masquerade static 1 2
+no nat descriptor masquerade static 1 3
+nat descriptor masquerade static 1 1 192.168.10.1 esp
+nat descriptor masquerade static 1 2 192.168.10.1 udp 500
+nat descriptor masquerade static 1 3 192.168.10.1 udp 4500
+ip filter 200080 pass * 192.168.10.1 esp * *
+ip filter 200081 pass * 192.168.10.1 udp * 500
+ip filter 200083 pass * 192.168.10.1 udp * 4500
+ipsec use on
+l2tp service on
+tunnel enable 1-20
+pp enable anonymous
+```
+
+控えた設定と見比べ、同じになったことを確かめてから `save` します。利用者の端末は、どちらの場合も触りません。
+
+#### RTX で VPN を使っていなかった場合
+
+手順 2 は不要です。手順 3 は `no` の 3 行を省き、空いている番号で 3 行を加えます。手順 4 は「VPN 用のフィルターがない場合」に従います。グローバル IP を他の契約者と共有する回線 (v6プラスなどの MAP-E、DS-Lite) では、UDP 500 と 4500 を受けられないため使えません。
+
+#### 参考にした公式資料
+
+- [L2TP/IPsec](http://www.rtpro.yamaha.co.jp/RT/docs/l2tp_ipsec/) (RTX 自身が VPN を受ける設定例)
+- [IPsec パススルー](https://network.yamaha.com/setting/router_firewall/vpn/connect/ipsec_pass_through-rtx_gui) (社内の機器へ IPsec を転送する設定例)
+- [静的 IP マスカレード](http://www.rtpro.yamaha.co.jp/RT/manual/rt-common/nat/nat_descriptor_masquerade_static.html)、[IP フィルター](http://www.rtpro.yamaha.co.jp/RT/manual/rt-common/ip/ip_filter.html)、[フィルターの適用](http://www.rtpro.yamaha.co.jp/RT/manual/rt-common/ip/ip_interface_secure_filter.html)
 
 ### 切り替えたあと
 
@@ -285,7 +449,7 @@ nat descriptor masquerade static 1 103 192.168.10.5 esp
 2. 「ユーザー」で、準備のできた人から「接続時にメールの確認コードを求める」をオンにします。次の接続から、確認コードが必要になります。
 3. 落ち着いたら、共通フレーズと短いパスワードを、長いものへ変えることを勧めます。
 
-**元に戻すとき**は、RTX の設定を控えておいたものに戻します。
+戻す手順は「[元に戻す](#元に戻す)」にあります。
 
 ## 9. 動作確認
 
@@ -308,10 +472,11 @@ nat descriptor masquerade static 1 103 192.168.10.5 esp
 
 ### Web 通信の記録 (プロキシ)
 
-「Web 記録」画面の「プロキシの設定」で有効にします。初期状態では使いません。
+オンとオフを選べる機能で、**初期状態はオフ**です。「Web 記録」画面の「プロキシの設定」にある「モード」で切り替えます。
 
 | モード | 記録するもの | 端末の準備 |
 |---|---|---|
+| **使わない (オフ、初期値)** | なし。プロキシは起動せず、DHCP と端末の設定ファイルでの自動設定も配りません | 不要 |
 | 接続先を記録する | サイト名、日時、通信量 | 不要 |
 | HTTPS も復号する | 上記と、開いたページの URL | 証明書の登録が必要。未登録の端末では HTTPS のページが開けません |
 

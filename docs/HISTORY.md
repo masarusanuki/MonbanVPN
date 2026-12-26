@@ -32,6 +32,8 @@ The initial commits were split by component after the first version was complete
 | 18 | 構成をシンプルにする | Keep the design simple |
 | 19 | 通信量を見られるようにする | Show traffic volume |
 | 20 | 非力なマシンでも同時に 100 接続できる | Handle 100 simultaneous connections on a modest machine |
+| 21 | RTX の設定例を詳しく書く | Give a detailed RTX configuration example |
+| 22 | プロキシはオンとオフを選べるようにし、初期値はオフにする | Make the proxy an on/off option that is off by default |
 
 ### 主な判断 / Key decisions
 
@@ -82,6 +84,14 @@ The initial commits were split by component after the first version was complete
 **プロキシの自動設定は DHCP と端末用ファイルの両方で配る / Proxy auto-configuration goes out by DHCP and in the device files**
 - macOS の VPN は DHCP のオプション 252 を要求しないため、DHCP だけでは届かない。
 - The macOS VPN client does not request DHCP option 252, so DHCP alone would not reach it.
+
+**プロキシの初期値はオフ / The proxy is off by default**
+- 実装は以前からこの動作だった。オフの間はプロキシの起動、通信の転送、DHCP と端末用ファイルでの自動設定のどれも行わないことを試験に加え、手引きに明記した。
+- The code already behaved this way. A test now checks that nothing is redirected or advertised by DHCP or device files while it is off, and the guides say so.
+
+**RTX の設定例は公式資料に基づく / The RTX example follows Yamaha's documents**
+- RTX 自身の VPN の停止、転送、フィルター、確認、復旧までを載せた。実機では未確認。資料に明記のない動作は、入力後に確認する手順にした。
+- It covers stopping the RTX's own VPN, forwarding, filters, checks and rollback. It has not been run on a real device; behaviour the documents do not state is followed by a check.
 
 **接続情報のメールに共通フレーズを書かない / The shared phrase is never e-mailed**
 - 確認コードも同じメールボックスに届くので、1 通の漏えいで全てが揃わないようにする。

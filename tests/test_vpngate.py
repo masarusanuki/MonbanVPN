@@ -619,6 +619,15 @@ class Wpad(Base):
         r = portal.create_app(lambda m, **k: api[m](**k)).test_client().get("/wpad.dat", base_url="http://10.99.0.1")
         self.assertEqual((r.status_code, r.headers["Content-Type"], r.text), (200, "application/x-ns-proxy-autoconfig", text))
 
+    def test_off_by_default(self):
+        self.assertEqual(self.e.web["mode"], "off")
+        net = network.parse({})
+        off, on = (firewall.ruleset(self.cfg, net, web=w) for w in (self.e.web, proxy.parse(self.WEB)))
+        for part in ("redirect to", f"log group {wpad.GROUP}"):
+            self.assertNotIn(part, off)
+            self.assertIn(part, on)
+        self.assertEqual(self.e.client_info("boss", "")["pac"], "")
+
     def test_client_files(self):
         import plistlib
         info = {"site": "VPN", "server": "vpn.example.jp", "portal": "http://10.99.0.1/", "gateway": "10.99.0.1",
