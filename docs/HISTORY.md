@@ -1,0 +1,62 @@
+# 開発記録 / Development history
+
+判断の理由と、検証で見つけた不具合の記録です。変更ごとの差分は Git のコミットを参照してください。
+Design decisions and the defects found during verification. See the Git commits for the diffs.
+
+コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
+The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
+
+## 0.1.0 (2026-12-26)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 1 | Windows / macOS の標準機能で、共通フレーズを使って接続する (Yamaha RTX の代替) | Connect with a shared phrase using only built-in Windows / macOS features (Yamaha RTX replacement) |
+| 2 | ユーザーごとにメール多要素認証を設定できる Web 管理画面 | Web console with a per-user switch for e-mail MFA |
+| 3 | 認証後に自動でコード入力ページへ誘導する | Lead users to the code page automatically after sign-in |
+| 4 | GitHub での管理、RPM での配布 | Keep the work on GitHub, ship as an RPM |
+| 5 | IP アドレスの自動割り当てと、管理画面からの設定 | Automatic IP assignment, configurable in the console |
+| 6 | ログの強化、所属・最終ログイン・ユーザー別ログ、接続元の情報 | Stronger logs, department, last login, per-user logs, origin details |
+| 7 | 速度を落とさない | Do not slow traffic down |
+| 8 | アドレスの割り当てを、LAN の DHCP とサーバー発行から選ぶ | Choose between the LAN's DHCP server and local assignment |
+| 9 | 管理者が通信を確認できる強制プロキシ | Forced proxy so administrators can review traffic |
+
+### 主な判断 / Key decisions
+
+**方式は L2TP/IPsec (IKEv1 + PSK) / Protocol: L2TP/IPsec (IKEv1 + PSK)**
+- 共通フレーズ・ユーザー名・パスワードの 3 つを、Windows と macOS の標準画面だけで扱える方式はこれだけだった。
+- It is the only protocol whose shared phrase, user name and password can all be entered in the stock dialogs of both systems.
+
+**パスワード照合は自作の RADIUS / Password checks go through a small built-in RADIUS server**
+- pppd の `chap-secrets` は平文で保存する必要があり、失敗回数も制限できないため。
+- pppd's `chap-secrets` needs plaintext passwords and offers no lockout.
+
+**未認証の間の DNS は外へ転送しない / DNS is not forwarded before MFA**
+- 全ての名前に認証ページの IP を返す。DNS トンネルでの持ち出しと、内部ホスト名の調査を防ぐ。
+- Every name resolves to the sign-in page, which blocks DNS tunnelling and probing of internal names.
+
+**プロキシは利用者に知らせて同意を取る / The proxy is disclosed and needs consent**
+- 無断の傍受は、通信の秘密とプライバシーの問題になる。接続時に説明を表示し、同意を記録する。本文・入力内容・Cookie は保存しない。管理者による閲覧も監査ログに残す。
+- Covert interception raises legal and privacy problems. Users see a notice and their consent is recorded. Bodies, form input and cookies are never stored, and each administrator lookup is audited.
+
+### 検証で見つけて直した不具合 / Defects found by testing and fixed
+
+使い捨ての VM で実際に IPsec 接続を行って見つけたものです。1 を除き、単体テストでは見つかりませんでした。
+Found by making real IPsec connections in a throwaway VM. Except for no. 1, unit tests had not caught them.
+
+1. **遮断ルールの構文エラー / Ruleset syntax error** — conntrack の zone に mark を直接入れられなかった。ハッシュを通す形に変更。 / A mark cannot be assigned to a conntrack zone directly; it is now hashed.
+2. **管理画面が起動しない / Console did not start** — gunicorn の設定ファイルで `config` という名前が衝突していた。 / The name `config` clashed with a gunicorn setting.
+3. **core の再起動で接続が切れる / Sessions broke when core restarted** — ハッシュの seed が読み直すたびに変わっていた。固定した。 / The hash seed changed on every reload; it is now fixed.
+4. **接続元 IP が空 / Origin IP was empty** — xl2tpd は pppd に接続元を渡さない。接続元ごとのロックも効いていなかった。カーネルの情報から求め、不明なら拒否するようにした。 / xl2tpd does not pass the peer address, so the per-origin lockout was ineffective too. It is now read from the kernel, and unknown origins are rejected.
+5. **同時接続時に接続元を取り違える / Origins mixed up on simultaneous sign-ins** — `ip l2tp` が指定外のトンネルも返していた。番号の一致を確認するようにした。 / `ip l2tp` also returned other tunnels; the tunnel number is now matched exactly.
+6. **遮断ルールの復旧が最大 5 秒遅れる / Up to 5 s to restore a deleted ruleset** — `nft monitor` で検知し、すぐ戻すようにした。 / Deletion is now detected with `nft monitor` and undone at once.
+7. **不要な DHCP ポート / Unneeded DHCP port** — strongSwan の既定プラグインが UDP 68 を開いていた。無効にした。 / A default strongSwan plugin opened UDP 68; it is disabled.
+8. **接続直後の認証ページ / Sign-in page right after connecting** — 登録が終わる前に開くと「見つからない」と表示された。自動で再確認するようにした。 / Opening it before the session was registered showed "not found"; the page now rechecks by itself.
+
+### 未検証 / Not verified
+
+- 実機の Windows と macOS からの接続。検証には、同じプロトコルと暗号の組み合わせを使う Linux クライアントを用いた。
+- Connections from real Windows and macOS machines. Tests used Linux clients with the same protocols and cipher suites.
+- SELinux が Enforcing の環境、実回線での速度、実際のメールサーバーと市販ルーターの DHCP。
+- SELinux in enforcing mode, throughput on a real line, real mail servers, and DHCP on commercial routers.
