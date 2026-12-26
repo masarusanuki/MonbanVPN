@@ -1,0 +1,167 @@
+"""監査ログ。
+
+1 件ごとに DB・journald・JSON Lines ファイルへ書き、必要なら外部 syslog にも送る。
+各行は直前の行の MAC を含む鍵つきハッシュ鎖になっていて、書き換え・削除・並べ替えを検出できる。
+"""
+import hmac
+import json
+import logging
+import os
+import queue
+import re
+import socket
+import ssl
+import threading
+import time
+
+log = logging.getLogger("vpngate.audit")
+
+WARNING = {"vpn.auth_failed", "vpn.locked", "vpn.rejected", "mfa.failed", "mfa.mail_failed",
+           "mfa.mail_limited", "admin.login_failed", "admin.locked", "admin.code_failed",
+           "admin.confirm_failed", "admin.mail_failed", "admin.mail_limited", "firewall.restored", "log.pruned", "log.forward_dropped"}
+NOTICE = {"psk.viewed", "psk.rotated", "settings.updated", "network.updated", "user.created",
+          "user.deleted", "user.updated", "user.password_reset", "admin.set", "admin.deleted",
+          "admin.password_changed", "admin.bypass_issued", "admin.bypass_used", "log.exported", "proxy.updated", "vpn.lease_lost"}
+
+
+def severity(kind):
+    return "warning" if kind in WARNING else "notice" if kind in NOTICE else "info"
+
+
+class Forwarder:
+    """外部 syslog (RFC 5424) への転送。詰まっても VPN 本体を待たせない。"""
+
+    def __init__(self):
+        self.queue = queue.Queue(maxsize=5000)
+        self.target = None
+        self.dropped = 0
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def configure(self, host, port, proto):
+        self.target = (host, int(port), proto) if host else None
+
+    def put(self, record):
+        if self.target:
+            try:
+                self.queue.put_nowait(record)
+            except queue.Full:
+                self.dropped += 1
+
+    @staticmethod
+    def format(record):
+        level = {"warning": 4, "notice": 5}.get(record["severity"], 6)
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(record["ts"]))
+        body = json.dumps(record, ensure_ascii=False)
+        return f"<{13 * 8 + level}>1 {ts} {socket.gethostname()} vpngate - {record['kind']} - {body}".encode()
+
+    def _run(self):
+        conn, current = None, None
+        while True:
+            record = self.queue.get()
+            while self.target:
+                try:
+                    if conn is None or current != self.target:
+                        if conn:
+                            conn.close()
+                        current = self.target
+                        host, port, proto = current
+                        if proto == "udp":
+                            conn = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                            conn.connect((host, port))
+                        else:
+                            conn = socket.create_connection((host, port), timeout=10)
+                            if proto == "tls":
+                                conn = ssl.create_default_context().wrap_socket(conn, server_hostname=host)
+                    data = self.format(record)
+                    if current[2] != "udp":
+                        data = str(len(data)).encode() + b" " + data        # RFC 6587
+                    conn.sendall(data)
+                    break
+                except OSError as e:
+                    log.warning("syslog 転送に失敗、再試行します: %s", e)
+                    if conn:
+                        conn.close()
+                    conn = None
+                    time.sleep(10)
+
+
+class Audit:
+    def __init__(self, db, lock, key, path=None, clock=time.time):
+        self.db, self.lock, self.clock, self.path = db, lock, clock, path
+        self.key = hmac.digest(key, b"vpngate audit chain", "sha256")
+        self.forwarder = Forwarder()
+
+    def _mac(self, prev, ts, kind, actor, remote, detail):
+        text = json.dumps([prev, repr(ts), kind, actor, remote, detail], ensure_ascii=False)
+        return hmac.digest(self.key, text.encode(), "sha256").hex()
+
+    def _head_mac(self, last_id, mac):
+        return hmac.digest(self.key, f"head:{last_id}:{mac}".encode(), "sha256").hex()
+
+    def write(self, kind, actor="", remote="", **detail):
+        # ログ行の偽造 (改行の挿入など) を防ぐ
+        actor, remote = (re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", "?", str(v))[:200]
+                         for v in (actor, remote))
+        text = json.dumps(detail, ensure_ascii=False) if detail else ""
+        if len(text) > 8000:                # JSON として壊さずに切り詰める
+            text = json.dumps({"truncated": text[:4000]}, ensure_ascii=False)
+        with self.lock:
+            ts = self.clock()
+            row = self.db.execute("SELECT mac FROM events ORDER BY id DESC LIMIT 1").fetchone()
+            mac = self._mac(row["mac"] if row else "", ts, kind, actor, remote, text)
+            self.db.execute("BEGIN")
+            try:
+                cur = self.db.execute("INSERT INTO events(ts,kind,actor,remote,detail,mac) VALUES(?,?,?,?,?,?)",
+                                      (ts, kind, actor, remote, text, mac))
+                # 末尾の切り捨ても検出できるよう、最新行を別に封印しておく
+                self.db.execute("REPLACE INTO audit_head VALUES(1,?,?)",
+                                (cur.lastrowid, self._head_mac(cur.lastrowid, mac)))
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            record = {"id": cur.lastrowid, "ts": ts, "severity": severity(kind), "kind": kind,
+                      "actor": actor, "remote": remote, "detail": detail, "mac": mac}
+            line = json.dumps(record, ensure_ascii=False)
+            if self.path:
+                try:                                    # logrotate 後も追従するよう毎回開く
+                    fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                    with os.fdopen(fd, "w") as f:
+                        f.write(line + "\n")
+                except OSError as e:
+                    log.error("監査ログファイルに書けません: %s", e)
+        log.log(logging.WARNING if record["severity"] == "warning" else logging.INFO, "%s", line)
+        self.forwarder.put(record)
+
+    def verify(self):
+        """鎖をたどり、最初に壊れている行の id を返す (正常なら None)。"""
+        with self.lock:
+            prev, last, count = None, 0, 0
+            for r in self.db.execute("SELECT * FROM events ORDER BY id"):
+                if prev is None:        # 保持期限で削除した直後の先頭は、直前の MAC を保存してある
+                    base = self.db.execute("SELECT mac FROM audit_base").fetchone()
+                    prev = base["mac"] if base else ""
+                if self._mac(prev, r["ts"], r["kind"], r["actor"], r["remote"], r["detail"]) != r["mac"]:
+                    return {"ok": False, "count": count, "bad_id": r["id"]}
+                prev, last, count = r["mac"], r["id"], count + 1
+            head = self.db.execute("SELECT * FROM audit_head").fetchone()
+            if (head is None) != (count == 0) or (head and (
+                    head["last"] != last or head["mac"] != self._head_mac(last, prev))):
+                return {"ok": False, "count": count, "bad_id": last + 1}
+            return {"ok": True, "count": count, "bad_id": None}
+
+    def prune(self, days):
+        with self.lock:
+            row = self.db.execute("SELECT id,mac FROM events WHERE ts<? ORDER BY id DESC LIMIT 1",
+                                  (self.clock() - days * 86400,)).fetchone()
+            if not row:
+                return
+            self.db.execute("BEGIN")
+            try:
+                n = self.db.execute("DELETE FROM events WHERE id<=?", (row["id"],)).rowcount
+                self.db.execute("REPLACE INTO audit_base VALUES(1,?)", (row["mac"],))
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            self.write("log.pruned", "system", count=n, days=days)
