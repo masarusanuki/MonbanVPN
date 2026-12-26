@@ -1,0 +1,18 @@
+[Unit]
+Description=vpngate L2TP daemon
+After=vpngate-core.service strongswan.service
+Wants=vpngate-core.service strongswan.service
+Conflicts=xl2tpd.service
+
+[Service]
+ExecStartPre=/usr/sbin/modprobe l2tp_ppp
+# 遮断ルールが入っていない状態では絶対に起動しない
+ExecStartPre=/usr/sbin/nft list chain inet vpngate forward_vpn
+ExecStart=/usr/sbin/xl2tpd -D -c /run/vpngate/l2tp/xl2tpd.conf -p /run/vpngate/l2tp/xl2tpd.pid -C /run/vpngate/l2tp/control
+Restart=always
+RestartSec=3
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
