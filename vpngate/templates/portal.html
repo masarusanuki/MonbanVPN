@@ -1,0 +1,18 @@
+{% extends "card.html" %}{% block title %}VPN 接続の確認{% endblock %}{% block head %}{% if s.state == "none" %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}{% block body %}
+{% if s.state == "authorized" %}
+<h1>接続できました</h1><p>{{ s.user }} さんの VPN 接続は有効です。このページは閉じてかまいません。</p>{% if s.web.notice %}<p class="hint">{{ s.web.notice }}{% if s.web.mode == "inspect" %} <a href="/ca.crt">証明書を保存</a>{% endif %}</p>{% endif %}
+{% elif s.state == "pending" %}
+<h1>{{ "確認コードを入力" if s.need_code else "利用前の確認" }}</h1>
+{% if not s.need_code %}<p>下の説明を確認すると、VPN が使えるようになります。</p>
+{% elif s.mail == "failed" %}<p class="notice error">確認メールを送れませんでした。少し待って再送するか、管理者に連絡してください。</p>
+{% elif s.mail == "limited" %}<p class="notice error">確認メールの送信回数が上限に達しました。1 時間ほど待ってから接続し直してください。</p>
+{% else %}<p>{{ s.email }} にメールで送った 8 文字のコードを入力すると、VPN が使えるようになります。</p>{% endif %}
+<form method="post" action="/verify">{% if s.need_code %}<label for="code">確認コード</label>
+<input id="code" name="code" class="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" required autofocus>{% endif %}
+{% if s.web.notice %}<section class="terms"><h2>通信の記録について</h2><p>{{ s.web.notice }}</p><ul>{% if s.web.mode == "inspect" %}<li>HTTPS も復号し、開いたページの URL・日時・通信量を記録します。<li>復号するため、<a href="/ca.crt">証明書</a>の登録が必要です。{% else %}<li>接続先のサイト名・日時・通信量を記録します。HTTPS の中身は見ません。{% endif %}<li>ページの本文、入力した内容、パスワード、Cookie は記録しません。</ul>
+{% if s.need_consent %}<label class="check"><input type="checkbox" name="consent" required> 内容を確認し、同意します</label>{% endif %}</section>{% endif %}
+<button>確認する</button></form>
+{% if s.need_code %}<form method="post" action="/resend" class="sub"><button class="link" {% if s.resend_wait %}data-wait="{{ s.resend_wait }}"{% endif %}{% if not s.resend_left %} disabled{% endif %}>コードを再送する</button></form>{% endif %}
+{% else %}
+<h1>接続を確認しています</h1><p>数秒で自動的に切り替わります。変わらない場合は、VPN をいったん切断し、接続し直してください。</p>
+{% endif %}{% endblock %}
