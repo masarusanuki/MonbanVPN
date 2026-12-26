@@ -7,6 +7,11 @@ Windows と macOS の**標準機能だけで接続できる**リモートアク�
 - 対応 OS: Rocky Linux / AlmaLinux / RHEL などの 10 系 (EPEL が必要)。CPU の種類を問わない noarch パッケージで、SELinux は有効のまま使えます。Fedora は xl2tpd が配布されていないため対象外です
 - 使っている部品: strongSwan、xl2tpd、pppd、nftables、Squid
 
+## 手引き
+
+- [導入と設定の手引き](docs/install.md) (管理者向け)
+- [VPN の接続方法](docs/connect.md) (利用者向け)
+
 ## インストール
 
 ```bash

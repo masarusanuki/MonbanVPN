@@ -54,6 +54,10 @@ The initial commits were split by component after the first version was complete
 - 以前はカーネルのログに出すだけで、ユーザー名との対応や検索ができなかった。通信の最初のパケットのヘッダーだけを受け取り、ユーザー名とともに DB へ保存する。
 - Destinations used to go only to the kernel log, with no user name and no search. The header of each connection's first packet is now stored in a database with the user name.
 
+**手引きを管理者向けと利用者向けに分ける / Separate guides for administrators and users**
+- 導入と設定は `install.md`、接続方法は `connect.md`。RPM にも含める。リポジトリ名は `vpngate_secure` に変更した。
+- `install.md` covers installation and settings, `connect.md` covers connecting. Both ship in the RPM. The repository was renamed to `vpngate_secure`.
+
 **IP アドレスの制限は 2 種類 / Two IP restrictions**
 - VPN 接続と管理画面のそれぞれで、接続元を制限する。VPN は、共通フレーズの確認より前に捨てる。
 - One for VPN connections and one for the console. VPN packets are dropped before the shared phrase is even checked.

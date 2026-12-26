@@ -3,7 +3,7 @@ Version:        0.1.0
 Release:        1%{?dist}
 Summary:        L2TP/IPsec remote access VPN with e-mail MFA and a web console
 License:        Proprietary
-URL:            https://github.com/masarusanuki/ipsec_vpn
+URL:            https://github.com/masarusanuki/vpngate_secure
 Source0:        %{name}-%{version}.tar.gz
 BuildArch:      noarch
 BuildRequires:  systemd-rpm-macros
@@ -64,7 +64,7 @@ done
 [ $1 -gt 0 ] || rm -rf %{_datadir}/vpngate
 
 %files
-%doc README.md
+%doc README.md docs
 %dir %{_sysconfdir}/vpngate
 %dir %{_sysconfdir}/vpngate/tls
 %dir %attr(750,root,squid) %{_sysconfdir}/vpngate/proxy

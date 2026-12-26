@@ -9,7 +9,7 @@ fi
 V=$(sed -n 's/^Version: *//p' packaging/vpngate.spec)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/SOURCES" dist
-tar czf "$T/SOURCES/vpngate-$V.tar.gz" --exclude=__pycache__ --transform "s,^,vpngate-$V/," vpngate packaging README.md
+tar czf "$T/SOURCES/vpngate-$V.tar.gz" --exclude=__pycache__ --transform "s,^,vpngate-$V/," vpngate packaging README.md docs
 rpmbuild --quiet -bb --define "_topdir $T" packaging/vpngate.spec
 find "$T/RPMS" -name '*.rpm' -exec cp {} dist/ \;
 ls -l dist/*.rpm
