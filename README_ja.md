@@ -147,7 +147,7 @@ sudo vpngate-ctl restore /root/vpngate.backup    # 復元 (接続中の利用者
 
 版の番号は `主.副.修正` (セマンティックバージョニング) です。1.0.0 より前は、互換性のない変更か機能の追加で「副」を、不具合の修正だけなら「修正」を上げます。公開した版の RPM は差し替えません。直すときは、必ず新しい番号で出します。
 
-1. 変更と一緒に、`CHANGELOG.md` へ日本語と英語で書きます。
+1. 変更と一緒に、`CHANGELOG.md` へ書きます。1 つの項目の中に、日本語、英語の順で続けます。
 2. `packaging/vpngate_secure.spec` の `Version` と `%changelog`、`vpngate/__init__.py` の `__version__` を新しい番号にします。食い違うと単体テストが失敗します。
 3. 単体テストと結合テストを通し、`main` に反映します。
 4. `v0.2.0` のようなタグを付け、GitHub Releases に RPM と変更履歴を載せます。同じ RPM を `vpngate_secure-latest.el10.noarch.rpm` という名前でも載せます (最新版への固定リンクのため)。
