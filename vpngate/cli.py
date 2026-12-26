@@ -5,7 +5,7 @@ import os
 import sys
 
 from . import config, rpc
-from .engine import UserError
+from .errors import UserError
 
 
 def main():
@@ -17,6 +17,7 @@ def main():
     for name, text in (("admin-delete", "管理者の削除"),
                        ("admin-code", "メール不通時のログインコードを発行 (10 分有効)")):
         sub.add_parser(name, help=text).add_argument("name")
+    sub.add_parser("access-reset", help="IP アドレスによるアクセス制限を解除 (管理画面を開けなくなったとき)")
     args = p.parse_args()
     if os.geteuid():
         sys.exit("root で実行してください")
@@ -34,6 +35,9 @@ def main():
         elif args.cmd == "admin-delete":
             rpc.call(sock, "admin_delete", name=args.name)
             print("削除しました")
+        elif args.cmd == "access-reset":
+            rpc.call(sock, "access_reset")
+            print("解除しました。管理画面は config.toml の admin_networks から開けます")
         else:
             print(rpc.call(sock, "admin_code", name=args.name)["code"])
     except UserError as e:

@@ -4,24 +4,25 @@ import datetime
 import functools
 import hmac
 import io
-import ipaddress
 import json
 import os
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, url_for
 
 from . import clients, config, rpc
-from .engine import UserError
+from .errors import UserError
 
 COOKIE = "__Host-vpngate"
 EVENT_FIELDS = ["id", "ts", "severity", "kind", "actor", "remote", "detail", "mac"]
 HISTORY_FIELDS = ["sid", "user", "ip", "remote", "mfa", "started", "authorized", "ended", "reason",
                   "bytes_in", "bytes_out", "origin"]
 KINDS = [("vpn.", "VPN 接続"), ("mfa.", "メール認証"), ("admin.", "管理者"), ("user.", "ユーザー管理"),
-         ("network.", "アドレス設定"), ("proxy.", "Web プロキシ"), ("web.", "閲覧記録の参照"), ("settings.", "設定"), ("psk.", "共通フレーズ"),
+         ("network.", "アドレス設定"), ("access.", "アクセス制限"), ("proxy.", "Web プロキシ"), ("web.", "閲覧記録の参照"), ("settings.", "設定"), ("psk.", "共通フレーズ"),
          ("mail.", "テストメール"), ("alert.", "警告の通知"), ("log.", "ログ"), ("firewall.", "ファイアウォール"), ("system.", "システム")]
 
 KIND_LABELS = {
+    "access.updated": "アクセス制限を変更",
+    "access.reset": "アクセス制限を解除",
     "vpn.auth_ok": "パスワード認証 成功",
     "vpn.auth_failed": "パスワード認証 失敗",
     "vpn.locked": "ロック中のため拒否",
@@ -71,14 +72,13 @@ KIND_LABELS = {
 }
 
 
-def create_app(call=None, networks=None):
+def create_app(call=None):
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=64 * 1024, SECRET_KEY=os.urandom(32),     # flash 表示専用
                       SESSION_COOKIE_NAME="__Host-flash", SESSION_COOKIE_SECURE=True,
                       SESSION_COOKIE_SAMESITE="Strict")
     if call is None:
         cfg = config.load()
-        networks = cfg.admin_networks
         sock = cfg.run_dir + "/admin.sock"
 
         def call(method, **params):
@@ -116,7 +116,7 @@ def create_app(call=None, networks=None):
 
     @app.before_request
     def guard():
-        if not any(ipaddress.ip_address(request.remote_addr) in n for n in networks):
+        if not call("allowed", remote=request.remote_addr):
             abort(403)
         if request.endpoint == "static":
             return None
@@ -226,7 +226,8 @@ def create_app(call=None, networks=None):
         f = request.form
         return {"email": f.get("email", "").strip(), "mfa": "mfa" in f, "enabled": "enabled" in f,
                 "max_sessions": f.get("max_sessions", "1"), "note": f.get("note", ""),
-                "static_ip": f.get("static_ip", ""), "department": f.get("department", "")}
+                "static_ip": f.get("static_ip", ""), "department": f.get("department", ""),
+                "sources": f.get("sources", ""), "destinations": f.get("destinations", "")}
 
     @app.get("/users")
     def users():
@@ -240,7 +241,7 @@ def create_app(call=None, networks=None):
                 "name", "email", "note", "static_ip", "department"))]
         if request.args.get("format") == "csv":
             return as_csv("users", ["name", "department", "email", "mfa", "enabled", "static_ip", "max_sessions",
-                                    "created", "last_login", "last_remote", "note"], rows)
+                                    "created", "last_login", "last_remote", "sources", "destinations", "note"], rows)
         return render_template("users.html", users=rows, args=args, departments=departments)
 
     @app.get("/users/<name>/logs")
@@ -326,6 +327,20 @@ def create_app(call=None, networks=None):
             except UserError as e:
                 error, net = str(e), net | values
         return render_template("network.html", net=net, error=error), 400 if error else 200
+
+    # ---- IP アドレスによるアクセス制限 ----
+    @app.route("/access", methods=["GET", "POST"])
+    def access():
+        acc, error = api("get_access"), None
+        if request.method == "POST":
+            values = {k: request.form.get(k, "") for k in ("vpn_allow", "vpn_deny", "admin_allow")}
+            try:
+                api("save_access", values=values, password=request.form.get("password", ""))
+                flash("保存しました。許可しない接続元からの VPN 接続は切断しました", "ok")
+                return redirect(url_for("access"), 303)
+            except UserError as e:
+                error, acc = str(e), acc | values
+        return render_template("access.html", a=acc, error=error), 400 if error else 200
 
     # ---- Web プロキシ ----
     @app.get("/web")

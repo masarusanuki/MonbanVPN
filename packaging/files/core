@@ -1,0 +1,7 @@
+#!/usr/bin/python3 -I
+import sys
+
+sys.path.insert(0, "/usr/share/vpngate/python")
+from vpngate.core import main  # noqa: E402
+
+main()

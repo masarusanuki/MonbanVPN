@@ -1,6 +1,6 @@
-{% extends "card.html" %}{% block title %}VPN 接続の確認{% endblock %}{% block head %}{% if s.state == "none" %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}{% block body %}
+{% extends "card.html" %}{% block title %}{{ s.site }} 接続の確認{% endblock %}{% block head %}{% if s.state == "none" %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}{% block body %}<p class="site">{{ s.site }}</p>
 {% if s.state == "authorized" %}
-<h1>接続できました</h1><p>{{ s.user }} さんの VPN 接続は有効です。このページは閉じてかまいません。</p>{% if s.web.notice %}<p class="hint">{{ s.web.notice }}{% if s.web.mode == "inspect" %} <a href="/ca.crt">証明書を保存</a>{% endif %}</p>{% endif %}
+<h1>接続できました</h1><p>{{ s.user }} さんの 接続は有効です。このページは閉じてかまいません。</p>{% if s.web.notice %}<p class="hint">{{ s.web.notice }}{% if s.web.mode == "inspect" %} <a href="/ca.crt">証明書を保存</a>{% endif %}</p>{% endif %}
 {% elif s.state == "pending" %}
 <h1>{{ "確認コードを入力" if s.need_code else "利用前の確認" }}</h1>
 {% if not s.need_code %}<p>下の説明を確認すると、VPN が使えるようになります。</p>

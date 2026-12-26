@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from .network import _nets
+from .network import parse_nets
 
 log = logging.getLogger("vpngate.proxy")
 HTTP_PORT, HTTPS_PORT, LOG_PORT, FORWARD_PORT = 10081, 10444, 10514, 10082
@@ -68,7 +68,7 @@ def parse(raw):
     if conf["proxy_mode"] != "off" and not 10 <= len(notice) <= 2000:
         raise ValueError("利用者への説明文は 10〜2000 文字で入力してください")
     return {"mode": conf["proxy_mode"], "no_decrypt": domains(conf["proxy_no_decrypt"]),
-            "block": domains(conf["proxy_block"]), "bypass": _nets(conf["proxy_bypass"], "プロキシを通さない宛先"),
+            "block": domains(conf["proxy_block"]), "bypass": parse_nets(conf["proxy_bypass"], "プロキシを通さない宛先"),
             "days": days, "notice": notice}
 
 

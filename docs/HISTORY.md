@@ -22,6 +22,8 @@ The initial commits were split by component after the first version was complete
 | 8 | アドレスの割り当てを、LAN の DHCP とサーバー発行から選ぶ | Choose between the LAN's DHCP server and local assignment |
 | 9 | 管理者が通信を確認できる強制プロキシ | Forced proxy so administrators can review traffic |
 | 10 | メールアドレスに関する設定を全て画面で行う | Every e-mail address setting available in the console |
+| 11 | 汎用的に使えるパッケージにする | Make the package general-purpose |
+| 12 | IP アドレスによるアクセス制限 | Access restrictions by IP address |
 
 ### 主な判断 / Key decisions
 
@@ -41,6 +43,18 @@ The initial commits were split by component after the first version was complete
 - 無断の傍受は、通信の秘密とプライバシーの問題になる。接続時に説明を表示し、同意を記録する。本文・入力内容・Cookie は保存しない。管理者による閲覧も監査ログに残す。
 - Covert interception raises legal and privacy problems. Users see a notice and their consent is recorded. Bodies, form input and cookies are never stored, and each administrator lookup is audited.
 
+**汎用化 / Making it general-purpose**
+- VPN の名前を設定できるようにし、Python のバージョンに依存しない場所へ配置した。DB には版番号を付け、更新時に自動で変換する。
+- The VPN name is configurable, files no longer depend on the Python version, and the database carries a version so upgrades convert it automatically.
+- Fedora も対象にする予定だったが、xl2tpd が配布されていないため見送った。対象は RHEL 10 系とする。
+- Fedora was planned but dropped because it does not ship xl2tpd. The target is the RHEL 10 family.
+
+**IP アドレスの制限は 5 種類 / Five kinds of IP restriction**
+- VPN の接続元 (全員・ユーザー別)、届く宛先 (全員・ユーザー別)、管理画面の接続元。全員の接続元は、共通フレーズの確認より前に捨てる。
+- VPN origins (global and per user), reachable destinations (global and per user), and console origins. The global origin rule drops packets before the shared phrase is even checked.
+- 管理画面の接続元は、以前は設定ファイルだけで扱っていた。画面から変えられるようにし、自分を締め出す設定は保存させず、コンソールに解除コマンドを用意した。
+- Console origins used to live only in the config file. They can now be changed in the console, which refuses settings that would lock you out; `vpngate-ctl access-reset` is the way back in.
+
 ### 検証で見つけて直した不具合 / Defects found by testing and fixed
 
 使い捨ての VM で実際に IPsec 接続を行って見つけたものです。1 を除き、単体テストでは見つかりませんでした。
@@ -54,10 +68,11 @@ Found by making real IPsec connections in a throwaway VM. Except for no. 1, unit
 6. **遮断ルールの復旧が最大 5 秒遅れる / Up to 5 s to restore a deleted ruleset** — `nft monitor` で検知し、すぐ戻すようにした。 / Deletion is now detected with `nft monitor` and undone at once.
 7. **不要な DHCP ポート / Unneeded DHCP port** — strongSwan の既定プラグインが UDP 68 を開いていた。無効にした。 / A default strongSwan plugin opened UDP 68; it is disabled.
 8. **接続直後の認証ページ / Sign-in page right after connecting** — 登録が終わる前に開くと「見つからない」と表示された。自動で再確認するようにした。 / Opening it before the session was registered showed "not found"; the page now rechecks by itself.
+9. **SELinux が有効だとプロキシが通信できない / The proxy could not connect out with SELinux enforcing** — `NoNewPrivileges` により Squid が `init_t` のまま動き、外への接続を拒否されていた。起動方法を変え、制限を緩めずに解決した。 / `NoNewPrivileges` kept Squid in `init_t`, which may not connect out. Starting it through `env` fixed this without loosening the sandbox.
 
 ### 未検証 / Not verified
 
 - 実機の Windows と macOS からの接続。検証には、同じプロトコルと暗号の組み合わせを使う Linux クライアントを用いた。
 - Connections from real Windows and macOS machines. Tests used Linux clients with the same protocols and cipher suites.
-- SELinux が Enforcing の環境、実回線での速度、実際のメールサーバーと市販ルーターの DHCP。
-- SELinux in enforcing mode, throughput on a real line, real mail servers, and DHCP on commercial routers.
+- 実回線での速度、実際のメールサーバーと市販ルーターの DHCP。
+- Throughput on a real line, real mail servers, and DHCP on commercial routers.

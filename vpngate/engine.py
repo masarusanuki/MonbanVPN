@@ -18,8 +18,9 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import crypto, dhcp, mailer, network, origin, proxy
+from . import access, crypto, dhcp, mailer, network, origin, proxy
 from .audit import Audit, severity
+from .errors import UserError
 
 log = logging.getLogger("vpngate.engine")
 
@@ -39,6 +40,7 @@ ADMIN_IDLE = 15 * 60
 ADMIN_LIFETIME = 8 * 3600
 
 SETTINGS = {
+    "site_name": "VPN",
     "smtp_host": "", "smtp_port": 587, "smtp_security": "starttls",
     "smtp_user": "", "smtp_password": "", "smtp_from": "", "smtp_from_name": "", "smtp_reply_to": "", "alert_to": "",
     "syslog_host": "", "syslog_port": 6514, "syslog_proto": "tls", "log_retention_days": 400,
@@ -62,13 +64,11 @@ ALERTS = {
     "network.updated": "アドレス設定が変更されました",
     "settings.updated": "設定が変更されました",
     "proxy.updated": "プロキシ設定が変更されました",
+    "access.updated": "IP アドレスによるアクセス制限が変更されました",
+    "access.reset": "IP アドレスによるアクセス制限が解除されました",
     "firewall.restored": "遮断ルールが消えたため復旧しました",
 }
 ALERT_INTERVAL = 600        # 同じ種類の通知は 10 分に 1 通まで
-
-
-class UserError(Exception):
-    """利用者にそのまま見せてよいエラー。"""
 
 
 @dataclass
@@ -150,6 +150,7 @@ class Engine:
         self.alerted = {}           # 種類 -> (最後に送った時刻, その後に省いた件数)
         self.net_error = None
         self._load_network()
+        self.access = self.fw.access = access.parse(self._load(access.DEFAULTS), cfg.admin_networks)
         self.web = self.fw.web = proxy.parse(self._load(proxy.DEFAULTS))
         self.ip_user = {r["ip"]: r["user"] for r in db.execute("SELECT ip,user FROM sessions")}
         self.weblog = proxy.WebLog(web_path, lambda ip: self.ip_user.get(ip, "?"), clock)
@@ -178,7 +179,7 @@ class Engine:
                 + "\n詳しくは管理画面の「ログ」を確認してください。\n")
         for to in conf["alert_to"].split():
             self.spawn(self._deliver, Pending(), {"user": "alert", "remote": ""}, to,
-                       "[VPN] " + ALERTS[kind], body, "alert")
+                       f"[{conf['site_name']}] " + ALERTS[kind], body, "alert")
 
     @staticmethod
     def _restart_l2tp():
@@ -275,6 +276,9 @@ class Engine:
         """成功時は (MS-CHAPv2 の authenticator response, 割り当てる IP)、失敗時は None。"""
         plain = raw_name.rpartition("\\")[2]        # Windows の DOMAIN\user
         name = plain.lower()
+        if not self.access.vpn_ok(remote):      # 通常は IPsec の入口で遮断済み。二重の確認
+            self.event("vpn.rejected", name[:64], remote, reason="source address")
+            return None
         with self.lock:
             known = USERNAME.match(name)
             # 存在しない名前は 1 つにまとめ、failures を際限なく増やさせない
@@ -290,6 +294,9 @@ class Engine:
                 self._fail(*scopes)
                 self.event("vpn.auth_failed", name, remote,
                            reason="disabled" if user and good else "credentials")
+                return None
+            if user["sources"] and not access.contains(network.parse_nets(user["sources"], ""), remote):
+                self.event("vpn.rejected", name, remote, reason="source address (user)")
                 return None
         try:                        # DHCP は数秒かかり得るので、ロックの外で行う
             ip = self._allocate(user, remote, mark, ifname)
@@ -448,7 +455,7 @@ class Engine:
             self.db.execute("INSERT INTO history(sid,user,ifname,pid,ip,remote,mfa,started) VALUES"
                             "(:sid,:user,:ifname,:pid,:ip,:remote,:mfa,:started)",
                             row | {"mfa": account["mfa"]})
-            self.fw.add_session(ifname, ip)
+            self.fw.add_session(ifname, ip, network.parse_nets(account["destinations"], ""))
             self.event("vpn.connected", name, remote, ip=ip, mfa=bool(account["mfa"]))
             self.spawn(self._record_origin, row, hold.mark)
             consent = self._needs_consent(account)
@@ -513,14 +520,15 @@ class Engine:
             return
         code, state.challenge = self._new_challenge()
         state.sent_at, state.sends, state.mail_state = self.clock(), state.sends + 1, "sending"
-        ttl = self.settings()["code_ttl_min"]
+        conf = self.settings()
+        ttl, site = conf["code_ttl_min"], conf["site_name"]
         when = time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(self.clock()))
-        body = (f"VPN 接続の確認コードです。\n\n    {crypto.format_code(code)}\n\n"
+        body = (f"{site} への接続の確認コードです。\n\n    {crypto.format_code(code)}\n\n"
                 f"接続後に開くページ {self.portal_url} に {ttl} 分以内に入力してください。\n\n"
                 f"ユーザー: {row['user']}\n接続元: {row['remote']}\n日時: {when}\n\n"
                 "心当たりがない場合、パスワードが漏れている可能性があります。\n"
                 "コードを誰にも伝えず、すぐに管理者へ連絡してください。\n")
-        self.spawn(self._deliver, state, row, account["email"], "VPN 接続の確認コード", body)
+        self.spawn(self._deliver, state, row, account["email"], f"[{site}] 接続の確認コード", body)
 
     def _deliver(self, state, row, to, subject, body, kind="mfa"):
         try:
@@ -537,18 +545,18 @@ class Engine:
 
     def portal_status(self, ip):
         with self.lock:
-            url = self.portal_url
+            url, site = self.portal_url, self.settings()["site_name"]
             web = {"mode": self.web["mode"], "notice": self.web["notice"] if self.web["mode"] != "off" else ""}
             row = self._by_ip(ip)
             if not row:
-                return {"state": "none", "url": url}
+                return {"state": "none", "url": url, "site": site}
             if row["state"] == "authorized":
-                return {"state": "authorized", "user": row["user"], "url": url, "web": web}
+                return {"state": "authorized", "user": row["user"], "url": url, "site": site, "web": web}
             state, account = self.pending.get(row["sid"]), self._user(row["user"])
             if not state or not account:
-                return {"state": "none", "url": url}
+                return {"state": "none", "url": url, "site": site}
             wait = max(0, int(state.sent_at + RESEND_WAIT - self.clock() + 0.999))
-            return {"state": "pending", "url": url, "web": web, "need_code": state.need_code,
+            return {"state": "pending", "url": url, "site": site, "web": web, "need_code": state.need_code,
                     "need_consent": state.need_consent, "user": row["user"], "email": mask_email(account["email"]),
                     "mail": state.mail_state, "resend_wait": wait,
                     "resend_left": max(0, RESEND_MAX + 1 - state.sends)}
@@ -614,16 +622,17 @@ class Engine:
     def restore(self):
         """core 再起動時: 生きている認証済みセッションだけ引き継ぐ。"""
         with self.lock:
-            keep = []
+            keep, users = [], {}
             for row in self.db.execute("SELECT * FROM sessions").fetchall():
                 if row["state"] == "authorized" and self.alive(row["pid"], row["ifname"], row["ifindex"]):
                     keep.append((row["ifname"], row["ip"]))
+                    users[row["ip"]] = row["user"]
                 else:           # 認証待ちはコードを失っているので接続し直してもらう
                     self.db.execute("DELETE FROM sessions WHERE sid=?", (row["sid"],))
                     self.db.execute("UPDATE history SET ended=?, reason='core_restart' WHERE sid=?",
                                     (self.clock(), row["sid"]))
                     self.kill(row)
-            self.fw.apply(keep, keep)
+            self.fw.apply(keep, keep, self._limits(users))
             if self.web["mode"] != "off":
                 proxy.ensure_ca(self.cfg)
                 proxy.write(self.web, self.net, self.cfg)
@@ -702,10 +711,10 @@ class Engine:
             code, challenge = self._new_challenge()
             token = self._open_admin(name, remote, challenge)
             if self._mail_allowed("admin:" + name):
-                body = (f"VPN 管理画面のログインコードです。\n\n    {crypto.format_code(code)}\n\n"
+                body = (f"{self.settings()['site_name']} 管理画面のログインコードです。\n\n    {crypto.format_code(code)}\n\n"
                         f"接続元: {remote}\n心当たりがない場合はパスワードを変更してください。\n")
                 self.spawn(self._deliver, Pending(), {"user": name, "remote": remote},
-                           row["email"], "VPN 管理画面のログインコード", body, "admin")
+                           row["email"], f"[{self.settings()['site_name']}] 管理画面のログインコード", body, "admin")
             else:
                 self.event("admin.mail_limited", name, remote)
             return {"token": token}
@@ -785,7 +794,8 @@ class Engine:
                         "locked": self._fail_count("vpn:user:" + r["name"]) >= FAIL_PER_SOURCE}
                     for r in self.db.execute("SELECT * FROM users ORDER BY name")]
 
-    def _user_fields(self, name, email, mfa, enabled, max_sessions, note, static_ip, department):
+    def _user_fields(self, name, email, mfa, enabled, max_sessions, note, static_ip, department,
+                     sources, destinations):
         if not EMAIL.match(str(email)):
             raise UserError("メールアドレスの形式が正しくありません")
         try:
@@ -811,11 +821,15 @@ class Engine:
             if self.db.execute("SELECT 1 FROM sessions WHERE ip=? AND user<>?",
                                (static_ip, name)).fetchone():
                 raise UserError("その IP は接続中の別ユーザーが使っています")
+        try:
+            limits = access.text(sources, "このユーザーの接続元"), access.text(destinations, "このユーザーの宛先")
+        except ValueError as e:
+            raise UserError(str(e)) from None
         return email, int(bool(mfa)), int(bool(enabled)), count, str(note)[:200], static_ip, \
-            str(department).strip()[:100]
+            str(department).strip()[:100], *limits
 
     def create_user(self, actor, remote, name, email, mfa=True, enabled=True, max_sessions=1,
-                    note="", static_ip="", department="", password=""):
+                    note="", static_ip="", department="", password="", sources="", destinations=""):
         name = str(name).strip().lower()
         if not USERNAME.match(name):
             raise UserError("ユーザー名は英小文字・数字・. _ - の 32 文字以内にしてください")
@@ -826,25 +840,25 @@ class Engine:
             if self._user(name):
                 raise UserError("同じ名前のユーザーがすでに存在します")
             fields = self._user_fields(name, email, mfa, enabled, max_sessions, note, static_ip,
-                                       department)
+                                       department, sources, destinations)
             self.db.execute("INSERT INTO users(email,mfa,enabled,max_sessions,note,static_ip,department,"
-                            "name,nthash,created) VALUES(?,?,?,?,?,?,?,?,?,?)", (*fields, name, blob, self.clock()))
+                            "sources,destinations,name,nthash,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (*fields, name, blob, self.clock()))
             self.event("user.created", actor, remote, user=name, mfa=bool(mfa))
         return {"password": generated}
 
     def update_user(self, actor, remote, name, email, mfa, enabled, max_sessions, note="",
-                    static_ip="", department=""):
+                    static_ip="", department="", sources="", destinations=""):
         with self.lock:
             old = self._need_user(name)
             fields = self._user_fields(name, email, mfa, enabled, max_sessions, note, static_ip,
-                                       department)
-            self.db.execute("UPDATE users SET email=?,mfa=?,enabled=?,max_sessions=?,note=?,static_ip=?,department=? "
-                            "WHERE name=?",
+                                       department, sources, destinations)
+            self.db.execute("UPDATE users SET email=?,mfa=?,enabled=?,max_sessions=?,note=?,static_ip=?,department=?,"
+                            "sources=?,destinations=? WHERE name=?",
                             (*fields, name))
             self.event("user.updated", actor, remote, user=name, mfa=bool(mfa), enabled=bool(enabled),
-                       email_changed=old["email"] != email)
+                       email_changed=old["email"] != email, sources=fields[7], destinations=fields[8])
             tightened = (fields[1] and not old["mfa"]) or old["email"] != email \
-                or old["static_ip"] != fields[5]
+                or old["static_ip"] != fields[5] or (old["sources"], old["destinations"]) != fields[7:]
             if not fields[2] or tightened:
                 self._drop_user(name, "user_changed")
 
@@ -1037,7 +1051,55 @@ class Engine:
     def _apply_firewall(self):
         rows = self.db.execute("SELECT * FROM sessions").fetchall()
         self.fw.apply([(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized"],
-                      [(r["ifname"], r["ip"]) for r in rows])
+                      [(r["ifname"], r["ip"]) for r in rows], self._limits({r["ip"]: r["user"] for r in rows}))
+
+    def _limits(self, users):
+        """接続中の VPN IP -> そのユーザーが届いてよい宛先。"""
+        return {ip: network.parse_nets(u["destinations"], "") for ip, name in users.items()
+                if (u := self._user(name))}
+
+    # ---- IP アドレスによるアクセス制限 ----------------------------------------------
+    def admin_allowed(self, remote):
+        return access.contains(self.access.admin, remote)
+
+    def get_access(self, actor, remote):
+        with self.lock:
+            return self._load(access.DEFAULTS) | {
+                "admin_default": " ".join(map(str, self.cfg.admin_networks)), "remote": remote,
+                "users": [dict(r) for r in self.db.execute(
+                    "SELECT name,department,sources,destinations FROM users "
+                    "WHERE sources<>'' OR destinations<>'' ORDER BY name")]}
+
+    def save_access(self, actor, remote, values, password):
+        self._confirm(actor, password, remote)
+        values = {k: str(v).strip() for k, v in dict(values).items()}
+        if set(values) - set(access.DEFAULTS):
+            raise UserError("不明な設定項目です")
+        with self.lock:
+            try:
+                new = access.parse(self._load(access.DEFAULTS) | values, self.cfg.admin_networks)
+            except ValueError as e:
+                raise UserError(str(e)) from None
+            if not access.contains(new.admin, remote):
+                raise UserError(f"管理画面を開ける接続元に、あなたの今の接続元 {remote} を含めてください")
+            self._store(values)
+            self._apply_access(new)
+            self.event("access.updated", actor, remote, **{k: values[k] for k in sorted(values)})
+
+    def _apply_access(self, new):
+        self.access = self.fw.access = new
+        self._apply_firewall()
+        for row in self.db.execute("SELECT * FROM sessions").fetchall():
+            if not new.vpn_ok(row["remote"]):
+                self._drop(row, "source_denied")
+        self.admin_sessions = {k: s for k, s in self.admin_sessions.items() if self.admin_allowed(s.remote)}
+
+    def cli_access_reset(self):
+        """管理画面から締め出されたときに、サーバーのコンソールから初期状態へ戻す。"""
+        with self.lock:
+            self._store(access.DEFAULTS)
+            self._apply_access(access.parse(access.DEFAULTS, self.cfg.admin_networks))
+            self.event("access.reset", "root")
 
     def get_settings(self, actor, remote):
         conf = self.settings()
@@ -1067,6 +1129,8 @@ class Engine:
                 if len(value) > 255 or any(ord(c) < 32 for c in value):
                     raise UserError(f"{key} に使えない文字が含まれています")
             clean[key] = value
+        if "site_name" in clean and not re.match(r"^[^\x00-\x1f'\"<>&$`\\\\{}@]{1,40}$", clean["site_name"]):
+            raise UserError("VPN の名前は 40 文字以内で、記号 ' \" < > & $ ` { } @ を含めないでください")
         if clean.get("smtp_security", "tls") not in ("starttls", "tls"):
             raise UserError("SMTP の暗号化方式が不正です")
         if clean.get("syslog_proto", "tls") not in ("udp", "tcp", "tls"):
@@ -1193,7 +1257,7 @@ class Engine:
         return {"psk": psk}
 
     def client_info(self, actor, remote):
-        return {"ca": proxy.ca_certificate(self.cfg) if self.web["mode"] == "inspect" else "",
+        return {"site": self.settings()["site_name"], "ca": proxy.ca_certificate(self.cfg) if self.web["mode"] == "inspect" else "",
                 "server": self.net.server_address, "portal": self.portal_url,
                 "gateway": str(self.net.gateway_ip)}
 

@@ -4,7 +4,7 @@
 <body>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
 <header><a class="brand" href="/">VPN 管理</a>
-<nav>{% for ep, text in [("dashboard","接続状況"),("users","ユーザー"),("network","アドレス"),("history","接続履歴"),("web","Web 記録"),("logs","ログ"),("client_page","端末の設定"),("mail","メール"),("settings","設定")] %}
+<nav>{% for ep, text in [("dashboard","接続状況"),("users","ユーザー"),("network","アドレス"),("access","アクセス制限"),("history","接続履歴"),("web","Web 記録"),("logs","ログ"),("client_page","端末の設定"),("mail","メール"),("settings","設定")] %}
 <a href="{{ url_for(ep) }}"{% if request.endpoint == ep %} aria-current="page"{% endif %}>{{ text }}</a>{% endfor %}</nav>
 <form method="post" action="/logout">{{ csrf() }}<span>{{ session.name }}</span><button class="link">ログアウト</button></form></header>
 <main>

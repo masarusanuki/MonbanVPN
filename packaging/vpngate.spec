@@ -6,7 +6,8 @@ License:        Proprietary
 URL:            https://github.com/masarusanuki/ipsec_vpn
 Source0:        %{name}-%{version}.tar.gz
 BuildArch:      noarch
-BuildRequires:  python3-devel systemd-rpm-macros
+BuildRequires:  systemd-rpm-macros
+Requires:       python3 >= 3.11
 Requires:       python3-flask python3-gunicorn python3-argon2-cffi python3-cryptography
 Requires:       strongswan xl2tpd ppp nftables iproute openssl logrotate kmod squid
 Requires:       (kernel-modules-extra if kernel-core)
@@ -23,8 +24,9 @@ Windows / macOS の標準 VPN 機能 (事前共有キーを使う L2TP/IPsec) �
 %build
 
 %install
-install -d %{buildroot}%{python3_sitelib}
-cp -r vpngate %{buildroot}%{python3_sitelib}/
+# Python のバージョンが違うディストリビューションでも同じ RPM を使えるよう、共通の場所に置く
+install -d %{buildroot}%{_datadir}/vpngate/python
+cp -r vpngate %{buildroot}%{_datadir}/vpngate/python/
 cd packaging/files
 install -Dpm644 config.toml %{buildroot}%{_sysconfdir}/vpngate/config.toml
 install -d -m755 %{buildroot}%{_sysconfdir}/vpngate/tls
@@ -36,6 +38,7 @@ install -Dpm600 strongswan-vpngate.conf %{buildroot}%{_sysconfdir}/strongswan/sw
 install -Dpm644 charon-vpngate.conf %{buildroot}%{_sysconfdir}/strongswan/strongswan.d/vpngate.conf
 install -Dpm755 ip-up %{buildroot}%{_libexecdir}/vpngate/ip-up
 install -Dpm755 ip-down %{buildroot}%{_libexecdir}/vpngate/ip-down
+install -Dpm755 core %{buildroot}%{_libexecdir}/vpngate/core
 install -Dpm755 vpngate-ctl %{buildroot}%{_sbindir}/vpngate-ctl
 install -Dpm755 vpngate-setup %{buildroot}%{_sbindir}/vpngate-setup
 install -Dpm644 gunicorn-admin.py %{buildroot}%{_datadir}/vpngate/gunicorn-admin.py
@@ -60,7 +63,6 @@ done
 
 %files
 %doc README.md
-%{python3_sitelib}/vpngate
 %dir %{_sysconfdir}/vpngate
 %dir %{_sysconfdir}/vpngate/tls
 %dir %attr(750,root,squid) %{_sysconfdir}/vpngate/proxy

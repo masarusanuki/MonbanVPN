@@ -5,7 +5,7 @@ Wants=vpngate-core.service
 ConditionPathExists=/etc/vpngate/tls/portal.crt
 
 [Service]
-ExecStart=/usr/bin/gunicorn --worker-class gthread --workers 1 --threads 16 --timeout 60 --worker-tmp-dir /dev/shm --access-logfile - --bind 0.0.0.0:10443 --certfile /etc/vpngate/tls/portal.crt --keyfile /etc/vpngate/tls/portal.key "vpngate.portal:create_app()"
+ExecStart=/usr/bin/gunicorn --pythonpath /usr/share/vpngate/python --worker-class gthread --workers 1 --threads 16 --timeout 60 --worker-tmp-dir /dev/shm --access-logfile - --bind 0.0.0.0:10443 --certfile /etc/vpngate/tls/portal.crt --keyfile /etc/vpngate/tls/portal.key "vpngate.portal:create_app()"
 Restart=always
 RestartSec=2
 User=vpngate-portal

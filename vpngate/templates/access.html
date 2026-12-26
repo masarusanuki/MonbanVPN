@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block title %}アクセス制限{% endblock %}{% block body %}<h1>アクセス制限</h1>
+<p>IP アドレスで、接続できる場所を制限します。192.168.1.0/24 のような範囲か、1 つの IP アドレスを、空白か改行で区切って入力します。</p>
+<form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<h2>VPN の接続元</h2>
+<label for="va">許可する接続元</label><textarea id="va" name="vpn_allow" rows="4">{{ a.vpn_allow.split()|join("\n") }}</textarea><p class="hint">利用者側のグローバル IP で指定します。空欄なら、どこからでも接続できます。</p>
+<label for="vd">拒否する接続元</label><textarea id="vd" name="vpn_deny" rows="4">{{ a.vpn_deny.split()|join("\n") }}</textarea><p class="hint">許可より優先します。保存すると、該当する接続はすぐ切断されます。</p>
+<h2>管理画面の接続元</h2>
+<label for="aa">許可する接続元</label><textarea id="aa" name="admin_allow" rows="4">{{ a.admin_allow.split()|join("\n") }}</textarea><p class="hint">空欄なら、サーバーの設定ファイルの値 {{ a.admin_default }} を使います。あなたの今の接続元は {{ a.remote }} です。これを含まない設定は保存できません。</p>
+<label for="ap">あなたの管理者パスワード</label><input id="ap" type="password" name="password" autocomplete="current-password" required><button>保存</button></form>
+<h2>VPN から届く宛先</h2><p>全員に共通の宛先は<a href="/network">アドレス</a>画面で、ユーザーごとの接続元と宛先は<a href="/users">ユーザー</a>画面で設定します。</p>
+{% if a.users %}<div class="scroll"><table><thead><tr><th>制限のあるユーザー<th>所属<th>接続元<th>宛先</tr></thead><tbody>
+{% for u in a.users %}<tr><td><a href="{{ url_for('user_edit', name=u.name) }}">{{ u.name }}</a><td>{{ u.department }}<td class="num">{{ u.sources or "制限なし" }}<td class="num">{{ u.destinations or "共通の設定" }}</tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="empty">個別に制限しているユーザーはいません。</p>{% endif %}{% endblock %}

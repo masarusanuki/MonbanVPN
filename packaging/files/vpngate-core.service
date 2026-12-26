@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=notify
-ExecStart=/usr/bin/python3 -I -m vpngate.core
+ExecStart=/usr/libexec/vpngate/core
 Restart=always
 RestartSec=2
 WatchdogSec=60

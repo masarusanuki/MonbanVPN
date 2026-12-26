@@ -38,6 +38,7 @@ fi
 grep -qm1 -w aes /proc/cpuinfo || echo "注意: CPU に AES 命令がないため、暗号化で速度が落ちます"
 
 C=/etc/vpngate
+vp() { (cd / && PYTHONSAFEPATH=1 PYTHONPATH=/usr/share/vpngate/python python3 "$@"); }
 python3 -I - "$C/config.toml" "$WAN" "$NETS" <<'P'
 import ipaddress, json, re, subprocess, sys
 path, wan, nets = sys.argv[1:]
@@ -56,7 +57,7 @@ open(path, "w").write(text)
 P
 chmod 644 $C/config.toml
 
-python3 -I -c 'from vpngate.crypto import Vault; Vault.from_file("/etc/vpngate/master.key")'
+vp -c 'from vpngate.crypto import Vault; Vault.from_file("/etc/vpngate/master.key")'
 if [ ! -s $C/radius/servers ]; then
     openssl rand -hex 24 | tr -d '\n' > $C/radius/secret
     printf '127.0.0.1 %s\n' "$(cat $C/radius/secret)" > $C/radius/servers
@@ -70,7 +71,7 @@ if [ ! -s $C/tls/admin.crt ]; then
 fi
 PSK=/etc/strongswan/swanctl/conf.d/vpngate-secrets.conf
 if [ ! -s $PSK ]; then
-    python3 -I - <<'P'
+    vp - <<'P'
 from vpngate import config, crypto
 from vpngate.engine import Engine
 class E(Engine):
@@ -90,7 +91,7 @@ net.core.netdev_max_backlog = 5000
 S
 sysctl -q -p /etc/sysctl.d/90-vpngate.conf
 
-PORT=$(python3 -I -c 'from vpngate import config; print(config.load().admin_port)')
+PORT=$(vp -c 'from vpngate import config; print(config.load().admin_port)')
 if [ $FIREWALL = yes ] && systemctl -q is-active firewalld; then
     # VPN 側インターフェースは firewalld では素通しにし、vpngate の nftables が既定拒否で制御する
     firewall-cmd --permanent --get-zones | grep -qw vpngate || firewall-cmd -q --permanent --new-zone=vpngate

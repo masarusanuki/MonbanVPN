@@ -16,7 +16,22 @@ def _elements(nets):
     return ", ".join(str(n) for n in nets)
 
 
-def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None):
+def _source_rules(access):
+    """VPN の接続元の制限。共通フレーズの確認より前に、IPsec の入口で捨てる。"""
+    log = 'limit rate 5/second burst 20 packets log prefix "vpngate-source: " level warn'
+    wrong = [f"ip saddr {{ {_elements(access.vpn_deny)} }}"] if access.vpn_deny else []
+    if access.vpn_allow:
+        wrong += [f"ip saddr != {{ {_elements(access.vpn_allow)} }}", "meta nfproto ipv6"]
+    return "\n    ".join(f"{proto} {src} {verdict}" for src in wrong for proto, verdict in (
+        ("udp dport { 500, 4500 }", log), ("udp dport { 500, 4500 }", "drop"), ("meta l4proto esp", "drop")))
+
+
+def _limit_elements(limits):
+    """ユーザーごとの宛先制限 {VPN の IP: 宛先} を、2 つの set の要素にする。"""
+    return (", ".join(limits), ", ".join(f"{ip} . {n}" for ip, nets in limits.items() for n in nets))
+
+
+def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, access=None, limits=None):
     gw, pool = net.gateway_ip, net.pool
     portal = f"{{ {PORTAL_HTTP}, {PORTAL_HTTPS} }}"
 
@@ -24,6 +39,14 @@ def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None):
         text = ", ".join(f'"{ifname}" . {ip}' for ifname, ip in items)
         return f"elements = {{ {text} }}" if text else ""
 
+    limits = {ip: nets for ip, nets in (limits or {}).items() if nets}
+    limited, limit_dest = (f"elements = {{ {e} }}" if e else "" for e in _limit_elements(limits))
+    beyond = "ip saddr @limited ip saddr . ip daddr != @limit_dest"
+    # 宛先を制限したユーザーも、配布した DNS サーバーで名前は引ける
+    dns = (f"ip daddr {{ {_elements(sorted(set(net.dns)))} }} meta l4proto {{ tcp, udp }} th dport 53 return"
+           if net.dns else "")
+    sources = _source_rules(access) if access else ""
+    admins = access.admin if access else cfg.admin_networks
     denied = (f"ip daddr {{ {_elements(net.denied_networks)} }} reject with icmpx admin-prohibited"
               if net.denied_networks else "")
     conn_log = ('ct state new log prefix "vpngate-conn: " level info' if net.log_connections else "")
@@ -43,7 +66,7 @@ def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None):
         skip = [f"ip daddr {{ {_elements(n)} }} return" for n in (web["bypass"], net.denied_networks) if n]
         web_dnat = "\n    ".join([
             # 到達を許可していない宛先は転送せず、forward チェーンで拒否させる
-            *skip, f"ip daddr != {{ {allowed} }} return", "fib daddr type local return",
+            *skip, f"{beyond} return", f"ip daddr != {{ {allowed} }} return", "fib daddr type local return",
             f"tcp dport 80 redirect to :{proxy.HTTP_PORT}", f"tcp dport 443 redirect to :{proxy.HTTPS_PORT}"])
         web_in = (f"iifname . ip saddr @authorized tcp dport {ports} ct status dnat accept")
         # HTTP/3 はプロキシを迂回するので止める (ブラウザーは自動で TCP に切り替わる)
@@ -72,6 +95,9 @@ delete table {TABLE}
 table {TABLE} {{
   set sessions {{ type ifname . ipv4_addr; {pairs(sessions)} }}
   set authorized {{ type ifname . ipv4_addr; {pairs(authorized)} }}
+  # 宛先を制限したユーザーの VPN IP と、届いてよい宛先
+  set limited {{ type ipv4_addr; {limited} }}
+  set limit_dest {{ type ipv4_addr . ipv4_addr; flags interval; {limit_dest} }}
 
   chain early {{
     type filter hook prerouting priority raw; policy accept;
@@ -124,7 +150,8 @@ table {TABLE} {{
     type filter hook input priority filter - 5; policy accept;
     # IPsec を通っていない L2TP は受け付けない (共通フレーズの迂回防止)
     udp dport 1701 meta secpath missing counter drop
-    tcp dport {cfg.admin_port} iifname != "lo" ip saddr != {{ {_elements(cfg.admin_networks)} }} drop
+    {sources}
+    tcp dport {cfg.admin_port} iifname != "lo" ip saddr != {{ {_elements(admins)} }} drop
     tcp dport {cfg.admin_port} meta nfproto ipv6 iifname != "lo" drop
     {vpn_in} jump input_vpn
     iifname != "lo" tcp dport {ports} drop
@@ -157,8 +184,15 @@ table {TABLE} {{
     tcp flags syn / syn,rst tcp option maxseg size set rt mtu
     {c2c}
     {denied}
+    ip saddr @limited jump forward_limited
     {quic}
     ip daddr {{ {_elements(net.allowed_networks)} }} jump forward_allowed
+    {blocked}
+    reject with icmpx admin-prohibited
+  }}
+  chain forward_limited {{
+    ip saddr . ip daddr @limit_dest return
+    {dns}
     {blocked}
     reject with icmpx admin-prohibited
   }}
@@ -184,7 +218,7 @@ table {TABLE} {{
 
 class Firewall:
     def __init__(self, cfg, net=None, web=None):
-        self.cfg, self.net, self.web = cfg, net, web
+        self.cfg, self.net, self.web, self.access, self.limits = cfg, net, web, None, {}
         try:
             self.squid_uid = pwd.getpwnam("squid").pw_uid
         except KeyError:
@@ -195,8 +229,10 @@ class Firewall:
         return subprocess.run(["nft", "-f", "-"], input=script, text=True,
                               capture_output=True, check=check, timeout=10)
 
-    def apply(self, authorized=(), sessions=()):
-        self._nft(ruleset(self.cfg, self.net, authorized, sessions, self.web, self.squid_uid))
+    def apply(self, authorized=(), sessions=(), limits=None):
+        self.limits = {ip: nets for ip, nets in (limits or {}).items() if nets}
+        self._nft(ruleset(self.cfg, self.net, authorized, sessions, self.web, self.squid_uid,
+                          self.access, self.limits))
         for _, ip in authorized:
             self._arp("replace", ip)
 
@@ -212,8 +248,16 @@ class Firewall:
                 if TABLE in line and not self.present():
                     callback()
 
-    def add_session(self, ifname, ip):
-        self._nft(f'add element {TABLE} sessions {{ "{ifname}" . {ip} }}')
+    def _limit(self, action, ip, nets):
+        limited, dest = _limit_elements({ip: nets})
+        return (f"{action} element {TABLE} limited {{ {limited} }}\n"
+                f"{action} element {TABLE} limit_dest {{ {dest} }}\n") if nets else ""
+
+    def add_session(self, ifname, ip, nets=()):
+        """nets: このユーザーが届いてよい宛先 (空なら全体の設定だけに従う)。"""
+        self._nft(self._limit("add", ip, nets) + f'add element {TABLE} sessions {{ "{ifname}" . {ip} }}')
+        if nets:
+            self.limits[ip] = nets
 
     def _arp(self, action, ip):
         """DHCP モード: LAN 内からの ARP に、端末の代わりにサーバーが応答する。"""
@@ -227,6 +271,9 @@ class Firewall:
 
     def remove(self, ifname, ip):
         self._arp("del", ip)
+        nets = self.limits.pop(ip, ())
         for name in ("authorized", "sessions"):
             self._nft(f'add element {TABLE} {name} {{ "{ifname}" . {ip} }}\n'
                       f'delete element {TABLE} {name} {{ "{ifname}" . {ip} }}')
+        if nets:                # 通信を止めた後で外す
+            self._nft(self._limit("add", ip, nets) + self._limit("delete", ip, nets))

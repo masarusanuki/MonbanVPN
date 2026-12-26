@@ -98,7 +98,7 @@ post("/users/carol", {"email": "carol@example.jp", "enabled": "on", "max_session
 down("c1", "c2", "c3")
 ok("アドレス帯を変更", "HTTP=303" in post("/network", new)); time.sleep(4)
 ip = up("c3", "carol"); ok("新しいアドレス帯で接続", ip.startswith("10.50.0.20"), ip)
-ok("新しいアドレスで通信", "LAN-OK" in curl("c3", "http://192.168.50.10/"))
+ok("新しいアドレスで通信", any("LAN-OK" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
 down("c3"); time.sleep(3)
 page = ui("/users/carol/logs"); ok("ユーザー別ログ", all(x in page for x in ("10.99.0.77", "10.50.0.20", "203.0.113.3")))
 post("/logs/verify", {}); page = ui("/logs"); ok("ログの改ざん検査", "改ざんは見つかりませんでした" in page)

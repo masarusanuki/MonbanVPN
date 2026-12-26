@@ -10,7 +10,7 @@ import shutil
 import socket
 import socketserver
 
-from .engine import UserError
+from .errors import UserError
 
 log = logging.getLogger("vpngate.rpc")
 MAX = 1 << 20

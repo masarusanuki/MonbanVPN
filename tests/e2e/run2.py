@@ -14,7 +14,7 @@ for n, extra in (("dave", {"mfa": "on"}), ("erin", {})):
     post("/users/new", {"name": n, "email": n + "@example.jp", "password": PW, "enabled": "on", "max_sessions": "1"} | extra)
 
 ok("DHCP サーバーがなければ保存させない", "HTTP=400" in post("/network", dh))
-sh("systemd-run -q --unit dhcpd ip netns exec lan dnsmasq -k --port=0 --conf-file=/dev/null --interface=eth0 --bind-interfaces "
+sh("systemd-run -q --unit dhcpd -p NetworkNamespacePath=/run/netns/lan dnsmasq -k --port=0 --conf-file=/dev/null --interface=eth0 --bind-interfaces "
    "--dhcp-range=192.168.50.100,192.168.50.150,2m --dhcp-leasefile=/tmp/leases --log-dhcp --user=root; sleep 1")
 r = post("/network", dh)
 ok("DHCP に切り替え", "HTTP=303" in r, re.sub("<[^>]+>", "", r)[-500:])

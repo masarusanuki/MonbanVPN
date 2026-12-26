@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if ! command -v rpmbuild >/dev/null; then
     exec podman run --rm -v "$PWD:/src:Z" docker.io/rockylinux/rockylinux:10 \
-        bash -c 'dnf -q -y install rpm-build python3-devel systemd-rpm-macros >/dev/null && /src/packaging/build-rpm.sh'
+        bash -c 'dnf -q -y install rpm-build systemd-rpm-macros >/dev/null && /src/packaging/build-rpm.sh'
 fi
 V=$(sed -n 's/^Version: *//p' packaging/vpngate.spec)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

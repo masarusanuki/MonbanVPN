@@ -7,7 +7,7 @@ WINDOWS = r"""# VPN 接続の追加 (Windows 10 / 11)
 #   powershell -ExecutionPolicy Bypass -File .\vpn-windows.ps1
 #Requires -RunAsAdministrator
 $ErrorActionPreference = 'Stop'
-$Name   = 'Office VPN'
+$Name   = '@SITE@'
 $Server = '@SERVER@'
 $Portal = '@PORTAL@'
 
@@ -43,7 +43,7 @@ $trigger.Subscription = $xml
 $action    = New-ScheduledTaskAction -Execute 'rundll32.exe' -Argument "url.dll,FileProtocolHandler $Portal"
 $principal = New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545'
 $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName 'Office VPN sign-in' -Trigger $trigger -Action $action `
+Register-ScheduledTask -TaskName '@SITE@ sign-in' -Trigger $trigger -Action $action `
     -Principal $principal -Settings $settings -Force | Out-Null
 
 Write-Host "「$Name」を追加しました。設定 > ネットワークとインターネット > VPN から接続できます。"
@@ -81,14 +81,14 @@ MAC_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
   <key>PayloadVersion</key><integer>1</integer>
   <key>PayloadIdentifier</key><string>vpngate.@SERVER@</string>
   <key>PayloadUUID</key><string>@UUID1@</string>
-  <key>PayloadDisplayName</key><string>Office VPN</string>
+  <key>PayloadDisplayName</key><string>@SITE@</string>
   <key>PayloadContent</key><array><dict>
     <key>PayloadType</key><string>com.apple.vpn.managed</string>
     <key>PayloadVersion</key><integer>1</integer>
     <key>PayloadIdentifier</key><string>vpngate.@SERVER@.vpn</string>
     <key>PayloadUUID</key><string>@UUID2@</string>
-    <key>PayloadDisplayName</key><string>Office VPN</string>
-    <key>UserDefinedName</key><string>Office VPN</string>
+    <key>PayloadDisplayName</key><string>@SITE@</string>
+    <key>UserDefinedName</key><string>@SITE@</string>
     <key>VPNType</key><string>L2TP</string>
     <key>PPP</key><dict>
       <key>CommRemoteAddress</key><string>@SERVER@</string>
@@ -126,7 +126,7 @@ MAC_CA = """<dict>
 def build(kind, info):
     """値は network.py / config.py の検証済み (ホスト名・IP・URL の文字だけ)。"""
     def fill(text):
-        return text.replace("@SERVER@", info["server"]).replace("@PORTAL@", info["portal"]) \
+        return text.replace("@SITE@", info["site"]).replace("@SERVER@", info["server"]).replace("@PORTAL@", info["portal"]) \
                    .replace("@GATEWAY@", info["gateway"])
     ca = info.get("ca", "").strip()
     if kind == "ca" and ca:

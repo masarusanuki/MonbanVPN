@@ -12,7 +12,7 @@ jobs:
       - run: |
           dnf -q -y install epel-release
           dnf -q -y --setopt=install_weak_deps=False install python3-flask python3-gunicorn python3-argon2-cffi \
-            python3-cryptography nftables iproute squid git rpm-build python3-devel systemd-rpm-macros
+            python3-cryptography nftables iproute squid git rpm-build systemd-rpm-macros
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tests
       - run: packaging/build-rpm.sh

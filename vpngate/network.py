@@ -60,7 +60,7 @@ def _addr(value, label):
         raise ValueError(f"{label} は IPv4 アドレスで指定してください") from None
 
 
-def _nets(value, label):
+def parse_nets(value, label):
     items = [v for v in re.split(r"[\s,]+", str(value).strip()) if v]
     if len(items) > 100:
         raise ValueError(f"{label} が多すぎます")
@@ -102,8 +102,8 @@ def parse(raw, interfaces=None):
         server, pool, _addr(raw["gateway_ip"], "ゲートウェイ IP"),
         _addr(raw["range_start"], "割り当て開始"), _addr(raw["range_end"], "割り当て終了"),
         tuple(_addr(raw[k], "DNS サーバー") for k in ("dns1", "dns2") if str(raw[k]).strip()),
-        _nets(raw["allowed_networks"], "接続を許可する宛先"),
-        _nets(raw["denied_networks"], "接続を拒否する宛先"),
+        parse_nets(raw["allowed_networks"], "接続を許可する宛先"),
+        parse_nets(raw["denied_networks"], "接続を拒否する宛先"),
         bool(raw["masquerade"]), bool(raw["client_to_client"]), bool(raw["log_connections"]), mtu, mode, str(raw["lan_iface"]) if mode == "dhcp" else "", *lan)
     ends = (pool.network_address, pool.broadcast_address)
     if net.gateway_ip not in pool or net.gateway_ip in ends:

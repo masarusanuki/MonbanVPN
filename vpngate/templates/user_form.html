@@ -9,6 +9,8 @@
 <label class="check"><input type="checkbox" name="enabled"{% if not user or user.enabled %} checked{% endif %}> このユーザーの接続を許可する</label>
 <label for="sip">固定 IP</label><input id="sip" name="static_ip" value="{{ user.static_ip or '' if user }}"><p class="hint">空欄なら接続のたびに自動で割り当てます。LAN の DHCP サーバーから取得する設定では、ここは使われません。代わりに DHCP サーバー側で{% if user and user.dhcp_mac %} MAC アドレス {{ user.dhcp_mac }} に{% endif %}予約してください。</p>
 <label for="ms">同時接続数</label><input id="ms" type="number" name="max_sessions" min="1" max="10" value="{{ user.max_sessions if user else 1 }}"><p class="hint">上限を超えると、古い接続を切断します。</p>
+<label for="src">接続を許可する接続元</label><textarea id="src" name="sources" rows="2" placeholder="203.0.113.0/24">{{ (user.sources or '').split()|join("\n") if user }}</textarea><p class="hint">グローバル IP で指定します。空白か改行で区切ります。空欄なら制限しません。</p>
+<label for="dst">接続を許可する宛先</label><textarea id="dst" name="destinations" rows="2" placeholder="192.168.1.10/32">{{ (user.destinations or '').split()|join("\n") if user }}</textarea><p class="hint">このユーザーが届くサーバーを絞ります。空欄なら「アドレス」画面の設定だけに従います。どちらかを変えると、接続中のセッションは切断されます。</p>
 <label for="note">メモ</label><input id="note" name="note" maxlength="200" value="{{ user.note if user }}">
 <button>{{ "追加" if new else "保存" }}</button></form>
 {% if not new %}<h2>パスワードの再設定</h2><form method="post" action="{{ url_for('user_password', name=user.name) }}" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">

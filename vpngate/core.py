@@ -6,7 +6,8 @@ import threading
 import time
 
 from . import captive_dns, config, crypto, db, network, radius, rpc
-from .engine import Engine, UserError
+from .engine import Engine
+from .errors import UserError
 from .firewall import Firewall
 
 log = logging.getLogger("vpngate")
@@ -15,7 +16,7 @@ ADMIN_METHODS = ("list_users", "create_user", "update_user", "reset_password", "
                  "delete_user", "list_sessions", "disconnect", "list_events", "get_settings",
                  "save_settings", "test_mail", "change_admin_password", "show_psk", "rotate_psk",
                  "client_info", "get_network", "save_network", "list_history", "export_events",
-                 "verify_log", "get_proxy", "save_proxy", "web_log",
+                 "verify_log", "get_access", "save_access", "get_proxy", "save_proxy", "web_log",
                  "list_admins", "add_admin", "update_admin_email", "delete_admin")
 
 
@@ -34,7 +35,8 @@ def admin_api(engine):
         return run
     api = {n: guarded(n) for n in ADMIN_METHODS}
     api.update(login=engine.admin_login, verify=engine.admin_verify,
-               session=engine.admin_session, logout=engine.admin_logout)
+               session=engine.admin_session, logout=engine.admin_logout,
+               allowed=engine.admin_allowed)
     return api
 
 
@@ -46,7 +48,7 @@ def portal_api(engine):
 def root_api(engine):
     return {"session_up": engine.session_up, "session_down": engine.session_down,
             "admin_set": engine.cli_admin_set, "admin_delete": engine.cli_admin_delete,
-            "admin_code": engine.cli_admin_code}
+            "admin_code": engine.cli_admin_code, "access_reset": engine.cli_access_reset}
 
 
 def watch_firewall(engine):

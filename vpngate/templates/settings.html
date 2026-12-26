@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% block title %}設定{% endblock %}{% block body %}<h1>設定</h1>
 <form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<h2>表示</h2>
+<label for="nm">VPN の名前</label><input id="nm" name="site_name" maxlength="40" value="{{ s.site_name }}" required><p class="hint">認証ページ、メール、端末の接続名に使います。</p>
 <h2>認証とセッション</h2>
 <label for="ct">確認コードの有効期間 (分)</label><input id="ct" type="number" name="code_ttl_min" min="1" max="15" value="{{ s.code_ttl_min }}">
 <label for="pt">コード入力を待つ時間 (分)</label><input id="pt" type="number" name="pending_timeout_min" min="2" max="30" value="{{ s.pending_timeout_min }}"><p class="hint">過ぎると切断します。</p>

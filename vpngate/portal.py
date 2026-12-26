@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from flask import Flask, redirect, render_template, request, url_for
 
 from . import config, rpc
-from .engine import UserError
+from .errors import UserError
 
 
 def create_app(call=None):

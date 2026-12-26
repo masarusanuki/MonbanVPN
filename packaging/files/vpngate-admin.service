@@ -4,7 +4,7 @@ After=vpngate-core.service
 Wants=vpngate-core.service
 
 [Service]
-ExecStart=/usr/bin/gunicorn --worker-class gthread --workers 1 --threads 16 --timeout 60 --worker-tmp-dir /dev/shm --access-logfile - --config /usr/share/vpngate/gunicorn-admin.py "vpngate.admin:create_app()"
+ExecStart=/usr/bin/gunicorn --pythonpath /usr/share/vpngate/python --worker-class gthread --workers 1 --threads 16 --timeout 60 --worker-tmp-dir /dev/shm --access-logfile - --config /usr/share/vpngate/gunicorn-admin.py "vpngate.admin:create_app()"
 Restart=always
 RestartSec=2
 User=vpngate-admin

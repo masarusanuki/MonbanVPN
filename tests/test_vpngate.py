@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -14,8 +15,8 @@ import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from vpngate import admin, audit, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius  # noqa: E402,E501
-from vpngate.engine import UserError  # noqa: E402
+from vpngate import access, admin, audit, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius  # noqa: E402,E501
+from vpngate.errors import UserError  # noqa: E402
 
 logging.disable(logging.CRITICAL)
 
@@ -24,18 +25,20 @@ ADMIN_PW = "Admin-Battery-77"
 
 
 class FakeFW:
-    net = None
+    net = access = None
 
     def __init__(self):
-        self.sessions, self.auth, self.applied = set(), set(), 0
+        self.sessions, self.auth, self.applied, self.limits = set(), set(), 0, {}
 
-    def apply(self, authorized=(), sessions=()):
+    def apply(self, authorized=(), sessions=(), limits=None):
+        self.limits = limits or {}
         self.auth, self.sessions, self.applied = set(authorized), set(sessions), self.applied + 1
 
     def present(self):
         return True
 
-    def add_session(self, i, ip):
+    def add_session(self, i, ip, nets=()):
+        self.limits[ip] = nets
         self.sessions.add((i, ip))
 
     def authorize(self, i, ip):
@@ -134,6 +137,30 @@ class Crypto(unittest.TestCase):
         self.assertEqual(v.open(blob, "nt:alice"), b"x")
         with self.assertRaises(ValueError):
             v.open(blob, "nt:bob")
+
+    def test_db_versions(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = db.connect(d + "/a")
+            con.execute("INSERT INTO settings VALUES('x','1')")
+            con.close()
+            with unittest.mock.patch.multiple(db, MIGRATIONS=[*db.MIGRATIONS, "ALTER TABLE settings ADD note TEXT"],
+                                              VERSION=db.VERSION + 1):
+                con = db.connect(d + "/a")
+                self.assertEqual(tuple(con.execute("SELECT * FROM settings").fetchone()), ("x", "1", None))
+                con.close()
+            with self.assertRaisesRegex(RuntimeError, "新しい"):
+                db.connect(d + "/a")
+
+    def test_db_upgrade_from_first_version(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = sqlite3.connect(d + "/a")
+            con.executescript("CREATE TABLE users(name TEXT PRIMARY KEY); INSERT INTO users VALUES('alice');"
+                              "PRAGMA user_version=1;")
+            con.close()
+            con = db.connect(d + "/a")
+            row = con.execute("SELECT * FROM users").fetchone()
+            self.assertEqual((row["name"], row["sources"], row["destinations"]), ("alice", "", ""))
+            con.close()
 
     def test_vault_rejects_loose_permissions(self):
         with tempfile.TemporaryDirectory() as d:
@@ -324,6 +351,58 @@ class Addresses(Base):
                 self.e.save_network("boss", "", bad, ADMIN_PW)
         with self.assertRaisesRegex(UserError, "管理者パスワード"):
             self.e.save_network("boss", "", {}, "wrong")
+
+
+class AccessLimits(Base):
+    ME = "192.168.1.10"
+
+    def save(self, **values):
+        self.e.save_access("boss", self.ME, values, ADMIN_PW)
+
+    def test_vpn_sources(self):
+        self.up()
+        self.save(vpn_allow="203.0.113.0/24, 198.51.100.7")
+        self.assertEqual(len(self.fw.sessions), 1, "許可した接続元は切らない")
+        self.assertIsNone(self.login(remote="192.0.2.1"))
+        self.assertTrue(self.login(remote="198.51.100.7"))
+        self.save(vpn_deny="203.0.113.5")
+        self.assertEqual((self.fw.sessions, self.killed), (set(), ["ppp0"]))
+        self.assertIsNone(self.login(), "拒否は許可より優先")
+        self.assertTrue(self.login(remote="203.0.113.6"))
+        self.assertIn("vpn.rejected", self.kinds())
+
+    def test_admin_sources(self):
+        with self.assertRaisesRegex(UserError, "192.168.1.10"):
+            self.save(admin_allow="10.0.0.0/8")
+        self.assertTrue(self.e.admin_allowed(self.ME))
+        self.save(admin_allow=self.ME)
+        self.assertFalse(self.e.admin_allowed("192.168.1.11"))
+        self.assertFalse(self.e.admin_allowed("::1"))
+        self.e.cli_access_reset()
+        self.assertTrue(self.e.admin_allowed("192.168.1.11"))
+
+    def test_rejects_bad_values(self):
+        for bad in ("x", "10.0.0.1/8", "300.1.1.1", "::/0"):
+            with self.assertRaises(UserError):
+                self.save(vpn_allow=bad)
+            with self.assertRaises(UserError):
+                self.e.update_user("boss", "", "alice", "alice@example.jp", True, True, 1, destinations=bad)
+        with self.assertRaises(UserError):
+            self.e.save_access("boss", self.ME, {"vpn_allow": ""}, "wrong")
+
+    def test_per_user(self):
+        self.e.update_user("boss", "", "alice", "alice@example.jp", False, True, 1, sources="203.0.113.0/24",
+                           destinations="192.168.1.10 192.168.9.0/24")
+        self.assertIsNone(self.login(remote="198.51.100.7"))
+        ip = self.up()
+        nets = tuple(map(ipaddress.IPv4Network, ("192.168.1.10/32", "192.168.9.0/24")))
+        self.assertEqual(self.fw.limits[ip], nets)
+        self.e._apply_firewall()
+        self.assertEqual(self.fw.limits, {ip: nets}, "ルールの読み直しでも制限が残る")
+        self.e.restore()
+        self.assertEqual(self.fw.limits, {ip: nets}, "再起動しても制限が残る")
+        self.e.update_user("boss", "", "alice", "alice@example.jp", False, True, 1)
+        self.assertEqual(self.fw.sessions, set(), "制限を変えたら接続し直す")
 
 
 class DhcpMode(Base):
@@ -615,6 +694,9 @@ class AdminLogin(Base):
                 self.e.save_settings("boss", "", {"alert_to": bad}, ADMIN_PW)
         with self.assertRaises(UserError):
             self.e.save_settings("boss", "", {"smtp_from_name": "x\nBcc: b@example.jp"}, ADMIN_PW)
+        for bad in ("a'; calc '", "<b>", "x$(y)", "", "a`b", "a\\b"):
+            with self.subTest(bad), self.assertRaises(UserError):
+                self.e.save_settings("boss", "", {"site_name": bad}, ADMIN_PW)
         self.e.save_settings("boss", "", {"alert_to": "a@example.jp, b@example.jp"}, ADMIN_PW)
         self.now += 601
         self.mails.clear()
@@ -697,7 +779,7 @@ class Web(Base):
 
     def client(self):
         api = core.admin_api(self.e)
-        return admin.create_app(lambda m, **k: api[m](**k), self.cfg.admin_networks).test_client()
+        return admin.create_app(lambda m, **k: api[m](**k)).test_client()
 
     def post(self, c, path, data=None, origin=None, csrf=True):
         data = dict(data or {})
@@ -724,7 +806,7 @@ class Web(Base):
         c = self.signed_in()
         self.up()
         self.e.save_network("boss", "", {"server_address": "vpn.example.jp"}, ADMIN_PW)
-        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/web/settings", "/network", "/settings", "/mail", "/mail/admins/boss", "/logs", "/history",
+        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/web/settings", "/network", "/access", "/settings", "/mail", "/mail/admins/boss", "/logs", "/history",
                      "/clients", "/logs?kind=vpn.&level=warning&text=alice&from=2026-01-01&to=bad&before=x",
                      "/logs?format=csv", "/history?format=csv", "/clients/windows", "/clients/mac-profile",
                      "/clients/mac-script"):
@@ -828,10 +910,13 @@ class Generated(Base):
     def test_ruleset_is_valid(self):
         for raw in ({}, {"denied_networks": "10.0.0.0/8 192.168.9.0/24", "client_to_client": True,
                          "log_connections": False},
-                    {"address_mode": "dhcp", "lan_iface": "lan0", "denied_networks": "10.0.0.0/8"}):
+                    {"address_mode": "dhcp", "lan_iface": "lan0", "dns1": "192.168.1.1", "denied_networks": "10.0.0.0/8"}):
             web = proxy.parse({"proxy_mode": "log", "proxy_bypass": "192.168.5.0/24"} if raw else {})
             net = network.parse(raw, [{"ifname": "lan0", "address": "192.168.1.2/24"}])
-            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23)
+            limits = {"10.99.0.10": network.parse_nets("192.168.1.10 192.168.9.0/24", "")} if raw else {}
+            acc = access.parse({"vpn_allow": "203.0.113.0/24" if raw else "", "vpn_deny": "203.0.113.9 192.0.2.0/24",
+                                "admin_allow": ""}, self.cfg.admin_networks)
+            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23, acc, limits)
             r = subprocess.run(["nft", "-c", "-f", "-"], input=text, text=True, capture_output=True)
             self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -849,7 +934,7 @@ class Generated(Base):
             self.assertEqual((r.returncode, bad), (0, []), r.stderr[-1500:])
 
     def test_client_files_have_no_psk(self):
-        info = {"server": "vpn.example.jp", "portal": "http://10.99.0.1/", "gateway": "10.99.0.1"}
+        info = {"site": "社内 VPN", "server": "vpn.example.jp", "portal": "http://10.99.0.1/", "gateway": "10.99.0.1"}
         import plistlib
         info["ca"] = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
         plist = plistlib.loads(clients.build("mac-profile", info)[1])

@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS users(
   mfa INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
   max_sessions INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '',
   static_ip TEXT UNIQUE,
-  created REAL NOT NULL, last_login REAL, last_remote TEXT, consent TEXT NOT NULL DEFAULT '');
+  created REAL NOT NULL, last_login REAL, last_remote TEXT, consent TEXT NOT NULL DEFAULT '',
+  sources TEXT NOT NULL DEFAULT '', destinations TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS admins(
   name TEXT PRIMARY KEY, email TEXT NOT NULL, pwhash TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value BLOB NOT NULL);
@@ -35,6 +36,26 @@ CREATE INDEX IF NOT EXISTS history_started ON history(started);
 """
 
 
+# スキーマを変えるときは、ここに「版 n から n+1 へ上げる SQL」を足す (SCHEMA も最新の形に直す)
+MIGRATIONS = [
+    # 1 → 2: ユーザーごとの接続元・宛先の制限
+    "ALTER TABLE users ADD sources TEXT NOT NULL DEFAULT '';"
+    "ALTER TABLE users ADD destinations TEXT NOT NULL DEFAULT ''",
+]
+VERSION = 1 + len(MIGRATIONS)
+
+
+def migrate(con):
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    if version > VERSION:
+        raise RuntimeError(f"DB の版 {version} は、このパッケージ (版 {VERSION}) より新しいため開けません")
+    if version:
+        for i in range(version, VERSION):
+            con.executescript(f"BEGIN; {MIGRATIONS[i - 1]}; PRAGMA user_version={i + 1}; COMMIT;")
+    con.executescript(SCHEMA)
+    con.execute(f"PRAGMA user_version={VERSION}")
+
+
 def connect(path):
     if path != ":memory:":
         os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
@@ -43,5 +64,5 @@ def connect(path):
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
     con.execute("PRAGMA secure_delete=ON")
-    con.executescript(SCHEMA)
+    migrate(con)
     return con

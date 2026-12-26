@@ -21,7 +21,8 @@ WARNING = {"vpn.auth_failed", "vpn.locked", "vpn.rejected", "mfa.failed", "mfa.m
            "admin.confirm_failed", "admin.mail_failed", "admin.mail_limited", "firewall.restored", "log.pruned", "log.forward_dropped"}
 NOTICE = {"psk.viewed", "psk.rotated", "settings.updated", "network.updated", "user.created",
           "user.deleted", "user.updated", "user.password_reset", "admin.set", "admin.deleted", "admin.updated",
-          "admin.password_changed", "admin.bypass_issued", "admin.bypass_used", "log.exported", "proxy.updated", "vpn.lease_lost"}
+          "admin.password_changed", "admin.bypass_issued", "admin.bypass_used", "log.exported", "proxy.updated", "vpn.lease_lost",
+          "access.updated", "access.reset"}
 
 
 def severity(kind):

@@ -45,3 +45,4 @@ p.notice{padding:.7rem 1rem;border-radius:4px;background:var(--okbg)}p.notice.er
 .sub{margin-top:1.2rem;text-align:center}
 @media(max-width:40rem){.pair{grid-template-columns:1fr}header,main{padding-inline:1rem}}
 .terms{border-top:1px solid var(--line);margin-top:1.4rem;padding-top:.4rem;font-size:.94rem}.terms h2{margin:.8rem 0 .3rem}.terms ul{padding-left:1.2rem;margin:.4rem 0}
+.site{margin:0;color:var(--mute);font-weight:600}
