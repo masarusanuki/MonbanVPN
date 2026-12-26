@@ -1,0 +1,4 @@
+#!/usr/bin/python3 -I
+from vpngate.cli import main
+
+main()
