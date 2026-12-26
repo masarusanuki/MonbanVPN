@@ -76,7 +76,7 @@ fi
 [ $1 -gt 0 ] || rm -rf %{_datadir}/vpngate
 
 %files
-%doc README.md CHANGELOG.md docs
+%doc README.md README_ja.md README_en.md CHANGELOG.md docs
 %dir %{_sysconfdir}/vpngate
 %dir %{_sysconfdir}/vpngate/tls
 %dir %attr(750,root,squid) %{_sysconfdir}/vpngate/proxy

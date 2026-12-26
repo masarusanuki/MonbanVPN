@@ -784,7 +784,7 @@ class Version(unittest.TestCase):
         self.assertRegex(spec, rf"(?m)^Version: +{re.escape(version)}$")
         self.assertIn(f"- {version}-1", spec.partition("%changelog")[2].splitlines()[1])
         self.assertEqual(re.search(r"(?m)^## \[([^\]]+)\]", log)[1], version)
-        for path in ("README.md", "docs/install.md"):       # 手引きは最新版への固定リンクだけを使う
+        for path in ("README.md", "README_ja.md", "README_en.md", "docs/install.md"):       # 手引きは最新版への固定リンクだけを使う
             self.assertNotRegex(read(path), r"vpngate_secure-\d")
 
 

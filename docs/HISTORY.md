@@ -42,6 +42,7 @@ The initial commits were split by component after the first version was complete
 | 27 | バックアップを取れるようにする | Provide backups |
 | 28 | 見つかった問題や開発の記録を Issues にも載せる | Post findings and development history to Issues too |
 | 29 | 共通フレーズをユーザーごとに変えられるようにする (方式上できず、見送り) | Let the shared phrase differ per user (declined: not possible with this protocol) |
+| 30 | README を日本語版と英語版に分ける | Provide separate Japanese and English READMEs |
 
 ### 主な判断 / Key decisions
 

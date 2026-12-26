@@ -61,6 +61,7 @@ for flags, extra in ((0x0002, 0), (0x4002, 1)):
     head = struct.pack("!H", flags) + (struct.pack("!H", 8 + len(body)) if extra else b"") + struct.pack("!2H", {m[1]}, {m[2]})
     for _ in range(3): s.sendto(head + body, ("203.0.113.1", 1701))
 """))
+    sh("pkill -9 -f '[c]l-c1/opt'")         # 残すと、次の接続で経路をそちらへ向けてしまう
     time.sleep(3)
     seen = sh("cat /tmp/inject.log /tmp/inject2.log")
     ok("番号を探して他人の L2TP セッションへ割り込むことはできない", "9999:" not in seen and "INJECT" not in seen, seen)

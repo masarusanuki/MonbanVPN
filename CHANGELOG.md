@@ -29,6 +29,8 @@ See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found i
 - A download link that always points to the latest version.
 - 設定、利用者、ログを、暗号化した 1 つのファイルにバックアップして、復元できるようにしました。管理画面の「設定」か `vpngate-ctl backup` で作り、`vpngate-ctl restore` で戻します。
 - Settings, users and logs can be backed up to one encrypted file and restored. Create it on the settings page or with `vpngate-ctl backup`, and restore it with `vpngate-ctl restore`.
+- README を日本語版と英語版に分けました。
+- The README now has separate Japanese and English versions.
 - この変更履歴を加えました。
 - Added this changelog.
 
