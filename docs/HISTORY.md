@@ -21,6 +21,7 @@ The initial commits were split by component after the first version was complete
 | 7 | 速度を落とさない | Do not slow traffic down |
 | 8 | アドレスの割り当てを、LAN の DHCP とサーバー発行から選ぶ | Choose between the LAN's DHCP server and local assignment |
 | 9 | 管理者が通信を確認できる強制プロキシ | Forced proxy so administrators can review traffic |
+| 10 | メールアドレスに関する設定を全て画面で行う | Every e-mail address setting available in the console |
 
 ### 主な判断 / Key decisions
 

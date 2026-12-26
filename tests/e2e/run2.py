@@ -9,7 +9,7 @@ base = {"server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "
         "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "denied_networks": "192.168.50.66/32",
         "mtu": "1350", "masquerade": "on", "log_connections": "on", "password": ADMIN}
 dh = base | {"address_mode": "dhcp", "lan_iface": "lan0"}
-post("/settings", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_security": "tls", "smtp_from": "vpn@example.jp", "password": ADMIN})
+post("/mail", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_security": "tls", "smtp_from": "vpn@example.jp", "password": ADMIN})
 for n, extra in (("dave", {"mfa": "on"}), ("erin", {})):
     post("/users/new", {"name": n, "email": n + "@example.jp", "password": PW, "enabled": "on", "max_sessions": "1"} | extra)
 

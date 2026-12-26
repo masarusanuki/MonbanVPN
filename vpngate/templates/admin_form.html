@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block title %}管理者 {{ row.name }}{% endblock %}{% block body %}<h1>管理者 {{ row.name }}</h1>
+<form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}"><label for="e">メールアドレス</label><input id="e" type="email" name="email" value="{{ row.email }}" required>
+<p class="hint">間違えるとログインコードを受け取れなくなります。変更したことは、今のアドレスにも知らせます。</p>
+<label for="p">あなたの管理者パスワード</label><input id="p" type="password" name="password" autocomplete="current-password" required><button>変更</button></form>
+{% if row.name != session.name %}<h2>削除</h2><form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}"><input type="hidden" name="delete" value="1"><label for="p2">あなたの管理者パスワード</label><input id="p2" type="password" name="password" autocomplete="current-password" required><button class="danger">この管理者を削除</button></form>{% endif %}
+<p><a class="button secondary" href="/mail">戻る</a></p>{% endblock %}

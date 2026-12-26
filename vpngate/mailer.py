@@ -2,14 +2,16 @@
 import smtplib
 import ssl
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formataddr, formatdate, make_msgid
 
 
 def send(conf, to, subject, body):
     if not conf.get("smtp_host") or not conf.get("smtp_from"):
         raise RuntimeError("SMTP が未設定です")
     msg = EmailMessage()
-    msg["From"] = conf["smtp_from"]
+    msg["From"] = formataddr((conf.get("smtp_from_name", ""), conf["smtp_from"]))
+    if conf.get("smtp_reply_to"):
+        msg["Reply-To"] = conf["smtp_reply_to"]
     msg["To"] = to
     msg["Subject"] = subject
     msg["Date"] = formatdate(localtime=True)

@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block title %}メール{% endblock %}{% block body %}<h1>メール</h1>
+<p>確認コードと警告を送るための設定です。利用者のアドレスは<a href="/users">ユーザー</a>画面で変更します。</p>
+<form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<h2>メール送信 (SMTP)</h2>
+<label for="h">サーバー</label><input id="h" name="smtp_host" value="{{ s.smtp_host }}">
+<div class="pair"><div><label for="po">ポート</label><input id="po" type="number" name="smtp_port" value="{{ s.smtp_port }}"></div>
+<div><label for="se">暗号化</label><select id="se" name="smtp_security"><option value="starttls"{% if s.smtp_security=="starttls" %} selected{% endif %}>STARTTLS (587)</option><option value="tls"{% if s.smtp_security=="tls" %} selected{% endif %}>TLS (465)</option></select></div></div>
+<label for="su">ユーザー</label><input id="su" name="smtp_user" value="{{ s.smtp_user }}" autocomplete="off">
+<label for="sp">パスワード</label><input id="sp" type="password" name="smtp_password" autocomplete="new-password" placeholder="{{ '設定済み。変更するときだけ入力' if s.smtp_password }}">
+<h2>差出人</h2>
+<label for="sf">メールアドレス</label><input id="sf" type="email" name="smtp_from" value="{{ s.smtp_from }}">
+<label for="sn">表示名</label><input id="sn" name="smtp_from_name" maxlength="100" value="{{ s.smtp_from_name }}" placeholder="VPN 管理者">
+<label for="sr">返信先アドレス</label><input id="sr" type="email" name="smtp_reply_to" value="{{ s.smtp_reply_to }}"><p class="hint">空欄なら、差出人のアドレスに返信されます。</p>
+<h2>警告の通知先</h2>
+<label for="al">メールアドレス</label><textarea id="al" name="alert_to" rows="3">{{ s.alert_to.split()|join("\n") }}</textarea><p class="hint">1 行に 1 件、10 件まで。認証失敗によるロック、管理者・共通フレーズ・設定の変更、遮断ルールの復旧を知らせます。同じ種類の通知は 10 分に 1 通までです。</p>
+<label for="ap">あなたの管理者パスワード</label><input id="ap" type="password" name="password" autocomplete="current-password" required><button>保存</button></form>
+<h2>テスト送信</h2><form method="post" action="/mail/test" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}"><label for="to">宛先</label><input id="to" type="email" name="to"><p class="hint">保存済みの設定で送ります。空欄なら、あなたのアドレスに送ります。</p><button>テストメールを送る</button></form>
+<h2>管理者のアドレス</h2><p>管理画面のログインコードは、ここに登録したアドレスに届きます。</p>
+<div class="scroll"><table><thead><tr><th>管理者名<th>メールアドレス<th>登録日<th></tr></thead><tbody>
+{% for a in admins %}<tr><td>{{ a.name }}{% if a.name == session.name %} (あなた){% endif %}<td>{{ a.email }}<td class="num">{{ a.created|dt }}<td><a href="{{ url_for('admin_edit', name=a.name) }}">変更</a></tr>{% endfor %}</tbody></table></div>
+<h2>管理者の追加</h2><form method="post" action="/mail/admins" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label for="an">管理者名</label><input id="an" name="name" required autocomplete="off" autocapitalize="none"><label for="ae">メールアドレス</label><input id="ae" type="email" name="email" required>
+<label for="np">新しい管理者のパスワード</label><input id="np" type="password" name="new_password" autocomplete="new-password" minlength="12" required>
+<label for="ap2">あなたの管理者パスワード</label><input id="ap2" type="password" name="password" autocomplete="current-password" required><button>追加</button></form>{% endblock %}

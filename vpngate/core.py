@@ -15,7 +15,8 @@ ADMIN_METHODS = ("list_users", "create_user", "update_user", "reset_password", "
                  "delete_user", "list_sessions", "disconnect", "list_events", "get_settings",
                  "save_settings", "test_mail", "change_admin_password", "show_psk", "rotate_psk",
                  "client_info", "get_network", "save_network", "list_history", "export_events",
-                 "verify_log", "get_proxy", "save_proxy", "web_log")
+                 "verify_log", "get_proxy", "save_proxy", "web_log",
+                 "list_admins", "add_admin", "update_admin_email", "delete_admin")
 
 
 def admin_api(engine):

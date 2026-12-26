@@ -19,10 +19,10 @@ net = {"address_mode": "local", "server_address": "203.0.113.1", "pool": "10.99.
        "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "denied_networks": "192.168.50.66/32",
        "mtu": "1350", "masquerade": "on", "log_connections": "on", "password": ADMIN}
 r = post("/network", net); ok("アドレス設定を保存", "HTTP=303" in r, r)
-r = post("/settings", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_security": "tls", "smtp_from": "vpn@example.jp",
+r = post("/mail", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_security": "tls", "smtp_from": "vpn@example.jp",
                        "syslog_host": "192.168.50.10", "syslog_port": "514", "syslog_proto": "udp", "password": ADMIN})
 ok("メール設定を保存", "HTTP=303" in r, r)
-t = time.time(); post("/settings/test-mail", {}); time.sleep(1); ok("テストメール", os.path.exists("/tmp/mail/boss"))
+t = time.time(); post("/mail/test", {}); time.sleep(1); ok("テストメール", os.path.exists("/tmp/mail/boss"))
 for n, extra in (("alice", {"mfa": "on"}), ("bob", {"mfa": "on"}), ("carol", {"static_ip": "10.99.0.77"})):
     r = post("/users/new", {"name": n, "email": n + "@example.jp", "password": PW, "enabled": "on", "max_sessions": "1", "department": "総務部"} | extra)
     ok(f"ユーザー作成 {n}", "HTTP=200" in r, r)

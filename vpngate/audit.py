@@ -20,7 +20,7 @@ WARNING = {"vpn.auth_failed", "vpn.locked", "vpn.rejected", "mfa.failed", "mfa.m
            "mfa.mail_limited", "admin.login_failed", "admin.locked", "admin.code_failed",
            "admin.confirm_failed", "admin.mail_failed", "admin.mail_limited", "firewall.restored", "log.pruned", "log.forward_dropped"}
 NOTICE = {"psk.viewed", "psk.rotated", "settings.updated", "network.updated", "user.created",
-          "user.deleted", "user.updated", "user.password_reset", "admin.set", "admin.deleted",
+          "user.deleted", "user.updated", "user.password_reset", "admin.set", "admin.deleted", "admin.updated",
           "admin.password_changed", "admin.bypass_issued", "admin.bypass_used", "log.exported", "proxy.updated", "vpn.lease_lost"}
 
 

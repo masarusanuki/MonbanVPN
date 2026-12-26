@@ -592,6 +592,39 @@ class AdminLogin(Base):
         with self.assertRaises(UserError):
             self.e.save_settings("boss", "", {"smtp_host": "evil.example"}, ADMIN_PW)
 
+    def test_admin_addresses(self):
+        with self.assertRaisesRegex(UserError, "管理者パスワード"):
+            self.e.add_admin("boss", "", "sub", "sub@example.jp", "Another-Pass-88", "wrong")
+        self.e.add_admin("boss", "", "sub", "sub@example.jp", "Another-Pass-88", ADMIN_PW)
+        with self.assertRaisesRegex(UserError, "すでに存在"):
+            self.e.add_admin("boss", "", "BOSS", "x@example.jp", "Another-Pass-88", ADMIN_PW)
+        half = self.e.admin_login("sub", "Another-Pass-88", self.R)["token"]
+        code = self.code()
+        self.e.update_admin_email("boss", "", "sub", "new@example.jp", ADMIN_PW)
+        self.assertEqual(self.mails[-1][0], "sub@example.jp", "変更前のアドレスに知らせる")
+        with self.assertRaises(UserError):
+            self.e.admin_verify(half, code, self.R)
+        with self.assertRaises(UserError):
+            self.e.delete_admin("boss", "", "boss", ADMIN_PW)
+        self.e.delete_admin("boss", "", "sub", ADMIN_PW)
+        self.assertEqual([a["name"] for a in self.e.list_admins("", "")], ["boss"])
+
+    def test_alert_recipients(self):
+        for bad in ("x", "a@example.jp\nBcc: b@example.jp", " ".join(f"a{i}@example.jp" for i in range(11))):
+            with self.assertRaises(UserError):
+                self.e.save_settings("boss", "", {"alert_to": bad}, ADMIN_PW)
+        with self.assertRaises(UserError):
+            self.e.save_settings("boss", "", {"smtp_from_name": "x\nBcc: b@example.jp"}, ADMIN_PW)
+        self.e.save_settings("boss", "", {"alert_to": "a@example.jp, b@example.jp"}, ADMIN_PW)
+        self.now += 601
+        self.mails.clear()
+        for _ in range(8):
+            self.login(pw="bad")
+        self.assertEqual([m[0] for m in self.mails], ["a@example.jp", "b@example.jp"], "同じ種類は 1 通だけ")
+        self.now += 601
+        self.login(pw="bad")
+        self.assertIn("他に 2 件", self.mails[-1][1])
+
     def test_weak_passwords(self):
         for bad in ("short", "aaaaaaaaaaaaaaaa", "xx-bobby-12345", "パスワードパスワードです"):
             with self.subTest(bad), self.assertRaises(UserError):
@@ -691,7 +724,7 @@ class Web(Base):
         c = self.signed_in()
         self.up()
         self.e.save_network("boss", "", {"server_address": "vpn.example.jp"}, ADMIN_PW)
-        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/web/settings", "/network", "/settings", "/logs", "/history",
+        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/web/settings", "/network", "/settings", "/mail", "/mail/admins/boss", "/logs", "/history",
                      "/clients", "/logs?kind=vpn.&level=warning&text=alice&from=2026-01-01&to=bad&before=x",
                      "/logs?format=csv", "/history?format=csv", "/clients/windows", "/clients/mac-profile",
                      "/clients/mac-script"):

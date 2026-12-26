@@ -40,13 +40,31 @@ ADMIN_LIFETIME = 8 * 3600
 
 SETTINGS = {
     "smtp_host": "", "smtp_port": 587, "smtp_security": "starttls",
-    "smtp_user": "", "smtp_password": "", "smtp_from": "",
+    "smtp_user": "", "smtp_password": "", "smtp_from": "", "smtp_from_name": "", "smtp_reply_to": "", "alert_to": "",
     "syslog_host": "", "syslog_port": 6514, "syslog_proto": "tls", "log_retention_days": 400,
     "code_ttl_min": 5, "pending_timeout_min": 10, "session_max_hours": 12,
 }
 SETTING_RANGES = {"syslog_port": (1, 65535), "log_retention_days": (30, 3650),
                   "smtp_port": (1, 65535), "code_ttl_min": (1, 15),
                   "pending_timeout_min": (2, 30), "session_max_hours": (1, 168)}
+
+
+# 通知先アドレスへ知らせる出来事
+ALERTS = {
+    "vpn.locked": "VPN の認証失敗が続き、接続を制限しました",
+    "admin.locked": "管理画面のログイン失敗が続き、制限しました",
+    "admin.set": "管理者が追加または再設定されました",
+    "admin.updated": "管理者のメールアドレスが変更されました",
+    "admin.deleted": "管理者が削除されました",
+    "admin.password_changed": "管理者パスワードが変更されました",
+    "admin.bypass_issued": "非常用ログインコードが発行されました",
+    "psk.rotated": "共通フレーズが変更されました",
+    "network.updated": "アドレス設定が変更されました",
+    "settings.updated": "設定が変更されました",
+    "proxy.updated": "プロキシ設定が変更されました",
+    "firewall.restored": "遮断ルールが消えたため復旧しました",
+}
+ALERT_INTERVAL = 600        # 同じ種類の通知は 10 分に 1 通まで
 
 
 class UserError(Exception):
@@ -129,7 +147,7 @@ class Engine:
         self.interfaces, self.probe, self.peer = interfaces, probe, peer
         self.dhcp_client, self.proxy_service, self.renewing = dhcp_client, proxy_service, set()
         self.audit = Audit(db, self.lock, vault.key, audit_path, clock)
-        self.event = self.audit.write
+        self.alerted = {}           # 種類 -> (最後に送った時刻, その後に省いた件数)
         self.net_error = None
         self._load_network()
         self.web = self.fw.web = proxy.parse(self._load(proxy.DEFAULTS))
@@ -138,6 +156,30 @@ class Engine:
         self._configure_syslog()
 
     # ---- 共通 ----------------------------------------------------------------
+    def event(self, kind, actor="", remote="", **detail):
+        self.audit.write(kind, actor, remote, **detail)
+        if kind in ALERTS:
+            self._alert(kind, actor, remote)
+
+    def _alert(self, kind, actor, remote):
+        conf = self.settings()
+        if not conf["alert_to"]:
+            return
+        with self.lock:
+            now, (last, skipped) = self.clock(), self.alerted.get(kind, (0, 0))
+            if now < last + ALERT_INTERVAL:
+                self.alerted[kind] = (last, skipped + 1)
+                return
+            self.alerted[kind] = (now, 0)
+        clean = re.sub(r"[^\x20-\x7e]", "?", actor)[:64]
+        body = (f"{ALERTS[kind]}。\n\n対象: {clean}\n接続元: {remote or '-'}\n"
+                f"日時: {time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(now))}\n"
+                + (f"前回の通知から、同じ種類の出来事が他に {skipped} 件ありました。\n" if skipped else "")
+                + "\n詳しくは管理画面の「ログ」を確認してください。\n")
+        for to in conf["alert_to"].split():
+            self.spawn(self._deliver, Pending(), {"user": "alert", "remote": ""}, to,
+                       "[VPN] " + ALERTS[kind], body, "alert")
+
     @staticmethod
     def _restart_l2tp():
         subprocess.run(["systemctl", "--no-block", "restart", "vpngate-l2tp.service"],
@@ -1008,7 +1050,11 @@ class Engine:
         for key, value in dict(values).items():
             if key not in SETTINGS:
                 raise UserError("不明な設定項目です")
-            if key in SETTING_RANGES:
+            if key == "alert_to":
+                value = " ".join(dict.fromkeys(re.split(r"[\s,]+", str(value).strip())))
+                if value and (len(value.split()) > 10 or not all(EMAIL.match(v) for v in value.split())):
+                    raise UserError("通知先は、正しいメールアドレスを 10 件以内で指定してください")
+            elif key in SETTING_RANGES:
                 low, high = SETTING_RANGES[key]
                 try:
                     value = int(value)
@@ -1025,8 +1071,9 @@ class Engine:
             raise UserError("SMTP の暗号化方式が不正です")
         if clean.get("syslog_proto", "tls") not in ("udp", "tcp", "tls"):
             raise UserError("syslog の方式が不正です")
-        if clean.get("smtp_from") and not EMAIL.match(clean["smtp_from"]):
-            raise UserError("送信元メールアドレスの形式が正しくありません")
+        for key, label in (("smtp_from", "送信元"), ("smtp_reply_to", "返信先")):
+            if clean.get(key) and not EMAIL.match(clean[key]):
+                raise UserError(f"{label}メールアドレスの形式が正しくありません")
         with self.lock:
             # 保存済みの SMTP パスワードを別サーバーへ送らせない
             old = self.settings()
@@ -1037,17 +1084,68 @@ class Engine:
             self._configure_syslog()
             self.event("settings.updated", actor, remote, keys=sorted(clean))
 
-    def test_mail(self, actor, remote):
+    def test_mail(self, actor, remote, to=""):
+        if to and not EMAIL.match(str(to)):
+            raise UserError("宛先メールアドレスの形式が正しくありません")
         with self.lock:
             if not self._mail_allowed("test:" + actor):
                 raise UserError("テスト送信の回数が多すぎます")
-            row = self.db.execute("SELECT email FROM admins WHERE name=?", (actor,)).fetchone()
+            to = to or self.db.execute("SELECT email FROM admins WHERE name=?", (actor,)).fetchone()["email"]
+        self.event("mail.test", actor, remote, to=mask_email(to))
         try:
-            self.send_mail(self.settings(), row["email"], "VPN テストメール",
+            self.send_mail(self.settings(), to, "VPN テストメール",
                            "このメールが届いていれば、メール送信の設定は正常です。\n")
         except Exception as e:
             raise UserError(f"送信できませんでした: {str(e)[:200]}") from None
-        return {"to": mask_email(row["email"])}
+        return {"to": to}
+
+    # ---- 管理者のアカウントとメールアドレス ------------------------------------------
+    def list_admins(self, actor, remote):
+        with self.lock:
+            return [dict(r) for r in self.db.execute("SELECT name,email,created FROM admins ORDER BY name")]
+
+    def add_admin(self, actor, remote, name, email, new_password, password):
+        self._confirm(actor, password, remote)
+        name = str(name).strip().lower()
+        with self.lock:
+            if self.db.execute("SELECT 1 FROM admins WHERE name=?", (name,)).fetchone():
+                raise UserError("同じ名前の管理者がすでに存在します")
+            self._set_admin(name, str(email).strip(), str(new_password))
+            self.event("admin.set", actor, remote, admin=name)
+
+    def update_admin_email(self, actor, remote, name, email, password):
+        self._confirm(actor, password, remote)
+        email = str(email).strip()
+        if not EMAIL.match(email):
+            raise UserError("メールアドレスの形式が正しくありません")
+        with self.lock:
+            row = self.db.execute("SELECT email FROM admins WHERE name=?", (name,)).fetchone()
+            if not row:
+                raise UserError("管理者が見つかりません")
+            if row["email"] == email:
+                return
+            self.db.execute("UPDATE admins SET email=? WHERE name=?", (email, name))
+            # 古いアドレスに届いたコードでログインを完了させない
+            self.admin_sessions = {k: s for k, s in self.admin_sessions.items()
+                                   if s.name != name or not s.challenge}
+            self.event("admin.updated", actor, remote, admin=name, old=mask_email(row["email"]),
+                       new=mask_email(email))
+        # 乗っ取りに気付けるよう、変更前のアドレスにも知らせる
+        self.spawn(self._deliver, Pending(), {"user": name, "remote": remote}, row["email"],
+                   "VPN 管理者のメールアドレスが変更されました",
+                   f"管理者 {name} のメールアドレスが {mask_email(email)} に変更されました。\n"
+                   f"操作した管理者: {actor}\n接続元: {remote}\n\n"
+                   "心当たりがない場合は、すぐに他の管理者へ連絡してください。\n", "admin")
+
+    def delete_admin(self, actor, remote, name, password):
+        self._confirm(actor, password, remote)
+        if name == actor:
+            raise UserError("自分自身は削除できません。別の管理者で操作してください")
+        with self.lock:
+            if not self.db.execute("DELETE FROM admins WHERE name=?", (name,)).rowcount:
+                raise UserError("管理者が見つかりません")
+            self.admin_sessions = {k: s for k, s in self.admin_sessions.items() if s.name != name}
+            self.event("admin.deleted", actor, remote, admin=name)
 
     def change_admin_password(self, actor, remote, password, new_password):
         self._confirm(actor, password, remote)
@@ -1101,7 +1199,10 @@ class Engine:
 
     # ---- root の CLI 専用 --------------------------------------------------------
     def cli_admin_set(self, name, email, password):
-        name = name.lower()
+        self._set_admin(name.lower(), email, password)
+        self.event("admin.set", "root", "", admin=name.lower())
+
+    def _set_admin(self, name, email, password):
         if not USERNAME.match(name):
             raise UserError("管理者名の形式が正しくありません")
         if not EMAIL.match(email):
@@ -1112,7 +1213,6 @@ class Engine:
                             "email=excluded.email, pwhash=excluded.pwhash",
                             (name, email, hashed, self.clock()))
             self.admin_sessions = {k: s for k, s in self.admin_sessions.items() if s.name != name}
-            self.event("admin.set", "root", "", admin=name)
 
     def cli_admin_delete(self, name):
         with self.lock:

@@ -19,7 +19,7 @@ HISTORY_FIELDS = ["sid", "user", "ip", "remote", "mfa", "started", "authorized",
                   "bytes_in", "bytes_out", "origin"]
 KINDS = [("vpn.", "VPN 接続"), ("mfa.", "メール認証"), ("admin.", "管理者"), ("user.", "ユーザー管理"),
          ("network.", "アドレス設定"), ("proxy.", "Web プロキシ"), ("web.", "閲覧記録の参照"), ("settings.", "設定"), ("psk.", "共通フレーズ"),
-         ("log.", "ログ"), ("firewall.", "ファイアウォール"), ("system.", "システム")]
+         ("mail.", "テストメール"), ("alert.", "警告の通知"), ("log.", "ログ"), ("firewall.", "ファイアウォール"), ("system.", "システム")]
 
 KIND_LABELS = {
     "vpn.auth_ok": "パスワード認証 成功",
@@ -60,6 +60,7 @@ KIND_LABELS = {
     "psk.rotated": "共通フレーズを変更",
     "proxy.updated": "プロキシ設定の変更",
     "proxy.consent": "記録に同意",
+    "mail.test": "テストメール", "alert.mail_sent": "警告を通知", "alert.mail_failed": "警告の通知失敗", "admin.updated": "管理者のメール変更",
     "web.viewed": "閲覧記録を参照",
     "log.exported": "ログを出力",
     "log.verified": "ログの改ざん検査",
@@ -360,22 +361,62 @@ def create_app(call=None, networks=None):
     def settings():
         return render_template("settings.html", s=api("get_settings"))
 
-    @app.post("/settings")
-    @handles("settings")
-    def settings_save():
+    def save_form():
         f = request.form
         values = {k: v.strip() for k, v in f.items() if k not in ("csrf", "password", "smtp_password")}
         if f.get("smtp_password"):
             values["smtp_password"] = f["smtp_password"]
         api("save_settings", values=values, password=f.get("password", ""))
         flash("保存しました", "ok")
+
+    @app.post("/settings")
+    @handles("settings")
+    def settings_save():
+        save_form()
         return redirect(url_for("settings"), 303)
 
-    @app.post("/settings/test-mail")
-    @handles("settings")
-    def test_mail():
-        flash(f"{api('test_mail')['to']} にテストメールを送りました", "ok")
-        return redirect(url_for("settings"), 303)
+    # ---- メール ----
+    @app.get("/mail")
+    def mail():
+        return render_template("mail.html", s=api("get_settings"), admins=api("list_admins"))
+
+    @app.post("/mail")
+    @handles("mail")
+    def mail_save():
+        save_form()
+        return redirect(url_for("mail"), 303)
+
+    @app.post("/mail/test")
+    @handles("mail")
+    def mail_test():
+        flash(f"{api('test_mail', to=request.form.get('to', '').strip())['to']} にテストメールを送りました", "ok")
+        return redirect(url_for("mail"), 303)
+
+    @app.post("/mail/admins")
+    @handles("mail")
+    def admin_add():
+        f = request.form
+        api("add_admin", name=f.get("name", ""), email=f.get("email", ""),
+            new_password=f.get("new_password", ""), password=f.get("password", ""))
+        flash("管理者を追加しました", "ok")
+        return redirect(url_for("mail"), 303)
+
+    @app.route("/mail/admins/<name>", methods=["GET", "POST"])
+    def admin_edit(name):
+        row = next((a for a in api("list_admins") if a["name"] == name), None) or abort(404)
+        error, f = None, request.form
+        if request.method == "POST":
+            try:
+                if "delete" in f:
+                    api("delete_admin", name=name, password=f.get("password", ""))
+                    flash(f"管理者 {name} を削除しました", "ok")
+                else:
+                    api("update_admin_email", name=name, email=f.get("email", ""), password=f.get("password", ""))
+                    flash("メールアドレスを変更し、変更前のアドレスにも知らせました", "ok")
+                return redirect(url_for("mail"), 303)
+            except UserError as e:
+                error = str(e)
+        return render_template("admin_form.html", row=row, error=error), 400 if error else 200
 
     @app.post("/settings/psk/show")
     @handles("settings")
