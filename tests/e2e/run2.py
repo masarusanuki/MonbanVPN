@@ -54,7 +54,7 @@ ok("HTTP/3 (UDP 443) は遮断", sh("ip netns exec c3 python3 -c \"import socket
 time.sleep(1); page = ui("/web")
 ok("誰がどこへ接続したかを記録", re.search(r"erin.*?http://web\.example/page", page, re.S) and re.search(r"dave.*?https://web\.example", page, re.S), re.sub("<[^>]+>", " ", page)[-900:])
 ok("? 以降と HTTPS のパスは記録しない", "secret=abc" not in page and "privatepath" not in page)
-c0 = curl("c3", "http://192.168.50.10:8000/", "-o /dev/null")
+page = ui("/traffic?user=erin&port=80"); ok("プロキシ経由でも元の宛先 IP を記録", re.search(r"<td[^>]*>192\.168\.50\.10<td>TCP<td[^>]*>80", page), page[-600:])
 
 # --- HTTPS の復号 ---
 ok("復号モードへ", "HTTP=303" in post("/web/settings", P | {"proxy_mode": "inspect"})); time.sleep(5)

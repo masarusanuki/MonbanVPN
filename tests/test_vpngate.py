@@ -14,7 +14,7 @@ import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from vpngate import access, admin, audit, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius  # noqa: E402,E501
+from vpngate import access, admin, audit, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius, traffic  # noqa: E402,E501
 from vpngate.errors import UserError  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -509,6 +509,48 @@ class Proxy(Base):
         self.assertEqual(self.e.web_log("boss", "")["rows"], [])
 
 
+class Traffic(Base):
+    @staticmethod
+    def packet(src, dst, proto=6, port=443, frag=0):
+        head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 60, 0, frag, 64, proto, 0,
+                           ipaddress.IPv4Address(src).packed, ipaddress.IPv4Address(dst).packed)
+        return head + struct.pack("!HH", 50000, port) + b"\0" * 16
+
+    def test_records(self):
+        ip = self.up()
+        for args in ((443,), (443,), (22,)):
+            self.e.traffic.add(self.packet(ip, "192.168.1.10", 6, *args))
+        self.e.traffic.add(self.packet(ip, "192.0.2.9", 1))
+        self.e.traffic.add(self.packet("10.99.0.200", "192.0.2.9", 17, 53))
+        rows = self.e.traffic_log("boss", "", user="alice")["rows"]
+        self.assertEqual([(r["dst"], r["proto"], r["port"], r["service"], r["count"]) for r in rows],
+                         [("192.0.2.9", "ICMP", None, "", 1), ("192.168.1.10", "TCP", 22, "SSH", 1),
+                          ("192.168.1.10", "TCP", 443, "HTTPS", 2)])
+        for kw, want in (({"text": "192.0.2.9"}, 2), ({"proto": "UDP"}, 1), ({"port": 22}, 1), ({"user": "?"}, 1)):
+            self.assertEqual(len(self.e.traffic_log("boss", "", **kw)["rows"]), want, kw)
+        self.assertIn("traffic.viewed", self.kinds())
+        self.now += 401 * 86400
+        self.e.tick()
+        self.assertEqual(self.e.traffic_log("boss", "")["rows"], [])
+
+    def test_malformed_packets(self):
+        for bad in (b"", b"\x45" * 10, b"\x60" + b"\0" * 40):
+            self.assertIsNone(traffic.parse_packet(bad))
+        self.assertIsNone(traffic.parse_packet(self.packet("10.0.0.1", "10.0.0.2", frag=5))[3], "分割の後続")
+        data = self.packet("10.0.0.1", "10.0.0.2")
+        attr = struct.pack("=HH", 4 + len(data), 9) + data
+        msg = struct.pack("=IHHII", 20 + len(attr), 4 << 8, 0, 0, 0) + b"\0" * 4 + attr
+        self.assertEqual(list(traffic.packets(msg * 2)), [data] * 2)
+        self.assertEqual(list(traffic.packets(b"\0" * 64)), [])
+        with self.assertRaises(OSError):
+            list(traffic.packets(struct.pack("=IHHIIi", 20, 2, 0, 0, 0, -1)))
+
+    def test_lost_records_are_reported(self):
+        self.e.traffic.lost = 3
+        self.e.tick()
+        self.assertIn("traffic.lost", self.kinds())
+
+
 class Audit(Base):
     def test_chain_detects_tampering(self):
         self.up()
@@ -776,7 +818,7 @@ class Web(Base):
         c = self.signed_in()
         self.up()
         self.e.save_network("boss", "", {"server_address": "vpn.example.jp"}, ADMIN_PW)
-        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/web/settings", "/network", "/access", "/settings", "/mail", "/mail/admins/boss", "/logs", "/history",
+        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/traffic", "/traffic?format=csv", "/traffic?proto=TCP&port=443&text=x&before=z&user=alice", "/web/settings", "/network", "/access", "/settings", "/mail", "/mail/admins/boss", "/logs", "/history",
                      "/clients", "/logs?kind=vpn.&level=warning&text=alice&from=2026-01-01&to=bad&before=x",
                      "/logs?format=csv", "/history?format=csv", "/clients/windows", "/clients/mac-profile",
                      "/clients/mac-script"):

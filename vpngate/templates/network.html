@@ -15,5 +15,5 @@
 <label for="mtu">MTU</label><input id="mtu" type="number" name="mtu" min="1280" max="1400" value="{{ net.mtu }}"><p class="hint">1350 なら、PPPoE (1454) の回線でもパケットが分割されず速度が落ちません。通信が不安定な場合は 1280 に下げます。</p>
 <label class="check"><input type="checkbox" name="masquerade"{% if net.masquerade %} checked{% endif %}> VPN からの通信をサーバーの IP に変換する (NAT)</label>
 <label class="check"><input type="checkbox" name="client_to_client"{% if net.client_to_client %} checked{% endif %}> VPN 利用者どうしの通信を許可する</label>
-<label class="check"><input type="checkbox" name="log_connections"{% if net.log_connections %} checked{% endif %}> 利用者の通信先を記録する</label><p class="hint">新しい通信が始まるたびに 1 行だけ記録します。通信中の速度には影響しません。</p>
+<label class="check"><input type="checkbox" name="log_connections"{% if net.log_connections %} checked{% endif %}> 利用者の通信先を記録する</label><p class="hint">宛先の IP アドレスとプロトコルを「通信記録」画面で確認できます。記録するのは通信の開始時だけなので、速度には影響しません。</p>
 <label for="pw">あなたの管理者パスワード</label><input id="pw" type="password" name="password" autocomplete="current-password" required><button>保存</button></form>{% endblock %}

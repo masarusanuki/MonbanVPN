@@ -23,7 +23,8 @@ The initial commits were split by component after the first version was complete
 | 9 | 管理者が通信を確認できる強制プロキシ | Forced proxy so administrators can review traffic |
 | 10 | メールアドレスに関する設定を全て画面で行う | Every e-mail address setting available in the console |
 | 11 | 汎用的に使えるパッケージにする | Make the package general-purpose |
-| 12 | IP アドレスによるアクセス制限 | Access restrictions by IP address |
+| 12 | 管理画面と VPN 接続の、IP アドレスによるアクセス制限 | IP address restrictions for the console and for VPN connections |
+| 13 | VPN 接続後にアクセスした IP アドレスとプロトコルの保存 | Store the IP addresses and protocols used after connecting |
 
 ### 主な判断 / Key decisions
 
@@ -48,6 +49,10 @@ The initial commits were split by component after the first version was complete
 - The VPN name is configurable, files no longer depend on the Python version, and the database carries a version so upgrades convert it automatically.
 - Fedora も対象にする予定だったが、xl2tpd が配布されていないため見送った。対象は RHEL 10 系とする。
 - Fedora was planned but dropped because it does not ship xl2tpd. The target is the RHEL 10 family.
+
+**通信記録は NFLOG で取る / Traffic records come from NFLOG**
+- 以前はカーネルのログに出すだけで、ユーザー名との対応や検索ができなかった。通信の最初のパケットのヘッダーだけを受け取り、ユーザー名とともに DB へ保存する。
+- Destinations used to go only to the kernel log, with no user name and no search. The header of each connection's first packet is now stored in a database with the user name.
 
 **IP アドレスの制限は 2 種類 / Two IP restrictions**
 - VPN 接続と管理画面のそれぞれで、接続元を制限する。VPN は、共通フレーズの確認より前に捨てる。

@@ -10,6 +10,7 @@ import os
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, url_for
 
 from . import clients, config, rpc
+from .traffic import PROTOCOLS
 from .errors import UserError
 
 COOKIE = "__Host-vpngate"
@@ -17,7 +18,7 @@ EVENT_FIELDS = ["id", "ts", "severity", "kind", "actor", "remote", "detail", "ma
 HISTORY_FIELDS = ["sid", "user", "ip", "remote", "mfa", "started", "authorized", "ended", "reason",
                   "bytes_in", "bytes_out", "origin"]
 KINDS = [("vpn.", "VPN 接続"), ("mfa.", "メール認証"), ("admin.", "管理者"), ("user.", "ユーザー管理"),
-         ("network.", "アドレス設定"), ("access.", "アクセス制限"), ("proxy.", "Web プロキシ"), ("web.", "閲覧記録の参照"), ("settings.", "設定"), ("psk.", "共通フレーズ"),
+         ("network.", "アドレス設定"), ("access.", "アクセス制限"), ("proxy.", "Web プロキシ"), ("web.", "閲覧記録の参照"), ("traffic.", "通信記録"), ("settings.", "設定"), ("psk.", "共通フレーズ"),
          ("mail.", "テストメール"), ("alert.", "警告の通知"), ("log.", "ログ"), ("firewall.", "ファイアウォール"), ("system.", "システム")]
 
 KIND_LABELS = {
@@ -63,6 +64,8 @@ KIND_LABELS = {
     "proxy.consent": "記録に同意",
     "mail.test": "テストメール", "alert.mail_sent": "警告を通知", "alert.mail_failed": "警告の通知失敗", "admin.updated": "管理者のメール変更",
     "web.viewed": "閲覧記録を参照",
+    "traffic.viewed": "通信記録を参照",
+    "traffic.lost": "通信記録の取りこぼし",
     "log.exported": "ログを出力",
     "log.verified": "ログの改ざん検査",
     "log.pruned": "古いログを削除",
@@ -340,6 +343,26 @@ def create_app(call=None):
             except UserError as e:
                 error, acc = str(e), acc | values
         return render_template("access.html", a=acc, error=error), 400 if error else 200
+
+    # ---- 通信記録 ----
+    @app.get("/traffic")
+    def traffic():
+        a = request.args
+        filt = log_filter() | {"user": a.get("user", "").strip()[:64], "proto": a.get("proto", "")[:10],
+                               "port": number(a.get("port"))}
+        csv_out = a.get("format") == "csv"
+        out = api("traffic_log", before=number(a.get("before")), limit=20000 if csv_out else 200, **filt)
+        if csv_out:
+            return as_csv("traffic", ["ts", "user", "ip", "dst", "proto", "port", "service", "count"], out["rows"])
+        args = {k: v for k, v in a.items() if k in ("user", "text", "proto", "port", "from", "to")}
+        return render_template("traffic.html", rows=out["rows"], on=out["on"], args=args,
+                               protocols=PROTOCOLS.values())
+
+    def number(text):
+        try:
+            return int(text) if 0 <= int(text) < 1 << 62 else None
+        except (TypeError, ValueError):
+            return None
 
     # ---- Web プロキシ ----
     @app.get("/web")

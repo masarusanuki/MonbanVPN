@@ -16,7 +16,7 @@ ADMIN_METHODS = ("list_users", "create_user", "update_user", "reset_password", "
                  "delete_user", "list_sessions", "disconnect", "list_events", "get_settings",
                  "save_settings", "test_mail", "change_admin_password", "show_psk", "rotate_psk",
                  "client_info", "get_network", "save_network", "list_history", "export_events",
-                 "verify_log", "get_access", "save_access", "get_proxy", "save_proxy", "web_log",
+                 "verify_log", "get_access", "save_access", "get_proxy", "save_proxy", "web_log", "traffic_log",
                  "list_admins", "add_admin", "update_admin_email", "delete_admin")
 
 
@@ -74,7 +74,8 @@ def main():
     engine = Engine(cfg, db.connect(os.path.join(cfg.state_dir, "vpngate.db")),
                     crypto.Vault.from_file(os.path.join(cfg.etc_dir, "master.key")), Firewall(cfg),
                     os.path.join(cfg.log_dir, "audit.jsonl"),
-                    web_path=os.path.join(cfg.state_dir, "web.db"))
+                    web_path=os.path.join(cfg.state_dir, "web.db"),
+                    traffic_path=os.path.join(cfg.state_dir, "traffic.db"))
     network.write_l2tp(engine.net, cfg)
     engine.restore()
     with open(os.path.join(cfg.etc_dir, "radius", "secret"), "rb") as f:
@@ -93,6 +94,7 @@ def main():
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True).start()
     threading.Thread(target=watch_firewall, args=(engine,), daemon=True).start()
+    threading.Thread(target=engine.traffic.run, daemon=True).start()
     notify("READY=1")
     log.info("起動しました")
     while True:

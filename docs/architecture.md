@@ -22,6 +22,7 @@
 - **同じ NAT の内側から複数台**: Windows も macOS も送信元が UDP 1701 固定なので、普通は 2 台目で混線する。strongSwan で SA ごとに mark を付け、conntrack の zone を分け、INPUT の NAT で送信元ポートを変えて区別している。zone のハッシュの seed は必ず固定すること (変わると既存接続が切れる)。
 - **接続元の特定**: pppd は接続元を知らないので、RADIUS の NAS-Port → pppN → L2TP トンネル → conntrack の mark → IPsec SA とたどる。特定できない接続は拒否する。
 - **IP アドレスの制限**: 接続元は IPsec の入口 (UDP 500/4500 と ESP) で捨て、認証時にもう一度確認する。
+- **通信記録**: 新しい通信の最初のパケットのヘッダーだけを NFLOG で core に渡し、`traffic.db` にまとめて書く。プロキシへ回す通信は、宛先が書き換わる前に記録する。
 - **SELinux**: RHEL 標準の方針のまま Enforcing で動く。独自の方針モジュールは追加しない。
 - **DB の更新**: 版を `PRAGMA user_version` で管理し、起動時に `db.py` の `MIGRATIONS` を順に適用する。
 - **速度**: ESP の復号、L2TP、転送はカーネル内で完結し、常駐プロセスを通らない。MPPE との二重暗号化をせず、AES-GCM を優先し、MTU は PPPoE でも分割されない 1350 を既定にしている。Web プロキシを有効にすると、Web 通信だけは Squid を通る。

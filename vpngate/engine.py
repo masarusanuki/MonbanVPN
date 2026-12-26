@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import access, crypto, dhcp, mailer, network, origin, proxy
+from . import access, crypto, dhcp, mailer, network, origin, proxy, traffic
 from .audit import Audit, severity
 from .errors import UserError
 
@@ -132,7 +132,7 @@ class Engine:
     def __init__(self, cfg, db, vault, fw, audit_path=None, send_mail=mailer.send, clock=time.time, spawn=None,
                  kill=None, alive=None, restart_l2tp=None, interfaces=network.host_interfaces,
                  probe=origin.probe, peer=origin.peer,
-                 dhcp_client=dhcp.Client, web_path=":memory:", proxy_service=proxy.service):
+                 dhcp_client=dhcp.Client, web_path=":memory:", traffic_path=":memory:", proxy_service=proxy.service):
         self.cfg, self.db, self.vault, self.fw = cfg, db, vault, fw
         self.send_mail, self.clock = send_mail, clock
         self.spawn = spawn or (lambda f, *a: threading.Thread(target=f, args=a, daemon=True).start())
@@ -154,6 +154,7 @@ class Engine:
         self.web = self.fw.web = proxy.parse(self._load(proxy.DEFAULTS))
         self.ip_user = {r["ip"]: r["user"] for r in db.execute("SELECT ip,user FROM sessions")}
         self.weblog = proxy.WebLog(web_path, lambda ip: self.ip_user.get(ip, "?"), clock)
+        self.traffic = traffic.TrafficLog(traffic_path, lambda ip: self.ip_user.get(ip, "?"), clock)
         self._configure_syslog()
 
     # ---- 共通 ----------------------------------------------------------------
@@ -546,14 +547,14 @@ class Engine:
             web = {"mode": self.web["mode"], "notice": self.web["notice"] if self.web["mode"] != "off" else ""}
             row = self._by_ip(ip)
             if not row:
-                return {"state": "none", "url": url, "site": site}
+                return {"state": "none", "url": url, "site": site, "traffic": self.net.log_connections}
             if row["state"] == "authorized":
-                return {"state": "authorized", "user": row["user"], "url": url, "site": site, "web": web}
+                return {"state": "authorized", "user": row["user"], "url": url, "site": site, "traffic": self.net.log_connections, "web": web}
             state, account = self.pending.get(row["sid"]), self._user(row["user"])
             if not state or not account:
-                return {"state": "none", "url": url, "site": site}
+                return {"state": "none", "url": url, "site": site, "traffic": self.net.log_connections}
             wait = max(0, int(state.sent_at + RESEND_WAIT - self.clock() + 0.999))
-            return {"state": "pending", "url": url, "site": site, "web": web, "need_code": state.need_code,
+            return {"state": "pending", "url": url, "site": site, "traffic": self.net.log_connections, "web": web, "need_code": state.need_code,
                     "need_consent": state.need_consent, "user": row["user"], "email": mask_email(account["email"]),
                     "mail": state.mail_state, "resend_wait": wait,
                     "resend_left": max(0, RESEND_MAX + 1 - state.sends)}
@@ -651,6 +652,11 @@ class Engine:
             self._expire_reservations()
             self.weblog.flush()
             self.weblog.prune(self.web["days"])
+            self.traffic.flush()
+            self.traffic.prune(conf["log_retention_days"])
+            lost, self.traffic.lost = self.traffic.lost, 0
+            if lost:
+                self.event("traffic.lost", "system", count=lost)
             for row in self.db.execute("SELECT * FROM sessions").fetchall():
                 if not self.alive(row["pid"], row["ifname"], row["ifindex"]):
                     self._drop(row, "gone", terminate=False)
@@ -1038,6 +1044,13 @@ class Engine:
         self.event("web.viewed", actor, remote, target=user or "(全員)", text=text)
         return {"rows": self.weblog.search(user, text, since, until, before, limit),
                 "top": self.weblog.top(user, since, until)}
+
+    def traffic_log(self, actor, remote, user="", text="", proto="", port=None, since=None, until=None,
+                    before=None, limit=200):
+        """VPN 接続後に通信した IP アドレスとプロトコル。見たことも監査ログに残す。"""
+        self.event("traffic.viewed", actor, remote, target=user or "(全員)", text=text)
+        return {"on": self.net.log_connections,
+                "rows": self.traffic.search(user, text, proto, port, since, until, before, limit)}
 
     def _apply_firewall(self):
         rows = self.db.execute("SELECT * FROM sessions").fetchall()

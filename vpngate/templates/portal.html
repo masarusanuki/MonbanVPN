@@ -1,6 +1,6 @@
 {% extends "card.html" %}{% block title %}{{ s.site }} 接続の確認{% endblock %}{% block head %}{% if s.state == "none" %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}{% block body %}<p class="site">{{ s.site }}</p>
 {% if s.state == "authorized" %}
-<h1>接続できました</h1><p>{{ s.user }} さんの 接続は有効です。このページは閉じてかまいません。</p>{% if s.web.notice %}<p class="hint">{{ s.web.notice }}{% if s.web.mode == "inspect" %} <a href="/ca.crt">証明書を保存</a>{% endif %}</p>{% endif %}
+<h1>接続できました</h1><p>{{ s.user }} さんの 接続は有効です。このページは閉じてかまいません。</p>{% if s.traffic %}<p class="hint">通信した宛先の IP アドレス、プロトコル、日時は、管理者が確認できるよう記録されます。</p>{% endif %}{% if s.web.notice %}<p class="hint">{{ s.web.notice }}{% if s.web.mode == "inspect" %} <a href="/ca.crt">証明書を保存</a>{% endif %}</p>{% endif %}
 {% elif s.state == "pending" %}
 <h1>{{ "確認コードを入力" if s.need_code else "利用前の確認" }}</h1>
 {% if not s.need_code %}<p>下の説明を確認すると、VPN が使えるようになります。</p>
@@ -11,7 +11,7 @@
 <input id="code" name="code" class="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" required autofocus>{% endif %}
 {% if s.web.notice %}<section class="terms"><h2>通信の記録について</h2><p>{{ s.web.notice }}</p><ul>{% if s.web.mode == "inspect" %}<li>HTTPS も復号し、開いたページの URL・日時・通信量を記録します。<li>復号するため、<a href="/ca.crt">証明書</a>の登録が必要です。{% else %}<li>接続先のサイト名・日時・通信量を記録します。HTTPS の中身は見ません。{% endif %}<li>ページの本文、入力した内容、パスワード、Cookie は記録しません。</ul>
 {% if s.need_consent %}<label class="check"><input type="checkbox" name="consent" required> 内容を確認し、同意します</label>{% endif %}</section>{% endif %}
-<button>確認する</button></form>
+{% if s.traffic %}<p class="hint">通信した宛先の IP アドレス、プロトコル、日時は、管理者が確認できるよう記録されます。</p>{% endif %}<button>確認する</button></form>
 {% if s.need_code %}<form method="post" action="/resend" class="sub"><button class="link" {% if s.resend_wait %}data-wait="{{ s.resend_wait }}"{% endif %}{% if not s.resend_left %} disabled{% endif %}>コードを再送する</button></form>{% endif %}
 {% else %}
 <h1>接続を確認しています</h1><p>数秒で自動的に切り替わります。変わらない場合は、VPN をいったん切断し、接続し直してください。</p>

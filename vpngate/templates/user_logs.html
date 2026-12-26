@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% import "tables.html" as t %}{% block title %}{{ user.name }} のログ{% endblock %}{% block body %}
-<div class="head"><h1>{{ user.name }} のログ</h1><a class="button secondary" href="{{ url_for('web', user=user.name) }}">Web 閲覧記録</a> <a class="button secondary" href="{{ url_for('user_edit', name=user.name) }}">ユーザー設定</a></div>
+<div class="head"><h1>{{ user.name }} のログ</h1><a class="button secondary" href="{{ url_for('traffic', user=user.name) }}">通信記録</a> <a class="button secondary" href="{{ url_for('web', user=user.name) }}">Web 閲覧記録</a> <a class="button secondary" href="{{ url_for('user_edit', name=user.name) }}">ユーザー設定</a></div>
 <p>{% if user.department %}所属は{{ user.department }}です。{% endif %}{% if user.last_login %}最終ログインは {{ user.last_login|dt }} (接続元 {{ user.last_remote }}) です。{% else %}まだログインしていません。{% endif %}</p>
 <form class="filter"><input type="date" name="from" aria-label="開始日" value="{{ args.from }}"><input type="date" name="to" aria-label="終了日" value="{{ args.to }}">
 <button>絞り込む</button><button class="secondary" name="format" value="history">接続履歴を CSV で保存</button><button class="secondary" name="format" value="events">操作・認証ログを CSV で保存</button></form>

@@ -6,7 +6,7 @@ core が停止してもテーブルは残すため、障害時は「新規は通
 import pwd
 import subprocess
 
-from . import proxy
+from . import proxy, traffic
 from .config import CAPTIVE_DNS, PORTAL_HTTP, PORTAL_HTTPS
 
 TABLE = "inet vpngate"
@@ -38,7 +38,7 @@ def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, acce
     admins = access.admin if access else cfg.admin_networks
     denied = (f"ip daddr {{ {_elements(net.denied_networks)} }} reject with icmpx admin-prohibited"
               if net.denied_networks else "")
-    conn_log = ('ct state new log prefix "vpngate-conn: " level info' if net.log_connections else "")
+    conn_log = (f"ct state new {traffic.RULE}" if net.log_connections else "")
     blocked = 'limit rate 5/second burst 20 packets log prefix "vpngate-blocked: " level warn'
     # WAN 自体が PPPoE (ppp0 など) の場合があるので VPN 側と区別する
     vpn_in = f'iifname "ppp*" iifname != "{cfg.wan_iface}"'
@@ -56,6 +56,8 @@ def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, acce
         web_dnat = "\n    ".join([
             # 到達を許可していない宛先は転送せず、forward チェーンで拒否させる
             *skip, f"ip daddr != {{ {allowed} }} return", "fib daddr type local return",
+            # 転送すると宛先が書き換わるので、その前に記録する (このチェーンを通るのは最初のパケットだけ)
+            f"tcp dport {{ 80, 443 }} {traffic.RULE}" if net.log_connections else "",
             f"tcp dport 80 redirect to :{proxy.HTTP_PORT}", f"tcp dport 443 redirect to :{proxy.HTTPS_PORT}"])
         web_in = (f"iifname . ip saddr @authorized tcp dport {ports} ct status dnat accept")
         # HTTP/3 はプロキシを迂回するので止める (ブラウザーは自動で TCP に切り替わる)
