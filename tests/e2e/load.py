@@ -117,6 +117,7 @@ for u in UNITS.split():
 
 # --- 一斉接続 ---
 began = round_("一斉接続", 180)
+time.sleep(2)           # 接続の登録が済むまでの一瞬 (約 0.3 秒) は、わざと遮断している
 free = reach([n for n in names if n not in mfa])
 ok("多要素認証なしの全員が社内へ届く", all("LAN-OK" in x for x in free.values()), [n for n, x in free.items() if "LAN-OK" not in x])
 held = each(lambda n: curl(n, "http://192.168.50.10/", "-m 3"), sorted(mfa), 20)
@@ -152,9 +153,12 @@ free = each(lambda n: curl(n, "http://192.168.50.10/", "--retry 3 --retry-all-er
 ok("core が落ちても全員の通信が続く", all("LAN-OK" in x for x in free.values()), [n for n, x in free.items() if "LAN-OK" not in x])
 login(); time.sleep(8)
 rows = {x.split(",")[1]: int(x.strip().split(",")[4]) for x in ui("/usage?format=csv").splitlines() if ",v" in x}
-# 再送も通信量に入るので、ファイルの大きさではなく、端末側のカーネルが数えた受信量と比べる
-real = {n: int(sh(f"ip netns exec {n} grep ppp /proc/net/dev").split()[1]) for n in big}
-ok("通信量の集計が端末側の値と合う (誤差 3% 以内)", all(real[n] > 5_000_000 and abs(rows.get(n, 0) / real[n] - 1) < .03 for n in big), (rows, real))
+# 再送も通信量に入るので、ファイルの大きさではなく、端末側のカーネルが数えた受信量と比べる。
+# 端末側の IPsec が順番の入れ替わりで捨てた分 (1 個 1280 バイト) は、サーバーが送った量には入る
+lost = {n: int(sh(f"ip netns exec {n} grep XfrmInStateSeqError /proc/net/xfrm_stat").split()[1]) for n in big}
+real = {n: int(sh(f"ip netns exec {n} grep ppp /proc/net/dev").split()[1]) + lost[n] * 1280 for n in big}
+ok("通信量の集計が端末側の値と合う (誤差 3% 以内)", all(real[n] > 5_000_000 and abs(rows.get(n, 0) / real[n] - 1) < .03 for n in big), ({n: rows.get(n) for n in big}, real))
+print("     サーバーの集計、端末側、端末側が捨てた数", {n: (rows.get(n), real[n], lost[n]) for n in big}, flush=True)
 page = ui("/"); ok("接続状況に全員が出る", page.count('class="tag ok"') == N, page.count('class="tag ok"'))
 ok("pppd とセッションの数が一致", int(sh("pgrep -c -f '[p]ppd.*ppp-options'")) == N, sh("pgrep -c pppd"))
 
