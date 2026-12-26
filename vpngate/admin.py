@@ -226,8 +226,7 @@ def create_app(call=None):
         f = request.form
         return {"email": f.get("email", "").strip(), "mfa": "mfa" in f, "enabled": "enabled" in f,
                 "max_sessions": f.get("max_sessions", "1"), "note": f.get("note", ""),
-                "static_ip": f.get("static_ip", ""), "department": f.get("department", ""),
-                "sources": f.get("sources", ""), "destinations": f.get("destinations", "")}
+                "static_ip": f.get("static_ip", ""), "department": f.get("department", "")}
 
     @app.get("/users")
     def users():
@@ -241,7 +240,7 @@ def create_app(call=None):
                 "name", "email", "note", "static_ip", "department"))]
         if request.args.get("format") == "csv":
             return as_csv("users", ["name", "department", "email", "mfa", "enabled", "static_ip", "max_sessions",
-                                    "created", "last_login", "last_remote", "sources", "destinations", "note"], rows)
+                                    "created", "last_login", "last_remote", "note"], rows)
         return render_template("users.html", users=rows, args=args, departments=departments)
 
     @app.get("/users/<name>/logs")

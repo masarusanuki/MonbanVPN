@@ -49,9 +49,11 @@ The initial commits were split by component after the first version was complete
 - Fedora も対象にする予定だったが、xl2tpd が配布されていないため見送った。対象は RHEL 10 系とする。
 - Fedora was planned but dropped because it does not ship xl2tpd. The target is the RHEL 10 family.
 
-**IP アドレスの制限は 5 種類 / Five kinds of IP restriction**
-- VPN の接続元 (全員・ユーザー別)、届く宛先 (全員・ユーザー別)、管理画面の接続元。全員の接続元は、共通フレーズの確認より前に捨てる。
-- VPN origins (global and per user), reachable destinations (global and per user), and console origins. The global origin rule drops packets before the shared phrase is even checked.
+**IP アドレスの制限は 2 種類 / Two IP restrictions**
+- VPN 接続と管理画面のそれぞれで、接続元を制限する。VPN は、共通フレーズの確認より前に捨てる。
+- One for VPN connections and one for the console. VPN packets are dropped before the shared phrase is even checked.
+- 一度はユーザー別の接続元・宛先の制限も実装したが、要件は 2 つだけだったため取り除いた。
+- Per-user origin and destination limits were built as well, then removed because only these two were required.
 - 管理画面の接続元は、以前は設定ファイルだけで扱っていた。画面から変えられるようにし、自分を締め出す設定は保存させず、コンソールに解除コマンドを用意した。
 - Console origins used to live only in the config file. They can now be changed in the console, which refuses settings that would lock you out; `vpngate-ctl access-reset` is the way back in.
 

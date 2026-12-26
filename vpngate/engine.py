@@ -295,9 +295,6 @@ class Engine:
                 self.event("vpn.auth_failed", name, remote,
                            reason="disabled" if user and good else "credentials")
                 return None
-            if user["sources"] and not access.contains(network.parse_nets(user["sources"], ""), remote):
-                self.event("vpn.rejected", name, remote, reason="source address (user)")
-                return None
         try:                        # DHCP は数秒かかり得るので、ロックの外で行う
             ip = self._allocate(user, remote, mark, ifname)
         except dhcp.DhcpError as e:
@@ -455,7 +452,7 @@ class Engine:
             self.db.execute("INSERT INTO history(sid,user,ifname,pid,ip,remote,mfa,started) VALUES"
                             "(:sid,:user,:ifname,:pid,:ip,:remote,:mfa,:started)",
                             row | {"mfa": account["mfa"]})
-            self.fw.add_session(ifname, ip, network.parse_nets(account["destinations"], ""))
+            self.fw.add_session(ifname, ip)
             self.event("vpn.connected", name, remote, ip=ip, mfa=bool(account["mfa"]))
             self.spawn(self._record_origin, row, hold.mark)
             consent = self._needs_consent(account)
@@ -622,17 +619,16 @@ class Engine:
     def restore(self):
         """core 再起動時: 生きている認証済みセッションだけ引き継ぐ。"""
         with self.lock:
-            keep, users = [], {}
+            keep = []
             for row in self.db.execute("SELECT * FROM sessions").fetchall():
                 if row["state"] == "authorized" and self.alive(row["pid"], row["ifname"], row["ifindex"]):
                     keep.append((row["ifname"], row["ip"]))
-                    users[row["ip"]] = row["user"]
                 else:           # 認証待ちはコードを失っているので接続し直してもらう
                     self.db.execute("DELETE FROM sessions WHERE sid=?", (row["sid"],))
                     self.db.execute("UPDATE history SET ended=?, reason='core_restart' WHERE sid=?",
                                     (self.clock(), row["sid"]))
                     self.kill(row)
-            self.fw.apply(keep, keep, self._limits(users))
+            self.fw.apply(keep, keep)
             if self.web["mode"] != "off":
                 proxy.ensure_ca(self.cfg)
                 proxy.write(self.web, self.net, self.cfg)
@@ -794,8 +790,7 @@ class Engine:
                         "locked": self._fail_count("vpn:user:" + r["name"]) >= FAIL_PER_SOURCE}
                     for r in self.db.execute("SELECT * FROM users ORDER BY name")]
 
-    def _user_fields(self, name, email, mfa, enabled, max_sessions, note, static_ip, department,
-                     sources, destinations):
+    def _user_fields(self, name, email, mfa, enabled, max_sessions, note, static_ip, department):
         if not EMAIL.match(str(email)):
             raise UserError("メールアドレスの形式が正しくありません")
         try:
@@ -821,15 +816,11 @@ class Engine:
             if self.db.execute("SELECT 1 FROM sessions WHERE ip=? AND user<>?",
                                (static_ip, name)).fetchone():
                 raise UserError("その IP は接続中の別ユーザーが使っています")
-        try:
-            limits = access.text(sources, "このユーザーの接続元"), access.text(destinations, "このユーザーの宛先")
-        except ValueError as e:
-            raise UserError(str(e)) from None
         return email, int(bool(mfa)), int(bool(enabled)), count, str(note)[:200], static_ip, \
-            str(department).strip()[:100], *limits
+            str(department).strip()[:100]
 
     def create_user(self, actor, remote, name, email, mfa=True, enabled=True, max_sessions=1,
-                    note="", static_ip="", department="", password="", sources="", destinations=""):
+                    note="", static_ip="", department="", password=""):
         name = str(name).strip().lower()
         if not USERNAME.match(name):
             raise UserError("ユーザー名は英小文字・数字・. _ - の 32 文字以内にしてください")
@@ -840,25 +831,25 @@ class Engine:
             if self._user(name):
                 raise UserError("同じ名前のユーザーがすでに存在します")
             fields = self._user_fields(name, email, mfa, enabled, max_sessions, note, static_ip,
-                                       department, sources, destinations)
+                                       department)
             self.db.execute("INSERT INTO users(email,mfa,enabled,max_sessions,note,static_ip,department,"
-                            "sources,destinations,name,nthash,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (*fields, name, blob, self.clock()))
+                            "name,nthash,created) VALUES(?,?,?,?,?,?,?,?,?,?)", (*fields, name, blob, self.clock()))
             self.event("user.created", actor, remote, user=name, mfa=bool(mfa))
         return {"password": generated}
 
     def update_user(self, actor, remote, name, email, mfa, enabled, max_sessions, note="",
-                    static_ip="", department="", sources="", destinations=""):
+                    static_ip="", department=""):
         with self.lock:
             old = self._need_user(name)
             fields = self._user_fields(name, email, mfa, enabled, max_sessions, note, static_ip,
-                                       department, sources, destinations)
-            self.db.execute("UPDATE users SET email=?,mfa=?,enabled=?,max_sessions=?,note=?,static_ip=?,department=?,"
-                            "sources=?,destinations=? WHERE name=?",
+                                       department)
+            self.db.execute("UPDATE users SET email=?,mfa=?,enabled=?,max_sessions=?,note=?,static_ip=?,department=? "
+                            "WHERE name=?",
                             (*fields, name))
             self.event("user.updated", actor, remote, user=name, mfa=bool(mfa), enabled=bool(enabled),
-                       email_changed=old["email"] != email, sources=fields[7], destinations=fields[8])
+                       email_changed=old["email"] != email)
             tightened = (fields[1] and not old["mfa"]) or old["email"] != email \
-                or old["static_ip"] != fields[5] or (old["sources"], old["destinations"]) != fields[7:]
+                or old["static_ip"] != fields[5]
             if not fields[2] or tightened:
                 self._drop_user(name, "user_changed")
 
@@ -1051,12 +1042,7 @@ class Engine:
     def _apply_firewall(self):
         rows = self.db.execute("SELECT * FROM sessions").fetchall()
         self.fw.apply([(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized"],
-                      [(r["ifname"], r["ip"]) for r in rows], self._limits({r["ip"]: r["user"] for r in rows}))
-
-    def _limits(self, users):
-        """接続中の VPN IP -> そのユーザーが届いてよい宛先。"""
-        return {ip: network.parse_nets(u["destinations"], "") for ip, name in users.items()
-                if (u := self._user(name))}
+                      [(r["ifname"], r["ip"]) for r in rows])
 
     # ---- IP アドレスによるアクセス制限 ----------------------------------------------
     def admin_allowed(self, remote):
@@ -1065,10 +1051,7 @@ class Engine:
     def get_access(self, actor, remote):
         with self.lock:
             return self._load(access.DEFAULTS) | {
-                "admin_default": " ".join(map(str, self.cfg.admin_networks)), "remote": remote,
-                "users": [dict(r) for r in self.db.execute(
-                    "SELECT name,department,sources,destinations FROM users "
-                    "WHERE sources<>'' OR destinations<>'' ORDER BY name")]}
+                "admin_default": " ".join(map(str, self.cfg.admin_networks)), "remote": remote}
 
     def save_access(self, actor, remote, values, password):
         self._confirm(actor, password, remote)

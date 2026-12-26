@@ -25,26 +25,7 @@ def access(**values):
     return post("/access", {"vpn_allow": "", "vpn_deny": "", "admin_allow": "", "password": ADMIN} | values)
 
 
-user("free"); user("narrow", destinations="192.168.50.66"); user("office", sources="203.0.113.3")
-
-# --- ユーザーごとの制限 ---
-ok("許可外の接続元のユーザーは拒否", up("c1", "office") in ("auth-failed", "timeout")); down("c1")
-ok("接続", up("c1", "free").startswith("10.99.") and up("c3", "narrow").startswith("10.99."))
-ok("制限のないユーザーは両方に届く", reach("c1", "192.168.50.10") and reach("c1", "192.168.50.66"))
-ok("許可した宛先に届く", reach("c3", "192.168.50.66"))
-ok("許可外の宛先は遮断", not reach("c3", "192.168.50.10", tries=1))
-ok("許可外でも DNS は引ける", sh("ip netns exec c3 dig +short +time=3 @192.168.50.10 x.example") == "192.168.50.10")
-sh("systemctl restart vpngate-core"); time.sleep(4)
-ok("core 再起動後も制限が残る", reach("c3", "192.168.50.66") and not reach("c3", "192.168.50.10", tries=1))
-login()
-P = {"proxy_notice": "この VPN の Web 通信は管理者が記録します。", "proxy_retention_days": "90", "password": ADMIN}
-ok("プロキシを有効化", "HTTP=303" in post("/web/settings", P | {"proxy_mode": "log"})); time.sleep(5)
-down("c3"); up("c3", "narrow"); time.sleep(1)
-curl("c3", "http://10.99.0.1/verify", "-H 'Origin: http://10.99.0.1' -o /dev/null -d consent=on")
-ok("プロキシ経由でも許可した宛先に届く", reach("c3", "192.168.50.66"))
-ok("プロキシ経由でも許可外は遮断", not reach("c3", "192.168.50.10", tries=1)
-   and "served-by 192.168.50.10" not in curl("c3", "http://192.168.50.66/", "-H 'Host: 192.168.50.10'"))
-post("/web/settings", P | {"proxy_mode": "off"}); down("c1", "c3")
+user("free"); user("office")
 
 # --- VPN の接続元 ---
 ok("接続", up("c1", "free").startswith("10.99."))

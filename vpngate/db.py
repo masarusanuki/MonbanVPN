@@ -8,8 +8,7 @@ CREATE TABLE IF NOT EXISTS users(
   mfa INTEGER NOT NULL DEFAULT 1, enabled INTEGER NOT NULL DEFAULT 1,
   max_sessions INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '',
   static_ip TEXT UNIQUE,
-  created REAL NOT NULL, last_login REAL, last_remote TEXT, consent TEXT NOT NULL DEFAULT '',
-  sources TEXT NOT NULL DEFAULT '', destinations TEXT NOT NULL DEFAULT '');
+  created REAL NOT NULL, last_login REAL, last_remote TEXT, consent TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS admins(
   name TEXT PRIMARY KEY, email TEXT NOT NULL, pwhash TEXT NOT NULL, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value BLOB NOT NULL);
@@ -37,11 +36,7 @@ CREATE INDEX IF NOT EXISTS history_started ON history(started);
 
 
 # スキーマを変えるときは、ここに「版 n から n+1 へ上げる SQL」を足す (SCHEMA も最新の形に直す)
-MIGRATIONS = [
-    # 1 → 2: ユーザーごとの接続元・宛先の制限
-    "ALTER TABLE users ADD sources TEXT NOT NULL DEFAULT '';"
-    "ALTER TABLE users ADD destinations TEXT NOT NULL DEFAULT ''",
-]
+MIGRATIONS = []
 VERSION = 1 + len(MIGRATIONS)
 
 

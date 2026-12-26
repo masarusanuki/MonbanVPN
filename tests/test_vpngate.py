@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import shutil
-import sqlite3
 import struct
 import subprocess
 import sys
@@ -28,17 +27,15 @@ class FakeFW:
     net = access = None
 
     def __init__(self):
-        self.sessions, self.auth, self.applied, self.limits = set(), set(), 0, {}
+        self.sessions, self.auth, self.applied = set(), set(), 0
 
-    def apply(self, authorized=(), sessions=(), limits=None):
-        self.limits = limits or {}
+    def apply(self, authorized=(), sessions=()):
         self.auth, self.sessions, self.applied = set(authorized), set(sessions), self.applied + 1
 
     def present(self):
         return True
 
-    def add_session(self, i, ip, nets=()):
-        self.limits[ip] = nets
+    def add_session(self, i, ip):
         self.sessions.add((i, ip))
 
     def authorize(self, i, ip):
@@ -150,17 +147,6 @@ class Crypto(unittest.TestCase):
                 con.close()
             with self.assertRaisesRegex(RuntimeError, "新しい"):
                 db.connect(d + "/a")
-
-    def test_db_upgrade_from_first_version(self):
-        with tempfile.TemporaryDirectory() as d:
-            con = sqlite3.connect(d + "/a")
-            con.executescript("CREATE TABLE users(name TEXT PRIMARY KEY); INSERT INTO users VALUES('alice');"
-                              "PRAGMA user_version=1;")
-            con.close()
-            con = db.connect(d + "/a")
-            row = con.execute("SELECT * FROM users").fetchone()
-            self.assertEqual((row["name"], row["sources"], row["destinations"]), ("alice", "", ""))
-            con.close()
 
     def test_vault_rejects_loose_permissions(self):
         with tempfile.TemporaryDirectory() as d:
@@ -385,24 +371,8 @@ class AccessLimits(Base):
         for bad in ("x", "10.0.0.1/8", "300.1.1.1", "::/0"):
             with self.assertRaises(UserError):
                 self.save(vpn_allow=bad)
-            with self.assertRaises(UserError):
-                self.e.update_user("boss", "", "alice", "alice@example.jp", True, True, 1, destinations=bad)
         with self.assertRaises(UserError):
             self.e.save_access("boss", self.ME, {"vpn_allow": ""}, "wrong")
-
-    def test_per_user(self):
-        self.e.update_user("boss", "", "alice", "alice@example.jp", False, True, 1, sources="203.0.113.0/24",
-                           destinations="192.168.1.10 192.168.9.0/24")
-        self.assertIsNone(self.login(remote="198.51.100.7"))
-        ip = self.up()
-        nets = tuple(map(ipaddress.IPv4Network, ("192.168.1.10/32", "192.168.9.0/24")))
-        self.assertEqual(self.fw.limits[ip], nets)
-        self.e._apply_firewall()
-        self.assertEqual(self.fw.limits, {ip: nets}, "ルールの読み直しでも制限が残る")
-        self.e.restore()
-        self.assertEqual(self.fw.limits, {ip: nets}, "再起動しても制限が残る")
-        self.e.update_user("boss", "", "alice", "alice@example.jp", False, True, 1)
-        self.assertEqual(self.fw.sessions, set(), "制限を変えたら接続し直す")
 
 
 class DhcpMode(Base):
@@ -913,10 +883,9 @@ class Generated(Base):
                     {"address_mode": "dhcp", "lan_iface": "lan0", "dns1": "192.168.1.1", "denied_networks": "10.0.0.0/8"}):
             web = proxy.parse({"proxy_mode": "log", "proxy_bypass": "192.168.5.0/24"} if raw else {})
             net = network.parse(raw, [{"ifname": "lan0", "address": "192.168.1.2/24"}])
-            limits = {"10.99.0.10": network.parse_nets("192.168.1.10 192.168.9.0/24", "")} if raw else {}
             acc = access.parse({"vpn_allow": "203.0.113.0/24" if raw else "", "vpn_deny": "203.0.113.9 192.0.2.0/24",
                                 "admin_allow": ""}, self.cfg.admin_networks)
-            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23, acc, limits)
+            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23, acc)
             r = subprocess.run(["nft", "-c", "-f", "-"], input=text, text=True, capture_output=True)
             self.assertEqual(r.returncode, 0, r.stderr)
 
