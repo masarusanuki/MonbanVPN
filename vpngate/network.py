@@ -1,0 +1,167 @@
+"""管理画面で設定するアドレス割り当てと到達範囲。検証と pppd/xl2tpd 設定の生成。"""
+import ipaddress
+import json
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+
+DEFAULTS = {
+    "server_address": "", "address_mode": "local", "lan_iface": "", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1",
+    "range_start": "10.99.0.10", "range_end": "10.99.0.250", "dns1": "", "dns2": "",
+    "allowed_networks": "0.0.0.0/0", "denied_networks": "",
+    "masquerade": True, "mtu": 1350, "client_to_client": False, "log_connections": True,
+}
+
+
+@dataclass(frozen=True)
+class Network:
+    server_address: str
+    pool: ipaddress.IPv4Network
+    gateway_ip: ipaddress.IPv4Address
+    range_start: ipaddress.IPv4Address
+    range_end: ipaddress.IPv4Address
+    dns: tuple
+    allowed_networks: tuple
+    denied_networks: tuple
+    masquerade: bool
+    client_to_client: bool
+    log_connections: bool
+    mtu: int
+    address_mode: str           # local = このサーバーが発行 / dhcp = LAN の DHCP サーバーから取得
+    lan_iface: str
+    lan_network: ipaddress.IPv4Network | None = None
+    lan_ip: ipaddress.IPv4Address | None = None
+
+    @property
+    def dhcp(self):
+        return self.address_mode == "dhcp"
+
+    def client_network(self):
+        """端末に割り当てる IP が属するネットワーク。"""
+        return self.lan_network if self.dhcp else self.pool
+
+    def dynamic_ips(self):
+        for n in range(int(self.range_start), int(self.range_end) + 1):
+            ip = ipaddress.IPv4Address(n)
+            if ip != self.gateway_ip:
+                yield str(ip)
+
+    def usable(self, ip):
+        ip = ipaddress.IPv4Address(ip)
+        return ip in self.pool and ip not in (self.gateway_ip, self.pool.network_address,
+                                              self.pool.broadcast_address)
+
+
+def _addr(value, label):
+    try:
+        return ipaddress.IPv4Address(str(value).strip())
+    except ValueError:
+        raise ValueError(f"{label} は IPv4 アドレスで指定してください") from None
+
+
+def _nets(value, label):
+    items = [v for v in re.split(r"[\s,]+", str(value).strip()) if v]
+    if len(items) > 100:
+        raise ValueError(f"{label} が多すぎます")
+    try:
+        nets = [ipaddress.IPv4Network(v) for v in items]
+    except ValueError:
+        raise ValueError(f"{label} は 192.168.1.0/24 のような形式で指定してください") from None
+    return tuple(ipaddress.collapse_addresses(nets))
+
+
+def parse(raw, interfaces=None):
+    raw = DEFAULTS | raw
+    server = str(raw["server_address"]).strip()
+    if server and not re.match(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$", server):
+        raise ValueError("サーバーアドレスは FQDN か IPv4 アドレスで指定してください")
+    try:
+        pool = ipaddress.IPv4Network(str(raw["pool"]).strip())
+    except ValueError:
+        raise ValueError("VPN アドレス帯は 10.99.0.0/24 のような形式で指定してください") from None
+    if not 16 <= pool.prefixlen <= 29 or not pool.is_private:
+        raise ValueError("VPN アドレス帯は /16〜/29 のプライベートアドレスにしてください")
+    try:
+        mtu = int(raw["mtu"])
+    except (TypeError, ValueError):
+        mtu = 0
+    if not 1280 <= mtu <= 1400:
+        raise ValueError("MTU は 1280〜1400 で指定してください")
+    mode, lan = raw["address_mode"], (None, None)
+    if mode not in ("local", "dhcp"):
+        raise ValueError("アドレスの割り当て方法が不正です")
+    if mode == "dhcp":
+        found = [i for i in (host_interfaces() if interfaces is None else interfaces)
+                 if i["ifname"] == raw["lan_iface"]]
+        if not found:
+            raise ValueError("DHCP で使う LAN 側インターフェースを選んでください")
+        lan = (ipaddress.IPv4Interface(found[0]["address"]).network,
+               ipaddress.IPv4Interface(found[0]["address"]).ip)
+    net = Network(
+        server, pool, _addr(raw["gateway_ip"], "ゲートウェイ IP"),
+        _addr(raw["range_start"], "割り当て開始"), _addr(raw["range_end"], "割り当て終了"),
+        tuple(_addr(raw[k], "DNS サーバー") for k in ("dns1", "dns2") if str(raw[k]).strip()),
+        _nets(raw["allowed_networks"], "接続を許可する宛先"),
+        _nets(raw["denied_networks"], "接続を拒否する宛先"),
+        bool(raw["masquerade"]), bool(raw["client_to_client"]), bool(raw["log_connections"]), mtu, mode, str(raw["lan_iface"]) if mode == "dhcp" else "", *lan)
+    ends = (pool.network_address, pool.broadcast_address)
+    if net.gateway_ip not in pool or net.gateway_ip in ends:
+        raise ValueError("ゲートウェイ IP は VPN アドレス帯の中から選んでください")
+    if not (net.usable(net.range_start) or net.range_start == net.gateway_ip) \
+            or not net.usable(net.range_end) or net.range_start > net.range_end:
+        raise ValueError("割り当て範囲が VPN アドレス帯に収まっていません")
+    if not net.allowed_networks:
+        raise ValueError("接続を許可する宛先を 1 つ以上指定してください")
+    if any(d in pool for d in net.dns):
+        raise ValueError("DNS サーバーに VPN アドレス帯の中の IP は使えません")
+    return net
+
+
+def host_interfaces():
+    """サーバーの IPv4 インターフェース一覧。"""
+    out = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True,
+                         check=True, timeout=5).stdout
+    return [{"ifname": link["ifname"], "address": f"{a['local']}/{a['prefixlen']}"}
+            for link in json.loads(out) if not link["ifname"].startswith("ppp") and link["ifname"] != "lo"
+            for a in link.get("addr_info", []) if "local" in a]
+
+
+def write_l2tp(net, cfg):
+    """xl2tpd と pppd の設定を /run に生成する。IP は RADIUS 応答で core が割り当てる。"""
+    d = os.path.join(cfg.run_dir, "l2tp")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    files = {
+        "xl2tpd.conf": f"""[global]
+port = 1701
+access control = no
+auth file = {d}/l2tp-secrets
+
+[lns default]
+assign ip = no
+local ip = {net.gateway_ip}
+require authentication = yes
+refuse pap = yes
+name = vpngate
+ppp debug = no
+pppoptfile = {d}/ppp-options
+length bit = yes
+""",
+        "l2tp-secrets": "",
+        "ppp-options": "\n".join([
+            "name vpngate", "auth",
+            "refuse-pap", "refuse-chap", "refuse-mschap", "refuse-eap", "require-mschap-v2",
+            "noccp",        # IPsec の内側で MPPE の二重暗号化や圧縮をしない (速度のため)
+            "novj", "novjccomp", "noipv6", "nodefaultroute", "noproxyarp", "nodetach",
+            f"mtu {net.mtu}", f"mru {net.mtu}", "lcp-echo-interval 30", "lcp-echo-failure 4", "hide-password",
+            *(f"ms-dns {d}" for d in net.dns),
+            "plugin radius.so", f"radius-config-file {cfg.etc_dir}/radius/radiusclient.conf",
+            "ip-up-script /usr/libexec/vpngate/ip-up", "ip-down-script /usr/libexec/vpngate/ip-down",
+        ]) + "\n",
+    }
+    for name, text in files.items():
+        tmp = os.path.join(d, name + ".tmp")
+        with open(tmp, "w") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(text)
+        os.replace(tmp, os.path.join(d, name))
