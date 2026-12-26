@@ -60,6 +60,8 @@ done
 %systemd_postun_with_restart vpngate-core.service vpngate-portal.service vpngate-portal-tls.service vpngate-admin.service
 # 遮断ルールは、L2TP が確実に止まる完全削除のときだけ消す
 [ $1 -gt 0 ] || nft delete table inet vpngate 2>/dev/null || :
+# 実行時に Python が作ったキャッシュを残さない
+[ $1 -gt 0 ] || rm -rf %{_datadir}/vpngate
 
 %files
 %doc README.md

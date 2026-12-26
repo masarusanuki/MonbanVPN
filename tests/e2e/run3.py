@@ -37,7 +37,7 @@ ok("許可外でも DNS は引ける", sh("ip netns exec c3 dig +short +time=3 @
 sh("systemctl restart vpngate-core"); time.sleep(4)
 ok("core 再起動後も制限が残る", reach("c3", "192.168.50.66") and not reach("c3", "192.168.50.10", tries=1))
 login()
-P = {"proxy_notice": "記録します。", "proxy_retention_days": "90", "password": ADMIN}
+P = {"proxy_notice": "この VPN の Web 通信は管理者が記録します。", "proxy_retention_days": "90", "password": ADMIN}
 ok("プロキシを有効化", "HTTP=303" in post("/web/settings", P | {"proxy_mode": "log"})); time.sleep(5)
 down("c3"); up("c3", "narrow"); time.sleep(1)
 curl("c3", "http://10.99.0.1/verify", "-H 'Origin: http://10.99.0.1' -o /dev/null -d consent=on")

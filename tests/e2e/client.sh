@@ -2,7 +2,9 @@
 # client.sh up|down 名前 ユーザー パスワード PSK [IKE 提案] [ESP 提案]
 # Windows/macOS と同じ L2TP/IPsec を strongSwan + xl2tpd + pppd で再現する
 N=$2; D=/run/cl-$N; E="ip netns exec $N"
-down() { [ -d $D ] || return 0; for p in xl2tpd charon; do [ -s $D/$p.pid ] && kill $(cat $D/$p.pid) 2>/dev/null; done; sleep 1; rm -rf $D; }
+down() { [ -d $D ] || return 0; for p in xl2tpd charon; do [ -s $D/$p.pid ] && kill $(cat $D/$p.pid) 2>/dev/null; done
+  # 古い ppp が残っていると、次の接続で経路をそちらへ向けてしまう
+  for i in $(seq 40); do $E ip -o link | grep -q ppp || break; sleep .3; done; sleep 1; rm -rf $D; }
 down; [ "$1" = down ] && exit 0
 mkdir -p $D/swanctl
 cat > $D/strongswan.conf <<C
