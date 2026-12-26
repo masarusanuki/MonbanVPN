@@ -1,0 +1,61 @@
+"""多要素認証が済むまでの DNS。
+
+全ての A 問い合わせに認証ページの IP を返す。外部へは一切転送しないので、
+未認証のまま DNS トンネルで通信したり内部ホスト名を調べたりできない。
+"""
+import socketserver
+import struct
+
+
+def answer(query, ip):
+    if len(query) < 12:
+        return None
+    qid, flags, qd, _, _, _ = struct.unpack("!6H", query[:12])
+    if flags & 0x8000 or qd != 1:
+        return None
+    pos = 12
+    while pos < len(query) and query[pos]:
+        if query[pos] > 63:
+            return None
+        pos += query[pos] + 1
+    end = pos + 5
+    if end > len(query) or pos - 12 > 254:
+        return None
+    qtype, qclass = struct.unpack("!2H", query[pos + 1:end])
+    rflags = 0x8480 | (flags & 0x0100) | ((flags & 0x7800))
+    if flags & 0x7800:                                  # QUERY 以外
+        return struct.pack("!6H", qid, rflags | 4, 1, 0, 0, 0) + query[12:end]
+    if qtype in (1, 255) and qclass == 1:
+        rr = struct.pack("!HHHIH", 0xC00C, 1, 1, 0, 4) + ip
+        return struct.pack("!6H", qid, rflags, 1, 1, 0, 0) + query[12:end] + rr
+    return struct.pack("!6H", qid, rflags, 1, 0, 0, 0) + query[12:end]
+
+
+def make_servers(gateway, port):
+    """gateway は現在のゲートウェイ IP を返す関数 (管理画面から変わり得る)。"""
+    class UDP(socketserver.BaseRequestHandler):
+        def handle(self):
+            data, sock = self.request
+            reply = answer(data, gateway().packed)
+            if reply:
+                sock.sendto(reply, self.client_address)
+
+    class TCP(socketserver.StreamRequestHandler):
+        timeout = 5
+
+        def handle(self):
+            try:
+                head = self.rfile.read(2)
+                if len(head) == 2:
+                    reply = answer(self.rfile.read(min(struct.unpack("!H", head)[0], 1024)),
+                                   gateway().packed)
+                    if reply:
+                        self.wfile.write(struct.pack("!H", len(reply)) + reply)
+            except OSError:
+                pass
+
+    class TCPServer(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    return [socketserver.UDPServer(("0.0.0.0", port), UDP), TCPServer(("0.0.0.0", port), TCP)]
