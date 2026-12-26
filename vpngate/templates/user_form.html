@@ -2,7 +2,7 @@
 <div class="head"><h1>{{ "ユーザーの追加" if new else user.name }}</h1>{% if not new %}<a class="button secondary" href="{{ url_for('user_logs', name=user.name) }}">ログを見る</a>{% endif %}</div>
 <form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 {% if new %}<label for="name">ユーザー名</label><input id="name" name="name" value="{{ user.name if user }}" required pattern="[a-z0-9][a-z0-9._\-]{0,31}" autocapitalize="none">
-<label for="pw">パスワード</label><input id="pw" type="password" name="password" autocomplete="new-password" minlength="12"><p class="hint">空欄にすると強いパスワードを自動生成します。</p>{% endif %}
+<label for="pw">パスワード</label><input id="pw" type="password" name="password" autocomplete="new-password"><p class="hint">空欄にすると強いパスワードを自動生成します。</p><label class="check"><input type="checkbox" name="legacy"> 既存の VPN と同じパスワードを引き継ぐ</label><p class="hint">短いパスワードも登録できます。利用者の設定を変えずに移行するためのもので、弱くなります。移行後に長いものへ変えることを勧めます。</p>{% endif %}
 <label for="dp">所属</label><input id="dp" name="department" maxlength="100" value="{{ user.department if user }}">
 <label for="email">メールアドレス</label><input id="email" type="email" name="email" value="{{ user.email if user }}" required>
 <label class="check"><input type="checkbox" name="mfa"{% if not user or user.mfa %} checked{% endif %}> 接続時にメールの確認コードを求める</label>
@@ -10,8 +10,9 @@
 <label for="sip">固定 IP</label><input id="sip" name="static_ip" value="{{ user.static_ip or '' if user }}"><p class="hint">空欄なら接続のたびに自動で割り当てます。LAN の DHCP サーバーから取得する設定では、ここは使われません。代わりに DHCP サーバー側で{% if user and user.dhcp_mac %} MAC アドレス {{ user.dhcp_mac }} に{% endif %}予約してください。</p>
 <label for="ms">同時接続数</label><input id="ms" type="number" name="max_sessions" min="1" max="10" value="{{ user.max_sessions if user else 1 }}"><p class="hint">上限を超えると、古い接続を切断します。</p>
 <label for="note">メモ</label><input id="note" name="note" maxlength="200" value="{{ user.note if user }}">
+{% if new %}<label for="nt">本人への通知メール</label><select id="nt" name="notify">{% for v,t in [("none","通知しない"),("info","接続先とユーザー名を送る"),("password","パスワードも含めて送る")] %}<option value="{{ v }}"{% if v == notify %} selected{% endif %}>{{ t }}</option>{% endfor %}</select><p class="hint">共通フレーズは、どの場合もメールに書きません。確認コードも同じアドレスに届くため、パスワードは電話など別の手段で伝えるほうが安全です。</p>{% endif %}
 <button>{{ "追加" if new else "保存" }}</button></form>
 {% if not new %}<h2>パスワードの再設定</h2><form method="post" action="{{ url_for('user_password', name=user.name) }}" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
-<label for="pw">新しいパスワード</label><input id="pw" type="password" name="password" autocomplete="new-password" minlength="12"><p class="hint">空欄にすると自動生成します。接続中のセッションは切断されます。</p><button>再設定</button></form>
+<label for="pw">新しいパスワード</label><input id="pw" type="password" name="password" autocomplete="new-password"><p class="hint">空欄にすると自動生成します。接続中のセッションは切断されます。</p><label class="check"><input type="checkbox" name="legacy"> 既存の VPN と同じパスワードを引き継ぐ</label><p class="hint">短いパスワードも登録できます。利用者の設定を変えずに移行するためのもので、弱くなります。移行後に長いものへ変えることを勧めます。</p><button>再設定</button></form>
 <h2>接続失敗によるロック</h2><form method="post" action="{{ url_for('user_unlock', name=user.name) }}" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}"><p>失敗が続くと 15 分間ロックします。本人確認ができたら解除できます。</p><button>ロックを解除</button></form>
 <h2>削除</h2><form method="post" action="{{ url_for('user_delete', name=user.name) }}" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}"><label for="cf">確認のためユーザー名を入力</label><input id="cf" name="confirm" autocomplete="off"><button class="danger">削除</button></form>{% endif %}{% endblock %}

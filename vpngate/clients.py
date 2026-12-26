@@ -103,6 +103,19 @@ MAC_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 
+WINDOWS_PAC = r"""
+# Web 通信のプロキシを自動設定にする (設定できなくても、サーバー側でプロキシを通る)
+try { Set-VpnConnectionProxy -ConnectionName $Name -AutoConfigurationScript '@PAC@' }
+catch { Write-Warning "プロキシを自動設定できませんでした: $_" }
+"""
+
+MAC_PAC = """
+    <key>Proxies</key><dict>
+      <key>ProxyAutoConfigEnable</key><integer>1</integer>
+      <key>ProxyAutoConfigURLString</key><string>@PAC@</string>
+    </dict>
+  </dict></array>"""
+
 WINDOWS_CA = r"""
 # HTTPS の記録に使う証明書を信頼済みにする
 $ca = Join-Path $env:TEMP 'vpn-ca.crt'
@@ -127,16 +140,18 @@ def build(kind, info):
     """値は network.py / config.py の検証済み (ホスト名・IP・URL の文字だけ)。"""
     def fill(text):
         return text.replace("@SITE@", info["site"]).replace("@SERVER@", info["server"]).replace("@PORTAL@", info["portal"]) \
-                   .replace("@GATEWAY@", info["gateway"])
+                   .replace("@GATEWAY@", info["gateway"]).replace("@PAC@", info.get("pac", ""))
     ca = info.get("ca", "").strip()
     if kind == "ca" and ca:
         return "vpn-ca.crt", ca.encode() + b"\n"
     if kind == "windows":       # PowerShell 5.1 が UTF-8 と認識できるよう BOM を付ける
         return "vpn-windows.ps1", b"\xef\xbb\xbf" + (
-            fill(WINDOWS) + (WINDOWS_CA.replace("@CA@", ca) if ca else "")).replace("\n", "\r\n").encode()
+            fill(WINDOWS + (WINDOWS_PAC if info.get("pac") else "")) + (WINDOWS_CA.replace("@CA@", ca) if ca else "")).replace("\n", "\r\n").encode()
     if kind == "mac-profile":
         ids = [str(uuid.uuid5(uuid.NAMESPACE_DNS, info["server"] + s)).upper() for s in ("", ".vpn", ".ca")]
         text = MAC_PROFILE
+        if info.get("pac"):
+            text = text.replace("\n  </dict></array>", MAC_PAC)
         if ca:      # DER は PEM の中身そのもの
             der64 = "".join(ca.splitlines()[1:-1])
             text = text.replace("</dict></array>", "</dict>" + MAC_CA.replace("@CA64@", der64)

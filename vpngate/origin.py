@@ -2,6 +2,44 @@
 import re
 import socket
 import subprocess
+import threading
+import time
+
+
+class Shared:
+    """重い照会の結果を、同時に待っている全員で使う。
+
+    100 人が一斉に接続しても、照会は人数分ではなく数回で済む。自分が頼むより前に始まった照会の結果は、
+    自分の接続を含まないかもしれないので使わない。
+    """
+
+    def __init__(self, func):
+        self.func, self.lock, self.began, self.value = func, threading.Lock(), 0, None
+
+    def __call__(self):
+        asked = time.monotonic()
+        with self.lock:
+            if self.began < asked:
+                self.began = 0          # 失敗したら次の人がやり直す
+                began = time.monotonic()
+                self.value = self.func()
+                self.began = began
+            return self.value
+
+
+def _run(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True).stdout
+
+
+def _read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def _flows():
+    """接続追跡のうち L2TP の行だけ。表は数万件になり得るので、全体は持たない。"""
+    with open("/proc/net/nf_conntrack") as f:
+        return [line for line in f if " sport=1701 " in line]
 
 
 def find_tunnel(text, ifname):
@@ -16,35 +54,35 @@ def find_tunnel(text, ifname):
     return None
 
 
-def find_mark(text, ip, port):
+def find_mark(lines, ip, port):
     """conntrack から、その L2TP の流れに付いた IPsec SA の mark を得る。"""
-    for line in text.splitlines():
+    for line in lines:
         if f" dst={ip} sport=1701 dport={port} " in line:
             m = re.search(r" mark=(\d+)", line)
             return int(m[1]) if m else None
     return None
 
 
+def find_peer(text, tunnel):
+    """`ip l2tp show tunnel` から、そのトンネルの接続元 (IP, ポート) を得る。"""
+    m = re.search(rf"^Tunnel {tunnel}, .*?(?=^Tunnel |\Z)", text, re.M | re.S)
+    ip = m and re.search(r"From \S+ to (\d+\.\d+\.\d+\.\d+)", m[0])
+    port = m and re.search(r"ports: \d+/(\d+)", m[0])
+    return (ip[1], int(port[1])) if ip and port else None
+
+
+tunnels = Shared(lambda: (_read("/proc/net/pppol2tp"), _run("ip", "l2tp", "show", "tunnel")))
+associations = Shared(lambda: (_flows(), _run("swanctl", "--list-sas", "--raw")))
+
+
 def peer(ifname):
-    """ppp インターフェースの接続元 (IP, IPsec の mark)。端末の申告値は使わない。"""
+    """ppp インターフェースの接続元 (IP, L2TP のポート)。端末の申告値は使わない。"""
     try:
-        with open("/proc/net/pppol2tp") as f:
-            tunnel = find_tunnel(f.read(), ifname)
-        if tunnel is None:
-            return None
-        out = subprocess.run(["ip", "l2tp", "show", "tunnel", "tunnel_id", str(tunnel)],
-                             capture_output=True, text=True, timeout=5, check=True).stdout
-        # 指定した以外のトンネルも出力されることがあるので、番号が一致する部分だけを見る
-        out = re.search(rf"^Tunnel {tunnel}, .*?(?=^Tunnel |\Z)", out, re.M | re.S)[0]
-        ip = re.search(r"From \S+ to (\d+\.\d+\.\d+\.\d+)", out)[1]
-        port = re.search(r"ports: \d+/(\d+)", out)[1]
-    except (OSError, subprocess.SubprocessError, TypeError):
+        sessions, listing = tunnels()
+    except (OSError, subprocess.SubprocessError):
         return None
-    try:
-        with open("/proc/net/nf_conntrack") as f:
-            return ip, find_mark(f.read(), ip, port)
-    except OSError:
-        return ip, None
+    tunnel = find_tunnel(sessions, ifname)
+    return find_peer(listing, tunnel) if tunnel is not None else None
 
 
 def parse_sas(text, remote, mark=None):
@@ -78,11 +116,12 @@ def parse_sas(text, remote, mark=None):
     return {k: v for k, v in info.items() if v not in (None, "")}
 
 
-def probe(remote, mark=None):
+def probe(remote, port=None):
+    """接続後に別スレッドで調べる。接続追跡の表は大きくなるので、認証の途中では読まない。"""
     info = {}
     try:
-        out = subprocess.run(["swanctl", "--list-sas", "--raw"], capture_output=True, text=True, timeout=10)
-        info = parse_sas(out.stdout, remote, mark)
+        flows, sas = associations()
+        info = parse_sas(sas, remote, find_mark(flows, remote, port) if port else None)
     except (OSError, subprocess.SubprocessError):
         pass
     try:

@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import dataclass
 
 DEFAULTS = {
-    "server_address": "", "address_mode": "local", "lan_iface": "", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1",
+    "server_address": "", "public_ip": "", "address_mode": "local", "lan_iface": "", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1",
     "range_start": "10.99.0.10", "range_end": "10.99.0.250", "dns1": "", "dns2": "",
     "allowed_networks": "0.0.0.0/0", "denied_networks": "",
     "masquerade": True, "mtu": 1350, "client_to_client": False, "log_connections": True,
@@ -17,6 +17,7 @@ DEFAULTS = {
 @dataclass(frozen=True)
 class Network:
     server_address: str
+    public_ip: ipaddress.IPv4Address | None     # ルーターの NAT の内側に置く場合の、ルーターのグローバル IP
     pool: ipaddress.IPv4Network
     gateway_ip: ipaddress.IPv4Address
     range_start: ipaddress.IPv4Address
@@ -76,6 +77,9 @@ def parse(raw, interfaces=None):
     server = str(raw["server_address"]).strip()
     if server and not re.match(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$", server):
         raise ValueError("サーバーアドレスは FQDN か IPv4 アドレスで指定してください")
+    public = _addr(raw["public_ip"], "ルーターのグローバル IP") if str(raw["public_ip"]).strip() else None
+    if public and (public.is_multicast or public.is_loopback or public.is_unspecified or public.is_reserved):
+        raise ValueError("ルーターのグローバル IP が正しくありません")
     try:
         pool = ipaddress.IPv4Network(str(raw["pool"]).strip())
     except ValueError:
@@ -99,7 +103,7 @@ def parse(raw, interfaces=None):
         lan = (ipaddress.IPv4Interface(found[0]["address"]).network,
                ipaddress.IPv4Interface(found[0]["address"]).ip)
     net = Network(
-        server, pool, _addr(raw["gateway_ip"], "ゲートウェイ IP"),
+        server, public, pool, _addr(raw["gateway_ip"], "ゲートウェイ IP"),
         _addr(raw["range_start"], "割り当て開始"), _addr(raw["range_end"], "割り当て終了"),
         tuple(_addr(raw[k], "DNS サーバー") for k in ("dns1", "dns2") if str(raw[k]).strip()),
         parse_nets(raw["allowed_networks"], "接続を許可する宛先"),
@@ -127,14 +131,43 @@ def host_interfaces():
             for a in link.get("addr_info", []) if "local" in a]
 
 
+def counters(ifname, ifindex):
+    """ppp インターフェースの通信量 (利用者から見た上り, 下り)。番号が使い回されていたら None。"""
+    try:
+        base = f"/sys/class/net/{ifname}/"
+        with open(base + "ifindex") as i, open(base + "statistics/rx_bytes") as r, open(base + "statistics/tx_bytes") as t:
+            return (int(r.read()), int(t.read())) if int(i.read()) == ifindex else None
+    except (OSError, ValueError):
+        return None
+
+
+def apply_public_ip(net):
+    """ルーターのグローバル IP をサーバー自身も持つ。
+
+    Windows は、NAT の内側にあるサーバーへは標準設定で接続できない。nftables でルーターの NAT を打ち消し、
+    IPsec からはグローバル IP で直接受けたように見せることで、端末の設定変更を不要にする。
+    """
+    out = subprocess.run(["ip", "-j", "-4", "addr", "show", "dev", "lo"], capture_output=True, text=True,
+                         check=True, timeout=5).stdout
+    have = {a["local"] for link in json.loads(out) for a in link.get("addr_info", []) if a.get("label") == "lo:vpngate"}
+    want = {str(net.public_ip)} if net.public_ip else set()
+    for ip in have - want:
+        subprocess.run(["ip", "addr", "del", ip + "/32", "dev", "lo"], capture_output=True, timeout=5)
+    for ip in want - have:
+        subprocess.run(["ip", "addr", "add", ip + "/32", "dev", "lo", "label", "lo:vpngate"], check=True,
+                       capture_output=True, timeout=5)
+
+
 def write_l2tp(net, cfg):
     """xl2tpd と pppd の設定を /run に生成する。IP は RADIUS 応答で core が割り当てる。"""
     d = os.path.join(cfg.run_dir, "l2tp")
     os.makedirs(d, mode=0o700, exist_ok=True)
+    # 返事の送信元がグローバル IP でないと IPsec の対象から外れる
+    listen = f"listen-addr = {net.public_ip}\n" if net.public_ip else ""
     files = {
         "xl2tpd.conf": f"""[global]
 port = 1701
-access control = no
+{listen}access control = no
 auth file = {d}/l2tp-secrets
 
 [lns default]

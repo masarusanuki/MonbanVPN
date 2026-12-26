@@ -4,6 +4,6 @@
 <button>絞り込む</button><button class="secondary" name="format" value="csv">CSV で保存</button></form>
 {% if rows %}<div class="scroll"><table><thead><tr><th>日時<th>ユーザー<th>VPN の IP<th>宛先 IP<th>プロトコル<th>ポート<th>回数</tr></thead><tbody>
 {% for r in rows %}<tr><td class="num">{{ r.ts|dt }}<td>{{ r.user }}<td class="num">{{ r.ip }}<td class="num">{{ r.dst }}<td>{{ r.proto }}<td class="num">{{ r.port if r.port is not none else "–" }}{% if r.service %} ({{ r.service }}){% endif %}<td class="num">{{ r.count }}</tr>{% endfor %}</tbody></table></div>
-<p class="hint">数秒以内に同じ宛先へ行った通信は、1 行にまとめて回数を数えます。</p>
+<p class="hint">1 分ほどの間に同じ宛先へ行った通信は、1 行にまとめて回数を数えます。</p>
 {% if rows|length == 200 %}<p><a href="{{ url_for('traffic', before=rows[-1].id, **args) }}">さらに古い記録</a></p>{% endif %}
 {% else %}<p class="empty">条件に合う記録はありません。</p>{% endif %}{% endblock %}

@@ -3,6 +3,7 @@
 {% if net.error %}<p class="notice error">今は接続を受け付けていません。{{ net.error }}</p>{% endif %}
 <form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label for="sa">サーバーアドレス</label><input id="sa" name="server_address" value="{{ net.server_address }}" placeholder="vpn.example.jp"><p class="hint">端末の設定ファイルに書き込む接続先です。</p>
+<label for="pi">ルーターのグローバル IP</label><input id="pi" name="public_ip" value="{{ net.public_ip }}"><p class="hint">ルーターの NAT の内側に置く場合に、固定のグローバル IP を入れます。Windows の設定を変えなくても接続できるようになります。サーバーが直接グローバル IP を持つ場合や、固定でない場合は空欄にします。変えると、全員が切断されます。</p>
 <label for="am">アドレスの割り当て方法</label><select id="am" name="address_mode"><option value="local"{% if net.address_mode=="local" %} selected{% endif %}>このサーバーが発行する</option><option value="dhcp"{% if net.address_mode=="dhcp" %} selected{% endif %}>LAN の DHCP サーバーから取得する</option></select>
 <p class="hint">DHCP を選ぶと、端末は LAN 内の機器と同じアドレス帯になります。割り当て開始・終了と固定 IP は、このサーバーが発行する場合だけ使います。</p>
 <label for="li">DHCP で使う LAN 側インターフェース</label><select id="li" name="lan_iface"><option value="">(選択)</option>{% for i in net.interfaces %}<option value="{{ i.ifname }}"{% if i.ifname==net.lan_iface %} selected{% endif %}>{{ i.ifname }} ({{ i.address }})</option>{% endfor %}</select><p class="hint">保存するときに、DHCP サーバーが応答するか確認します。</p>

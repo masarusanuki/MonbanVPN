@@ -5,6 +5,15 @@ from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
 
+def temporary(error):
+    """時間をおけば送れる見込みがある失敗か (混雑、接続数の制限、切断)。"""
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        return all(400 <= code < 500 for code, _ in error.recipients.values())
+    if isinstance(error, smtplib.SMTPResponseException):
+        return 400 <= error.smtp_code < 500
+    return isinstance(error, (smtplib.SMTPServerDisconnected, ConnectionResetError, TimeoutError))
+
+
 def send(conf, to, subject, body):
     if not conf.get("smtp_host") or not conf.get("smtp_from"):
         raise RuntimeError("SMTP が未設定です")

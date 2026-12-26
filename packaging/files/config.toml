@@ -9,5 +9,5 @@ admin_port = 8443
 admin_networks = ["192.168.0.0/16"]
 
 # 認証ページの URL。空なら http://<VPN ゲートウェイ IP>/ (IPsec の内側だけで使われます)
-# HTTPS にするには /etc/vpngate/tls/portal.crt と portal.key を置き、https://ホスト名/ を指定します
+# 社内 DNS に登録した名前で開かせたいときは http://ホスト名/ を指定します
 portal_url = ""

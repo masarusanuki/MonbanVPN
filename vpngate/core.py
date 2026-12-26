@@ -1,11 +1,12 @@
 """特権を持つ唯一の常駐プロセス。DB・nftables・RADIUS・認証待ち DNS を受け持つ。"""
 import logging
 import os
+import signal
 import socket
 import threading
 import time
 
-from . import captive_dns, config, crypto, db, network, radius, rpc
+from . import captive_dns, config, crypto, db, network, radius, rpc, traffic, wpad
 from .engine import Engine
 from .errors import UserError
 from .firewall import Firewall
@@ -16,7 +17,7 @@ ADMIN_METHODS = ("list_users", "create_user", "update_user", "reset_password", "
                  "delete_user", "list_sessions", "disconnect", "list_events", "get_settings",
                  "save_settings", "test_mail", "change_admin_password", "show_psk", "rotate_psk",
                  "client_info", "get_network", "save_network", "list_history", "export_events",
-                 "verify_log", "get_access", "save_access", "get_proxy", "save_proxy", "web_log", "traffic_log",
+                 "verify_log", "list_usage", "get_access", "save_access", "get_proxy", "save_proxy", "web_log", "traffic_log",
                  "list_admins", "add_admin", "update_admin_email", "delete_admin")
 
 
@@ -42,7 +43,7 @@ def admin_api(engine):
 
 def portal_api(engine):
     return {"status": engine.portal_status, "verify": engine.portal_verify,
-            "resend": engine.portal_resend, "ca": engine.portal_ca}
+            "resend": engine.portal_resend, "ca": engine.portal_ca, "pac": engine.portal_pac}
 
 
 def root_api(engine):
@@ -94,16 +95,20 @@ def main():
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True).start()
     threading.Thread(target=watch_firewall, args=(engine,), daemon=True).start()
-    threading.Thread(target=engine.traffic.run, daemon=True).start()
+    for args in ((traffic.GROUP, traffic.SNAPLEN, engine.traffic.add, engine.traffic.lose),
+                 (wpad.GROUP, 1500, wpad.responder(lambda: engine.net))):
+        threading.Thread(target=traffic.receive, args=args, daemon=True).start()
     notify("READY=1")
     log.info("起動しました")
-    while True:
-        time.sleep(5)
+    stop = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    while not stop.wait(5):
         try:
             engine.tick()
             notify("WATCHDOG=1")
         except Exception:
             log.exception("定期処理エラー")
+    engine.close()
 
 
 if __name__ == "__main__":

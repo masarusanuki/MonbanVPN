@@ -8,12 +8,13 @@
 <label for="sm">連続接続の上限 (時間)</label><input id="sm" type="number" name="session_max_hours" min="1" max="168" value="{{ s.session_max_hours }}">
 <h2>ログ</h2>
 <label for="lr">保存期間 (日)</label><input id="lr" type="number" name="log_retention_days" min="30" max="3650" value="{{ s.log_retention_days }}">
+<label for="tr">通信記録 (宛先の IP アドレス) の保存期間 (日)</label><input id="tr" type="number" name="traffic_retention_days" min="7" max="3650" value="{{ s.traffic_retention_days }}"><p class="hint">件数が多いので、ほかのログとは別に決めます。1 日 100 万件で、1 日あたり 140 MB ほどになります。</p>
 <label for="lh">転送先 syslog サーバー</label><input id="lh" name="syslog_host" value="{{ s.syslog_host }}"><p class="hint">別のサーバーにも控えを残すと、このサーバーが侵害されてもログが残ります。空欄なら転送しません。</p>
 <div class="pair"><div><label for="lp">ポート</label><input id="lp" type="number" name="syslog_port" value="{{ s.syslog_port }}"></div>
 <div><label for="lq">方式</label><select id="lq" name="syslog_proto">{% for v,t in [("tls","TLS"),("tcp","TCP (暗号化なし)"),("udp","UDP (暗号化なし)")] %}<option value="{{ v }}"{% if s.syslog_proto==v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div></div>
 <label for="ap">あなたの管理者パスワード</label><input id="ap" type="password" name="password" autocomplete="current-password" required><button>保存</button></form>
 <h2>共通フレーズ (事前共有キー)</h2><form method="post" class="panel" action="/settings/psk/show"><input type="hidden" name="csrf" value="{{ session.csrf }}">
-<label for="k">新しい共通フレーズ</label><input id="k" name="psk" autocomplete="off"><p class="hint">変更するときに使います。空欄なら強いものを自動生成します。変更すると、全員の端末で設定し直しが必要です。</p>
+<label for="k">新しい共通フレーズ</label><input id="k" name="psk" autocomplete="off"><p class="hint">変更するときに使います。空欄なら強いものを自動生成します。変更すると、全員の端末で設定し直しが必要です。</p><label class="check"><input type="checkbox" name="legacy"> 既存の VPN と同じフレーズを引き継ぐ</label><p class="hint">短いフレーズも登録できます。利用者の設定を変えずに移行するためのもので、弱くなります。移行後に長いものへ変えることを勧めます。</p>
 <label for="kp">あなたの管理者パスワード</label><input id="kp" type="password" name="password" autocomplete="current-password" required>
 <button>今のフレーズを表示</button> <button class="danger" formaction="/settings/psk/rotate">フレーズを変更</button></form>
 <h2>あなたのパスワード</h2><form method="post" class="panel" action="/settings/admin-password"><input type="hidden" name="csrf" value="{{ session.csrf }}">

@@ -4,22 +4,33 @@
 管理操作は呼べず、管理画面のプロセスもログイン済みトークンなしには何もできない。
 """
 import json
-import logging
 import os
-import shutil
 import socket
-import socketserver
+import time
 
 from .errors import UserError
 
-log = logging.getLogger("vpngate.rpc")
 MAX = 1 << 20
 
 
-def call(path, method, **params):
-    with socket.socket(socket.AF_UNIX) as s:
+def _connect(path, patience):
+    """patience 秒までは、混雑や core の再起動が済むのを待つ。"""
+    limit = time.monotonic() + patience
+    while True:
+        s = socket.socket(socket.AF_UNIX)
         s.settimeout(40)
-        s.connect(path)
+        try:
+            s.connect(path)
+            return s
+        except (BlockingIOError, ConnectionRefusedError, FileNotFoundError):
+            s.close()
+            if time.monotonic() >= limit:
+                raise
+            time.sleep(0.2)
+
+
+def call(path, method, patience=2, **params):
+    with _connect(path, patience) as s:
         s.sendall(json.dumps({"method": method, "params": params}).encode() + b"\n")
         with s.makefile("rb") as f:
             reply = json.loads(f.readline(8 * MAX))
@@ -29,6 +40,12 @@ def call(path, method, **params):
 
 
 def serve(path, methods, group=None):
+    # 接続のたびに起動する pppd のフックを軽くするため、サーバー側だけで使うものはここで読み込む
+    import logging
+    import shutil
+    import socketserver
+    log = logging.getLogger("vpngate.rpc")
+
     class Handler(socketserver.StreamRequestHandler):
         timeout = 10
 
@@ -52,7 +69,7 @@ def serve(path, methods, group=None):
 
     class Server(socketserver.ThreadingUnixStreamServer):
         daemon_threads = True
-        request_queue_size = 64
+        request_queue_size = 512
 
     if os.path.exists(path):
         os.unlink(path)

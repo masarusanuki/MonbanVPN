@@ -3,11 +3,14 @@
 方針: ppp から来る通信は `authorized` に載るまで認証ページ以外すべて遮断する。
 core が停止してもテーブルは残すため、障害時は「新規は通れない」側に倒れる。
 """
+import os
 import pwd
+import socket
+import struct
 import subprocess
 
-from . import proxy, traffic
-from .config import CAPTIVE_DNS, PORTAL_HTTP, PORTAL_HTTPS
+from . import proxy, traffic, wpad
+from .config import CAPTIVE_DNS, PORTAL_HTTP
 
 TABLE = "inet vpngate"
 
@@ -28,12 +31,15 @@ def _source_rules(access):
 
 def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, access=None):
     gw, pool = net.gateway_ip, net.pool
-    portal = f"{{ {PORTAL_HTTP}, {PORTAL_HTTPS} }}"
+    portal = PORTAL_HTTP
 
     def pairs(items):
         text = ", ".join(f'"{ifname}" . {ip}' for ifname, ip in items)
         return f"elements = {{ {text} }}" if text else ""
 
+    undo_nat = "\n    ".join(
+        f'iifname != "lo" iifname != "ppp*" fib daddr type local ip daddr != {net.public_ip} {what} dnat ip to {net.public_ip}'
+        for what in ("udp dport { 500, 4500 }", "meta l4proto esp")) if net.public_ip else ""
     sources = _source_rules(access) if access else ""
     admins = access.admin if access else cfg.admin_networks
     denied = (f"ip daddr {{ {_elements(net.denied_networks)} }} reject with icmpx admin-prohibited"
@@ -50,6 +56,7 @@ def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, acce
     masq = f'{vpn_in} oifname != "ppp*" {same_lan} masquerade' if net.masquerade else ""
     allowed = _elements(net.allowed_networks)
     ports = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT} }}"
+    inner = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT}, {proxy.EXPLICIT_PORT} }}"
     web_dnat = web_in = quic = web_out = ""
     if web and web["mode"] != "off":
         skip = [f"ip daddr {{ {_elements(n)} }} return" for n in (web["bypass"], net.denied_networks) if n]
@@ -59,7 +66,10 @@ def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, acce
             # 転送すると宛先が書き換わるので、その前に記録する (このチェーンを通るのは最初のパケットだけ)
             f"tcp dport {{ 80, 443 }} {traffic.RULE}" if net.log_connections else "",
             f"tcp dport 80 redirect to :{proxy.HTTP_PORT}", f"tcp dport 443 redirect to :{proxy.HTTPS_PORT}"])
-        web_in = (f"iifname . ip saddr @authorized tcp dport {ports} ct status dnat accept")
+        web_in = (f"iifname . ip saddr @authorized tcp dport {ports} ct status dnat accept\n"
+                  f"    iifname . ip saddr @authorized ip daddr {gw} tcp dport {proxy.EXPLICIT_PORT} accept\n"
+                  # 端末からの DHCPINFORM。core が受け取り、プロキシの自動設定を答える
+                  f"    udp dport 67 {wpad.RULE}\n    udp dport 67 drop")
         # HTTP/3 はプロキシを迂回するので止める (ブラウザーは自動で TCP に切り替わる)
         exempt = f"ip daddr != {{ {_elements(web['bypass'])} }} " if web["bypass"] else ""
         quic = f"{exempt}udp dport 443 reject with icmpx admin-prohibited"
@@ -118,11 +128,11 @@ table {TABLE} {{
 
   chain captive {{
     type nat hook prerouting priority dstnat; policy accept;
+    {undo_nat}
     {vpn_in} jump captive_vpn
   }}
   chain captive_vpn {{
     ip daddr {gw} tcp dport 80 dnat ip to {gw}:{PORTAL_HTTP}
-    ip daddr {gw} tcp dport 443 dnat ip to {gw}:{PORTAL_HTTPS}
     iifname . ip saddr @authorized goto web_proxy
     udp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}
     tcp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}
@@ -142,9 +152,9 @@ table {TABLE} {{
     tcp dport {cfg.admin_port} iifname != "lo" ip saddr != {{ {_elements(admins)} }} drop
     tcp dport {cfg.admin_port} meta nfproto ipv6 iifname != "lo" drop
     {vpn_in} jump input_vpn
-    iifname != "lo" tcp dport {ports} drop
+    iifname != "lo" tcp dport {inner} drop
     # 認証ページと内部 DNS は VPN の内側専用
-    iifname != "lo" tcp dport {{ {PORTAL_HTTP}, {PORTAL_HTTPS}, {CAPTIVE_DNS} }} drop
+    iifname != "lo" tcp dport {{ {PORTAL_HTTP}, {CAPTIVE_DNS} }} drop
     iifname != "lo" udp dport {CAPTIVE_DNS} drop
     iifname != "lo" ip daddr {gw} drop
   }}
@@ -227,6 +237,17 @@ class Firewall:
             for line in proc.stdout:
                 if TABLE in line and not self.present():
                     callback()
+
+    @staticmethod
+    def forget_flows():
+        """接続追跡を消す。NAT の規則は新しい流れにだけ効くので、残っていると再接続した端末が古い変換のままになる。"""
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12) as s:     # NETLINK_NETFILTER
+            s.settimeout(5)
+            # ctnetlink の IPCTNL_MSG_CT_DELETE。条件を付けないと IPv4 の全件が対象になる
+            s.send(struct.pack("=IHHIIBBH", 20, 0x102, 5, 1, 0, socket.AF_INET, 0, 0))
+            error = struct.unpack_from("=i", s.recv(4096), 16)[0]
+        if error:
+            raise OSError(-error, os.strerror(-error))
 
     def add_session(self, ifname, ip):
         self._nft(f'add element {TABLE} sessions {{ "{ifname}" . {ip} }}')

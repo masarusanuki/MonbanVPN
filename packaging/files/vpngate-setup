@@ -80,7 +80,14 @@ E().write_psk(crypto.generate_secret(32))
 P
 fi
 
-cat > /etc/sysctl.d/90-vpngate.conf <<'S'
+rpm -q kernel kernel-modules-extra-matched >/dev/null 2>&1 || {
+    echo "注意: カーネルの更新のときに、VPN に必要なモジュールが一緒に更新されません。次を実行してください"
+    echo "  dnf install kernel kernel-modules-extra-matched"
+}
+
+modprobe nf_conntrack
+CT=$(sysctl -n net.netfilter.nf_conntrack_max)
+cat > /etc/sysctl.d/90-vpngate.conf <<S
 net.ipv4.ip_forward = 1
 net.ipv4.conf.all.send_redirects = 0
 net.ipv4.conf.default.send_redirects = 0
@@ -88,6 +95,9 @@ net.ipv4.conf.all.accept_redirects = 0
 net.ipv4.conf.default.accept_redirects = 0
 # 復号したパケットの取りこぼしを防ぐ
 net.core.netdev_max_backlog = 5000
+# 100 人が同時に使っても接続追跡の表があふれないようにする
+net.netfilter.nf_conntrack_max = $((CT > 131072 ? CT : 131072))
+net.netfilter.nf_conntrack_tcp_timeout_established = 86400
 S
 sysctl -q -p /etc/sysctl.d/90-vpngate.conf
 
@@ -104,9 +114,9 @@ if [ $FIREWALL = yes ] && systemctl -q is-active firewalld; then
 fi
 
 systemctl daemon-reload
-systemctl enable -q strongswan vpngate-core vpngate-l2tp vpngate-portal vpngate-portal-tls vpngate-admin
+systemctl enable -q strongswan vpngate-core vpngate-l2tp vpngate-portal vpngate-admin
 systemctl restart strongswan vpngate-core
-systemctl restart vpngate-l2tp vpngate-portal vpngate-portal-tls vpngate-admin
+systemctl restart vpngate-l2tp vpngate-portal vpngate-admin
 vpngate-ctl admin-set "$ADMIN" "$EMAIL"
 
 cat <<M

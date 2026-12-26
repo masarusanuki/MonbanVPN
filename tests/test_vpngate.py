@@ -5,16 +5,19 @@ import json
 import logging
 import os
 import shutil
+import smtplib
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from vpngate import access, admin, audit, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius, traffic  # noqa: E402,E501
+from vpngate import access, admin, audit, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
 from vpngate.errors import UserError  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -34,6 +37,9 @@ class FakeFW:
 
     def present(self):
         return True
+
+    def forget_flows(self):
+        self.forgot = True
 
     def add_session(self, i, ip):
         self.sessions.add((i, ip))
@@ -79,6 +85,7 @@ class Base(unittest.TestCase):
             run_dir=d, etc_dir=d, psk_file=d + "/psk.conf")
         self.now, self.mails, self.killed, self.restarts = 1_800_000_000.0, [], [], []
         self.fw, self.dhcp, self.services = FakeFW(), FakeDhcp(), []
+        self.bytes, self.naps = {}, []
         os.mkdir(d + "/proxy")
         self.db = db.connect(":memory:")
         self.addCleanup(self.db.close)
@@ -88,9 +95,11 @@ class Base(unittest.TestCase):
             clock=lambda: self.now, spawn=lambda f, *a: f(*a), kill=lambda r: self.killed.append(r["ifname"]),
             alive=lambda *a: True, restart_l2tp=lambda: self.restarts.append(1),
             peer=lambda ifname: ("203.0.113.5", 3) if ifname == "ppp4" else None,
-            probe=lambda remote, mark: {"hostname": "pc.example.jp", "ike_id": "10.0.0.11"},
+            probe=lambda remote, port: {"hostname": "pc.example.jp", "ike_id": "10.0.0.11"},
             interfaces=lambda: [{"ifname": "lan0", "address": "192.168.1.2/24"}],
-            dhcp_client=lambda *a: self.dhcp, proxy_service=lambda a: self.services.append(a))
+            dhcp_client=lambda *a: self.dhcp, proxy_service=lambda a: self.services.append(a),
+            public_ip=lambda net: setattr(self, "public_ip", net.public_ip),
+            counters=lambda ifname, ifindex: self.bytes.get(ifname), sleep=self.naps.append)
         self.e.cli_admin_set("boss", "boss@example.jp", ADMIN_PW)
         self.e.create_user("boss", "", "alice", "alice@example.jp", password=PW)
 
@@ -509,6 +518,129 @@ class Proxy(Base):
         self.assertEqual(self.e.web_log("boss", "")["rows"], [])
 
 
+class Welcome(Base):
+    def add(self, name, notify, **kw):
+        return self.e.create_user("boss", "", name, name + "@example.jp", notify=notify, **kw)
+
+    def ready(self):
+        self.e.save_network("boss", "", {"server_address": "vpn.example.jp"}, ADMIN_PW)
+        self.e.save_settings("boss", "", {"smtp_host": "mail.example.jp"}, ADMIN_PW)
+
+    def test_choice(self):
+        with self.assertRaisesRegex(UserError, "サーバーアドレス"):
+            self.add("bob", "info")
+        self.assertIsNone(self.e._user("bob"))
+        self.ready()
+        self.assertEqual((self.add("bob", "none")["mail"], self.mails), ("none", []))
+        self.assertEqual(self.add("carol", "info", password=PW)["mail"], "sent")
+        to, body = self.mails[-1]
+        self.assertEqual(to, "carol@example.jp")
+        self.assertIn("vpn.example.jp", body)
+        self.assertNotIn(PW, body)
+        self.e.write_psk("Psk-Never-In-Mail-123")
+        out = self.add("dave", "password")
+        self.assertIn(out["password"], self.mails[-1][1])
+        self.assertNotIn("Psk-Never", self.mails[-1][1])
+        self.assertNotIn(out["password"], open(self.tmp.name + "/audit.jsonl").read())
+        self.assertIn("user.mail_sent", self.kinds())
+        with self.assertRaises(UserError):
+            self.add("eve", "x")
+
+    def test_failure_keeps_user(self):
+        self.ready()
+
+        def fail(*a):
+            raise OSError("down")
+        self.e.send_mail = fail
+        out = self.add("bob", "password")
+        self.assertEqual((out["mail"], bool(out["password"]), bool(self.e._user("bob"))), ("failed", True, True))
+        self.assertIn("user.mail_failed", self.kinds())
+
+
+class Migration(Base):
+    """既存の機器から、利用者の設定を変えずに移行する。"""
+
+    def test_short_secrets_need_the_checkbox(self):
+        with self.assertRaises(UserError):
+            self.e.create_user("boss", "", "old", "o@example.jp", password="short1")
+        self.e.create_user("boss", "", "old", "o@example.jp", password="short1", mfa=False, legacy=True)
+        self.assertTrue(self.login("old", "short1"))
+        with unittest.mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)):
+            with self.assertRaises(UserError):
+                self.e.rotate_psk("boss", "", ADMIN_PW, "rtx-psk")
+            self.e.rotate_psk("boss", "", ADMIN_PW, "rtx-psk", legacy=True)
+            self.assertEqual(self.e.show_psk("boss", "", ADMIN_PW)["psk"], "rtx-psk")
+            for bad in ('abc"def', "abc\\defg", "abc{def", "abc def", "0x123456", "abc\ndefg", ""):
+                if bad:
+                    with self.subTest(bad), self.assertRaises(UserError):
+                        self.e.rotate_psk("boss", "", ADMIN_PW, bad, legacy=True)
+        self.assertNotIn("rtx-psk", open(self.tmp.name + "/audit.jsonl").read())
+
+    def test_public_ip(self):
+        self.up()
+        self.e.save_network("boss", "", {"public_ip": "198.51.100.1"}, ADMIN_PW)
+        self.assertEqual((str(self.public_ip), self.fw.sessions), ("198.51.100.1", set()))
+        self.assertTrue(self.fw.forgot)
+        self.assertIn("listen-addr = 198.51.100.1", open(self.tmp.name + "/l2tp/xl2tpd.conf").read())
+        for bad in ("x", "127.0.0.1", "224.0.0.1", "192.168.1.2"):
+            with self.subTest(bad), self.assertRaises(UserError):
+                self.e.save_network("boss", "", {"public_ip": bad}, ADMIN_PW)
+        self.e.save_network("boss", "", {"public_ip": ""}, ADMIN_PW)
+        self.assertIsNone(self.public_ip)
+
+
+class Wpad(Base):
+    WEB = {"proxy_mode": "log", "proxy_bypass": "192.168.5.0/24"}
+
+    def inform(self, kind=8, port=67):
+        body = struct.pack("!4BI2H", 1, 1, 6, 0, 0x1234, 0, 0) + ipaddress.IPv4Address("10.99.0.10").packed + b"\0" * 12 \
+            + b"\2\1\2\3\4\5" + b"\0" * 202 + dhcp.MAGIC + bytes([53, 1, kind, 55, 1, 252, 255])
+        head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 0, 0, 0, 64, 17, 0, ipaddress.IPv4Address("10.99.0.10").packed, b"\xff" * 4)
+        return head + struct.pack("!4H", 68, port, 8 + len(body), 0) + body
+
+    def test_dhcpinform(self):
+        net = network.parse({"dns1": "192.168.1.1"})
+        out = dhcp.parse(b"\0" * 12 + b"\x08\0" + wpad.answer(self.inform(), net))
+        self.assertEqual((out["kind"], out["xid"], out["options"][252], out["options"][6]),
+                         (5, 0x1234, b"http://10.99.0.1/wpad.dat", bytes([192, 168, 1, 1])))
+        for bad in (self.inform(kind=1), self.inform(port=68), b"", b"\x45" * 30):
+            self.assertIsNone(wpad.answer(bad, net))
+        for i in range(0, len(self.inform()), 7):
+            wpad.answer(self.inform()[:i], net)
+
+    def test_pac(self):
+        net = network.parse({})
+        self.assertNotIn("PROXY", wpad.pac(proxy.parse({}), net))
+        text = wpad.pac(proxy.parse(self.WEB), net)
+        self.assertIn("PROXY 10.99.0.1:10083; DIRECT", text)
+        self.assertIn('isInNet(ip, "192.168.5.0", "255.255.255.0")', text)
+        self.e.web = proxy.parse(self.WEB)
+        api = core.portal_api(self.e)
+        r = portal.create_app(lambda m, **k: api[m](**k)).test_client().get("/wpad.dat", base_url="http://10.99.0.1")
+        self.assertEqual((r.status_code, r.headers["Content-Type"], r.text), (200, "application/x-ns-proxy-autoconfig", text))
+
+    def test_client_files(self):
+        import plistlib
+        info = {"site": "VPN", "server": "vpn.example.jp", "portal": "http://10.99.0.1/", "gateway": "10.99.0.1",
+                "pac": "http://10.99.0.1/wpad.dat", "ca": "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"}
+        vpn, ca = plistlib.loads(clients.build("mac-profile", info)[1])["PayloadContent"]
+        self.assertEqual(vpn["Proxies"]["ProxyAutoConfigURLString"], info["pac"])
+        self.assertEqual(ca["PayloadType"], "com.apple.security.root")
+        self.assertIn(b"-AutoConfigurationScript 'http://10.99.0.1/wpad.dat'", clients.build("windows", info)[1])
+        self.assertNotIn(b"Set-VpnConnectionProxy", clients.build("windows", info | {"pac": ""})[1])
+
+    def test_explicit_proxy_destination_is_recorded(self):
+        ip = self.up()
+        line = {"ts": self.now, "ip": ip, "method": "CONNECT", "url": "a.example:443", "sni": "a.example", "status": 200,
+                "bytes": 10, "up": 1, "ms": 1000, "type": "-", "action": "TCP_TUNNEL", "bump": "splice", "dst": "192.0.2.8",
+                "dport": "443", "lport": "10083"}
+        self.e.weblog.add(json.dumps(line))
+        self.e.weblog.add(json.dumps(line | {"lport": "443"}))      # 強制転送の分は nftables が記録済み
+        rows = self.e.traffic_log("boss", "")["rows"]
+        self.assertEqual([(r["user"], r["dst"], r["port"], r["count"], r["ts"]) for r in rows],
+                         [("alice", "192.0.2.8", 443, 1, self.now - 1)])
+
+
 class Traffic(Base):
     @staticmethod
     def packet(src, dst, proto=6, port=443, frag=0):
@@ -533,6 +665,18 @@ class Traffic(Base):
         self.e.tick()
         self.assertEqual(self.e.traffic_log("boss", "")["rows"], [])
 
+    def test_merges_for_a_minute(self):
+        ip = self.up()
+        for _ in range(3):
+            self.e.traffic.add(self.packet(ip, "192.0.2.9"))
+            self.now += 5
+            self.e.tick()
+        count = lambda: self.e.traffic.db.execute("SELECT count(*), sum(count) FROM traffic").fetchone()[:]
+        self.assertEqual(count(), (0, None))
+        self.now += 60
+        self.e.tick()
+        self.assertEqual(count(), (1, 3))
+
     def test_malformed_packets(self):
         for bad in (b"", b"\x45" * 10, b"\x60" + b"\0" * 40):
             self.assertIsNone(traffic.parse_packet(bad))
@@ -549,6 +693,132 @@ class Traffic(Base):
         self.e.traffic.lost = 3
         self.e.tick()
         self.assertIn("traffic.lost", self.kinds())
+
+
+class Usage(Base):
+    def test_accounting(self):
+        self.up()
+        self.bytes["ppp0"] = (1000, 5000)
+        self.e.tick()
+        self.now += 5
+        self.bytes["ppp0"] = (2000, 15000)
+        self.e.tick()
+        s = self.e.list_sessions("boss", "")[0]
+        self.assertEqual((tuple(s["total"]), s["rate"]), ((2000, 15000), [200, 2000]))
+        for _ in range(3):              # 何度書いても二重に数えない
+            self.e.close()
+        self.assertEqual(self.sums(), [("alice", 2000, 15000)])
+        self.e.meter.clear()            # core の再起動
+        self.now += 86400
+        self.bytes["ppp0"] = (2500, 15000)
+        self.e.tick()
+        self.assertEqual(self.sums(), [("alice", 2500, 15000)])
+        self.bytes.clear()              # pppd の最終値が大きければ差分だけ足し、小さければ無視する
+        self.e.session_down("ppp0", 100, 2600, 14000)
+        self.assertEqual(self.sums(), [("alice", 2600, 15000)])
+        self.assertEqual(self.e.meter, {})
+        out = self.e.list_usage("boss", "", self.e._day(1), self.e._day())
+        self.assertEqual([(r["up"], r["down"]) for r in out["days"]], [(600, 0), (2000, 15000)])
+        self.assertEqual((out["users"][0]["up_today"], out["users"][0]["up"]), (600, 2600))
+        row = self.e.list_history("boss", "")[0]
+        self.assertEqual((row["bytes_in"], row["bytes_out"]), (2600, 15000))
+        self.e.session_down("ppp0", 100)            # 値がなくても消さない
+        self.assertEqual(self.e.list_history("boss", "")[0]["bytes_in"], 2600)
+        self.now += 500 * 86400
+        self.e.tick()
+        self.assertEqual(self.sums(), [])
+
+    def sums(self):
+        out = self.e.list_usage("boss", "", "2000-01-01", "2100-01-01")
+        return [(r["user"], r["up"], r["down"]) for r in out["users"]]
+
+    def test_interface_counters(self):
+        self.assertEqual(network.counters("lo", 1)[0], int(open("/sys/class/net/lo/statistics/rx_bytes").read()))
+        self.assertIsNone(network.counters("lo", 2))
+        self.assertIsNone(network.counters("ppp999", 2))
+
+
+class Busy(Base):
+    def test_mail_retry(self):
+        errors = [smtplib.SMTPResponseException(432, b"busy"), smtplib.SMTPServerDisconnected("x")]
+        send = self.e.send_mail
+
+        def flaky(*a):
+            self.now += 100
+            if errors:
+                raise errors.pop(0)
+            send(*a)
+        self.e.send_mail = flaky
+        ip = self.up()
+        self.assertEqual((self.naps, len(self.mails)), ([5, 15], 1))
+        self.now += 290                 # 期限は送信できた時点から数える
+        self.e.portal_verify(ip, self.code())
+
+    def test_permanent_mail_error(self):
+        def reject(*a):
+            raise smtplib.SMTPAuthenticationError(535, b"no")
+        self.e.send_mail = reject
+        ip = self.up()
+        self.assertEqual((self.naps, self.e.portal_status(ip)["mail"]), ([], "failed"))
+
+    def test_stop_retry_after_disconnect(self):
+        def busy(*a):
+            self.e.session_down("ppp0", 100)
+            raise smtplib.SMTPServerDisconnected("x")
+        self.e.send_mail = busy
+        self.up()
+        self.assertEqual(self.naps, [5])
+
+    def test_rpc_waits_for_core(self):
+        path = self.tmp.name + "/late.sock"
+
+        def late():
+            time.sleep(0.4)
+            server = rpc.serve(path, {"hi": lambda: 1})
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=late, daemon=True).start()
+        self.assertEqual(rpc.call(path, "hi", patience=5), 1)
+        with self.assertRaises(FileNotFoundError):
+            rpc.call(path + "x", "hi", patience=0)
+
+    def test_shared_lookup(self):
+        calls, gate = [], threading.Event()
+
+        def slow():
+            calls.append(1)
+            gate.wait(5)
+            return len(calls)
+        shared, out = origin.Shared(slow), []
+        threads = [threading.Thread(target=lambda: out.append(shared())) for _ in range(20)]
+        for i, t in enumerate(threads):
+            t.start()
+            if i == 0:
+                while not calls:
+                    time.sleep(0.01)
+        time.sleep(0.2)
+        gate.set()
+        for t in threads:
+            t.join()
+        # 最初の照会より後に頼んだ 19 人は、2 回目の結果を共有する
+        self.assertEqual((sorted(out), len(calls)), ([1] + [2] * 19, 2))
+
+    def test_find_peer(self):
+        text = "".join(f"Tunnel {t}, encap UDP\n  From 203.0.113.1 to 203.0.113.{t}\n  Peer tunnel 9\n"
+                       f"  UDP source / dest ports: 1701/{p}\n" for t, p in ((12, 23799), (1, 1701)))
+        self.assertEqual(origin.find_peer(text, 1), ("203.0.113.1", 1701))
+        self.assertEqual(origin.find_peer(text, 12), ("203.0.113.12", 23799))
+        self.assertIsNone(origin.find_peer(text, 2))
+
+    def test_100_users(self):
+        with unittest.mock.patch.object(engine.crypto, "check_password", return_value=True):
+            for i in range(100):
+                self.e.create_user("boss", "", f"u{i}", f"u{i}@example.jp", password=PW)
+        ips = [self.up(f"u{i}", f"ppp{i}", 1000 + i, remote="203.0.113.5") for i in range(100)]
+        self.assertEqual(len(set(ips)), 100)
+        self.assertEqual(len(self.e.list_sessions("boss", "")), 100)
+        self.e.tick()
 
 
 class Audit(Base):
@@ -618,7 +888,7 @@ class Audit(Base):
         self.assertEqual([origin.find_tunnel(proc, i) for i in ("ppp1", "ppp10", "ppp2")], [45288, 7, None])
         ct = ("ipv4 2 udp 17 66 src=203.0.113.2 dst=203.0.113.1 sport=1701 dport=1701 zone-orig=6011 "
               "src=203.0.113.1 dst=203.0.113.2 sport=1701 dport=23799 [ASSURED] mark=2 use=2\n")
-        self.assertEqual((origin.find_mark(ct, "203.0.113.2", 23799), origin.find_mark(ct, "203.0.113.2", 1701)),
+        self.assertEqual((origin.find_mark(ct.splitlines(), "203.0.113.2", 23799), origin.find_mark(ct.splitlines(), "203.0.113.2", 1701)),
                          (2, None))
 
     def test_syslog_format(self):
@@ -818,7 +1088,7 @@ class Web(Base):
         c = self.signed_in()
         self.up()
         self.e.save_network("boss", "", {"server_address": "vpn.example.jp"}, ADMIN_PW)
-        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/traffic", "/traffic?format=csv", "/traffic?proto=TCP&port=443&text=x&before=z&user=alice", "/web/settings", "/network", "/access", "/settings", "/mail", "/mail/admins/boss", "/logs", "/history",
+        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/usage", "/usage?format=csv", "/usage?from=x&to=2026-01-31&user=alice", "/traffic", "/traffic?format=csv", "/traffic?proto=TCP&port=443&text=x&before=z&user=alice", "/web/settings", "/network", "/access", "/settings", "/mail", "/mail/admins/boss", "/logs", "/history",
                      "/clients", "/logs?kind=vpn.&level=warning&text=alice&from=2026-01-01&to=bad&before=x",
                      "/logs?format=csv", "/history?format=csv", "/clients/windows", "/clients/mac-profile",
                      "/clients/mac-script"):
@@ -927,6 +1197,7 @@ class Generated(Base):
             net = network.parse(raw, [{"ifname": "lan0", "address": "192.168.1.2/24"}])
             acc = access.parse({"vpn_allow": "203.0.113.0/24" if raw else "", "vpn_deny": "203.0.113.9 192.0.2.0/24",
                                 "admin_allow": ""}, self.cfg.admin_networks)
+            net = dataclasses.replace(net, public_ip=ipaddress.IPv4Address("198.51.100.1")) if raw else net
             text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23, acc)
             r = subprocess.run(["nft", "-c", "-f", "-"], input=text, text=True, capture_output=True)
             self.assertEqual(r.returncode, 0, r.stderr)

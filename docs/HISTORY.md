@@ -25,6 +25,13 @@ The initial commits were split by component after the first version was complete
 | 11 | 汎用的に使えるパッケージにする | Make the package general-purpose |
 | 12 | 管理画面と VPN 接続の、IP アドレスによるアクセス制限 | IP address restrictions for the console and for VPN connections |
 | 13 | VPN 接続後にアクセスした IP アドレスとプロトコルの保存 | Store the IP addresses and protocols used after connecting |
+| 14 | 導入から接続方法までの手引き。事前に入れるソフト、構成図、使用プロトコル、RPM の入手先を明記する | Guides from installation to connecting, covering prerequisites, a network diagram, the protocols used and where to get the RPM |
+| 15 | RTX の下に置き、RTX の NAT を変えるだけで、利用者に通知せず切り替える | Sit behind the RTX and be switched in by changing only its NAT, without notifying users |
+| 16 | DHCP でアドレスを取るときに、プロキシの設定も渡す | Deliver the proxy settings when a client gets its address by DHCP |
+| 17 | 新規ユーザーへ接続情報を通知する。通知するかは作成時に選ぶ | Send connection details to new users, chosen when the account is created |
+| 18 | 構成をシンプルにする | Keep the design simple |
+| 19 | 通信量を見られるようにする | Show traffic volume |
+| 20 | 非力なマシンでも同時に 100 接続できる | Handle 100 simultaneous connections on a modest machine |
 
 ### 主な判断 / Key decisions
 
@@ -66,6 +73,48 @@ The initial commits were split by component after the first version was complete
 - 管理画面の接続元は、以前は設定ファイルだけで扱っていた。画面から変えられるようにし、自分を締め出す設定は保存させず、コンソールに解除コマンドを用意した。
 - Console origins used to live only in the config file. They can now be changed in the console, which refuses settings that would lock you out; `vpngate-ctl access-reset` is the way back in.
 
+**ルーターの内側に置き、NAT を打ち消す / Undo the router's NAT on the server**
+- Windows は標準設定で、NAT の内側にある L2TP/IPsec サーバーへ接続しない。端末の設定を変えずに済むよう、ルーターのグローバル IP をサーバー自身にも持たせ、届いたパケットの宛先を戻す。
+- By default Windows refuses L2TP/IPsec servers behind NAT. To avoid touching clients, the server also holds the router's global IP and restores the destination of incoming packets.
+- 既存の短い共通フレーズとパスワードは、明示的に選んだときだけ登録できる。
+- Existing short phrases and passwords are accepted only when "carry over" is ticked.
+
+**プロキシの自動設定は DHCP と端末用ファイルの両方で配る / Proxy auto-configuration goes out by DHCP and in the device files**
+- macOS の VPN は DHCP のオプション 252 を要求しないため、DHCP だけでは届かない。
+- The macOS VPN client does not request DHCP option 252, so DHCP alone would not reach it.
+
+**接続情報のメールに共通フレーズを書かない / The shared phrase is never e-mailed**
+- 確認コードも同じメールボックスに届くので、1 通の漏えいで全てが揃わないようにする。
+- One-time codes arrive in the same mailbox, so one leaked message must not contain everything.
+
+**カーネルの L2TP を使い続ける / Keep the kernel L2TP data path**
+- 設計を専門に見る AI エージェントに相談して決めた。ユーザー空間の処理に替えると、カーネルへの依存は一部しか減らず、全員の通信が 1 プロセスに集まって遅くなる。strongSwan のユーザー空間 IPsec は、L2TP/IPsec に必要な方式に対応していない。
+- Decided after consulting an AI agent acting as architect. A userspace path would remove only part of the kernel dependency and push everyone's traffic through one process. strongSwan's userspace IPsec does not support the mode L2TP/IPsec needs.
+- 弱点は、カーネルだけが更新されて L2TP の部品と版がずれること。版をそろえるパッケージを推奨の依存に加え、足りないときは設定コマンドと管理画面で知らせる。
+- The weak spot is a kernel update without the matching L2TP modules. The package that keeps them in step is now recommended, and both the setup command and the console warn when something is missing.
+
+**簡素化 / Simplification**
+- 認証ページの HTTPS 版 (専用のサービスとポート) をやめた。このページは IPsec の内側でしか使われず、二重の暗号化だった。
+- The HTTPS variant of the sign-in page, with its own service and port, was removed. The page is only reachable inside IPsec, so it was encrypted twice.
+
+**通信量はカーネルの数値を読む / Traffic volume comes from kernel counters**
+- ppp インターフェースの累計を 5 秒ごとに読み、1 分ごとに DB へ書く。通信を途中で測らないので速度に影響しない。前回の値との差だけを足すので、core が再起動しても二重に数えない。
+- The ppp interface counters are read every 5 seconds and stored every minute. Nothing sits in the data path. Only the difference from the stored value is added, so a restart never counts twice.
+- 宛先ごとの量は記録しない。仕組みが大きく増えるため。
+- Per-destination volume is not recorded because it would need far more machinery.
+
+**100 人の一斉接続への備え / Preparing for 100 people connecting at once**
+- 確認コードの送信は同時 2 通までにし、混雑で断られたら間隔をあけて送り直す。コードの期限は、送れた時点から数える。
+- Codes are sent two at a time and retried with growing delays when the mail server is busy. A code's lifetime starts when it is actually sent.
+- 接続追跡の表を読む処理を、認証の途中から接続後へ移した。表の上限も広げた。
+- Reading the connection-tracking table moved from sign-in to after the connection, and the table's limit was raised.
+- 接続の登録は、混雑や core の再起動が終わるまで待つ。それでも登録できなければ切断する。
+- Session registration waits out congestion and core restarts, and disconnects the client if it still fails.
+- 通信記録は 1 分ごとにまとめ、保存期間をほかのログと分けた (初期値 90 日)。検索中も記録が止まらないよう、読み取りは別の接続で行う。
+- Traffic records are merged per minute and have their own retention (90 days by default). Searches use a separate connection so they never hold up recording.
+- 同じ接続元で許す失敗の合計を 30 回から 100 回に増やした。同じ拠点の数人の設定ミスで、全員が締め出されるのを防ぐ。ユーザーごとの上限 (5 回) は変えていない。
+- The failure limit per origin address went from 30 to 100, so a few misconfigured devices do not lock out a whole office. The per-user limit of 5 is unchanged.
+
 ### 検証で見つけて直した不具合 / Defects found by testing and fixed
 
 使い捨ての VM で実際に IPsec 接続を行って見つけたものです。1 を除き、単体テストでは見つかりませんでした。
@@ -80,10 +129,17 @@ Found by making real IPsec connections in a throwaway VM. Except for no. 1, unit
 7. **不要な DHCP ポート / Unneeded DHCP port** — strongSwan の既定プラグインが UDP 68 を開いていた。無効にした。 / A default strongSwan plugin opened UDP 68; it is disabled.
 8. **接続直後の認証ページ / Sign-in page right after connecting** — 登録が終わる前に開くと「見つからない」と表示された。自動で再確認するようにした。 / Opening it before the session was registered showed "not found"; the page now rechecks by itself.
 9. **SELinux が有効だとプロキシが通信できない / The proxy could not connect out with SELinux enforcing** — `NoNewPrivileges` により Squid が `init_t` のまま動き、外への接続を拒否されていた。起動方法を変え、制限を緩めずに解決した。 / `NoNewPrivileges` kept Squid in `init_t`, which may not connect out. Starting it through `env` fixed this without loosening the sandbox.
+10. **ルーターの内側でグローバル IP の端末だけ接続できない / Clients with a global IP could not connect behind the router** — xl2tpd の返事の送信元がサーバーの社内 IP になり、IPsec の対象から外れていた。待ち受ける IP を指定した。 / xl2tpd answered from the server's private address, outside the IPsec policy. It now listens on the global IP explicitly.
+11. **グローバル IP の設定が、直前まで接続していた端末に効かない / The global IP setting did not apply to clients that had just been connected** — 古い接続追跡が残り、以前の変換を使い続けていた。設定を変えたときに消すようにした。 / Stale connection-tracking entries kept the old translation. They are now cleared when the setting changes.
+12. **100 人の一斉接続で約 25 人が失敗 / About 25 of 100 simultaneous sign-ins failed** — 接続元を調べる外部コマンドが人数分起動し、認証の応答が時間切れになっていた。待っている全員で 1 回の結果を共有し、接続時に動くプログラムも軽くした。修正後は 100 人全員が接続できた。 / One external command per user was started to look up the origin, so sign-ins timed out. Waiting users now share one lookup and the per-connection hook is lighter. All 100 connect after the fix.
 
 ### 未検証 / Not verified
 
 - 実機の Windows と macOS からの接続。検証には、同じプロトコルと暗号の組み合わせを使う Linux クライアントを用いた。
 - Connections from real Windows and macOS machines. Tests used Linux clients with the same protocols and cipher suites.
+- 実機の RTX での NAT 設定。検証では Linux で同じ NAT を再現した。
+- NAT settings on a real RTX. Tests reproduced the same NAT with Linux.
+- 100 人が同時に大きなデータを流したときの速度。負荷試験は、CPU をソフトウェアで模擬した VM で行った。
+- Throughput with 100 users transferring at once. The load test ran in a VM with an emulated CPU.
 - 実回線での速度、実際のメールサーバーと市販ルーターの DHCP。
 - Throughput on a real line, real mail servers, and DHCP on commercial routers.

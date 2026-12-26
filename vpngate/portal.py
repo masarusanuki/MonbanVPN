@@ -18,7 +18,7 @@ def create_app(call=None):
 
     @app.before_request
     def only_portal_host():
-        if request.endpoint == "static":
+        if request.endpoint in ("static", "pac"):
             return None
         # 接続元 IP は VPN 内の実アドレス。X-Forwarded-For などのヘッダーは信用しない
         request.vpn = call("status", ip=request.remote_addr)
@@ -74,6 +74,10 @@ def create_app(call=None):
             return redirect(url_for("index"), 302)
         return pem, 200, {"Content-Type": "application/x-x509-ca-cert",
                           "Content-Disposition": "attachment; filename=vpn-ca.crt"}
+
+    @app.get("/wpad.dat")
+    def pac():
+        return call("pac"), 200, {"Content-Type": "application/x-ns-proxy-autoconfig"}
 
     @app.get("/")
     def index():

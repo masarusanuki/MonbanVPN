@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}通信量{% endblock %}{% block body %}<h1>通信量</h1>
+<form class="filter"><input name="user" placeholder="ユーザー名" aria-label="ユーザー名" value="{{ args.user }}"><input type="date" name="from" aria-label="開始日" value="{{ out.since }}"><input type="date" name="to" aria-label="終了日" value="{{ out.until }}">
+<button>絞り込む</button><button class="secondary" name="format" value="csv">CSV で保存</button></form>
+{% if out.users %}<h2>利用者ごと</h2><div class="scroll"><table><thead><tr><th>ユーザー<th>所属<th>今日の上り<th>今日の下り<th>期間の上り<th>期間の下り</tr></thead><tbody>
+{% for u in out.users %}<tr><td>{{ u.user }}<td>{{ u.department }}<td class="num">{{ u.up_today|size }}<td class="num">{{ u.down_today|size }}<td class="num">{{ u.up|size }}<td class="num">{{ u.down|size }}</tr>{% endfor %}
+<tr><td colspan="2"><strong>合計</strong><td class="num">{{ out.users|sum("up_today")|size }}<td class="num">{{ out.users|sum("down_today")|size }}<td class="num">{{ out.users|sum("up")|size }}<td class="num">{{ out.users|sum("down")|size }}</tr></tbody></table></div>
+<h2>日ごと</h2><div class="scroll"><table><thead><tr><th>日付<th>上り<th>下り</tr></thead><tbody>
+{% for day, t in days.items() %}<tr><td class="num">{{ day }}<td class="num">{{ t[0]|size }}<td class="num">{{ t[1]|size }}</tr>{% endfor %}</tbody></table></div>
+<p class="hint">上りは利用者から社内・インターネットへ、下りはその逆です。VPN の中を流れた量で、暗号化で増える分は含みません。1 件ごとの量は「接続履歴」にあります。</p>
+{% else %}<p class="empty">この期間の通信はありません。</p>{% endif %}{% endblock %}

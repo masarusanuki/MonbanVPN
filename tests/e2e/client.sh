@@ -12,12 +12,13 @@ charon-systemd { load_modular = yes
  plugins { include /etc/strongswan/strongswan.d/charon/*.conf
   vici { socket = unix://$D/vici } }
  filelog { l { path = $D/charon.log
+ flush_line = yes
  default = 1 } } }
 swanctl { load = pem pkcs1 openssl random }
 C
 cat > $D/swanctl/swanctl.conf <<C
 connections { v { version = 1
- remote_addrs = 203.0.113.1
+ remote_addrs = ${LNS:-203.0.113.1}
  proposals = ${6:-aes256-sha1-ecp384}
  local { auth = psk }
  remote { auth = psk
@@ -32,11 +33,13 @@ STRONGSWAN_CONF=$D/strongswan.conf $E /usr/sbin/charon-systemd >/dev/null 2>&1 &
 for i in $(seq 30); do [ -S $D/vici ] && break; sleep .3; done
 export STRONGSWAN_CONF=$D/strongswan.conf SWANCTL_DIR=$D/swanctl
 swanctl --load-all --noprompt --uri unix://$D/vici >/dev/null 2>&1
-swanctl --initiate --child l --timeout 15 --uri unix://$D/vici > $D/init.log 2>&1 || { echo "ipsec-failed: $(grep -oE 'NO_PROPOSAL_CHOSEN|AUTHENTICATION_FAILED|establishing.*failed|timeout.*' $D/init.log | head -1)"; exit 2; }
-printf '[global]\nport=1701\naccess control=no\n[lac v]\nlns=203.0.113.1\npppoptfile=%s\nautodial=yes\nlength bit=yes\n' $D/opt > $D/x.conf
+# 一斉接続の試験では、全員の準備ができるまで待つ
+if [ -n "$GATE" ]; then touch $D/ready; while [ ! -e "$GATE" ]; do sleep .3; done; fi
+swanctl --initiate --child l --timeout ${PATIENCE:-15} --uri unix://$D/vici > $D/init.log 2>&1 || { echo "ipsec-failed: $(grep -oE 'NO_PROPOSAL_CHOSEN|AUTHENTICATION_FAILED|establishing.*failed|timeout.*' $D/init.log | head -1)"; exit 2; }
+printf '[global]\nport=1701\naccess control=no\n[lac v]\nlns=%s\npppoptfile=%s\nautodial=yes\nlength bit=yes\n' "${LNS:-203.0.113.1}" $D/opt > $D/x.conf
 printf 'user %s\npassword %s\nnoauth\nnodefaultroute\nusepeerdns\nnoccp\nnoipv6\nrefuse-eap\nmtu 1280\nmru 1280\nipcp-accept-local\nipcp-accept-remote\nlogfile %s\ndebug\nunit %s\n' "$3" "$4" $D/ppp.log 5 > $D/opt
 $E /usr/sbin/xl2tpd -D -c $D/x.conf -p $D/xl.pid2 -C $D/ctl > $D/xl.log 2>&1 & echo $! > $D/xl2tpd.pid
-for i in $(seq 60); do
+for i in $(seq ${POLLS:-60}); do
   IP=$($E ip -4 -o addr show 2>/dev/null | awk '/ppp/{print $4; exit}')
   [ -n "$IP" ] && { P=$($E ip -o link | grep -o 'ppp[0-9]*' | head -1); $E ip route replace default dev $P; echo $IP; exit 0; }
   grep -q 'authentication failed' $D/ppp.log 2>/dev/null && { echo auth-failed; exit 3; }

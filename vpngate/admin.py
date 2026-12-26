@@ -53,6 +53,8 @@ KIND_LABELS = {
     "admin.bypass_used": "非常用コードでログイン",
     "user.created": "ユーザー作成",
     "user.updated": "ユーザー変更",
+    "user.mail_sent": "本人へ接続情報を通知",
+    "user.mail_failed": "本人への通知失敗",
     "user.deleted": "ユーザー削除",
     "user.password_reset": "パスワード再設定",
     "user.unlocked": "ロック解除",
@@ -102,10 +104,16 @@ def create_app(call=None):
     def size(value):
         if value is None:
             return "–"
-        for unit in ("B", "KB", "MB", "GB"):
-            if value < 1024 or unit == "GB":
+        for unit in ("B", "KB", "MB", "GB", "TB"):
+            if value < 1024 or unit == "TB":
                 return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
             value /= 1024
+
+    @app.template_filter("speed")
+    def speed(value):
+        """回線速度と比べやすいよう、バイト/秒をビット/秒で表す。"""
+        value *= 8
+        return f"{value / 1e6:.1f} Mbps" if value >= 1e6 else f"{value / 1e3:.0f} kbps"
 
     @app.template_filter("detail")
     def detail(text):
@@ -262,17 +270,19 @@ def create_app(call=None):
 
     @app.route("/users/new", methods=["GET", "POST"])
     def user_new():
-        form, error = None, None
+        form, error, notify = None, None, "none"
         if request.method == "POST":
             form = user_form() | {"name": request.form.get("name", "")}
+            notify = request.form.get("notify", "none")
             try:
-                out = api("create_user", password=request.form.get("password", ""), **form)
-                return render_template("secret.html", title="ユーザーを作成しました",
+                out = api("create_user", password=request.form.get("password", ""), legacy="legacy" in request.form,
+                          notify=request.form.get("notify", "none"), **form)
+                return render_template("secret.html", title="ユーザーを作成しました", mail=out["mail"], email=out["email"],
                                        label=f"{form['name']} のパスワード", value=out["password"],
                                        back=url_for("users"))
             except UserError as e:
                 error = str(e)
-        return render_template("user_form.html", user=form, new=True, error=error), 400 if error else 200
+        return render_template("user_form.html", user=form, new=True, error=error, notify=notify), 400 if error else 200
 
     @app.route("/users/<name>", methods=["GET", "POST"])
     def user_edit(name):
@@ -291,7 +301,7 @@ def create_app(call=None):
     @app.post("/users/<name>/password")
     @handles("user_edit")
     def user_password(name):
-        out = api("reset_password", name=name, password=request.form.get("password", ""))
+        out = api("reset_password", name=name, password=request.form.get("password", ""), legacy="legacy" in request.form)
         return render_template("secret.html", title="パスワードを変更しました",
                                label=f"{name} の新しいパスワード", value=out["password"], back=url_for("users"))
 
@@ -317,7 +327,7 @@ def create_app(call=None):
         net, error = api("get_network"), None
         if request.method == "POST":
             f = request.form
-            values = {k: f.get(k, "") for k in ("server_address", "pool", "gateway_ip", "range_start",
+            values = {k: f.get(k, "") for k in ("server_address", "public_ip", "pool", "gateway_ip", "range_start",
                                                 "range_end", "dns1", "dns2", "allowed_networks",
                                                 "denied_networks", "mtu", "address_mode", "lan_iface")}
             values |= {k: k in f for k in ("masquerade", "client_to_client", "log_connections")}
@@ -465,7 +475,7 @@ def create_app(call=None):
     @app.post("/settings/psk/rotate")
     @handles("settings")
     def psk_rotate():
-        out = api("rotate_psk", password=request.form.get("password", ""), psk=request.form.get("psk", ""))
+        out = api("rotate_psk", password=request.form.get("password", ""), psk=request.form.get("psk", ""), legacy="legacy" in request.form)
         return render_template("secret.html", title="共通フレーズを変更しました",
                                label="新しい事前共有キー (PSK)。全員の端末で設定変更が必要です",
                                value=out["psk"], back=url_for("settings"))
@@ -520,6 +530,22 @@ def create_app(call=None):
             return as_csv("history", HISTORY_FIELDS, rows)
         args = {k: v for k, v in request.args.items() if k in ("text", "from", "to")}
         return render_template("history.html", rows=rows, args=args)
+
+    @app.get("/usage")
+    def usage():
+        def day(key):
+            try:
+                return datetime.date.fromisoformat(request.args.get(key, "")).isoformat()
+            except ValueError:
+                return ""
+        out = api("list_usage", since=day("from"), until=day("to"), user=request.args.get("user", "").strip()[:64])
+        if request.args.get("format") == "csv":
+            return as_csv("usage", ["day", "user", "up", "down"], out["days"])
+        totals = {}
+        for r in out["days"]:
+            t = totals.setdefault(r["day"], [0, 0])
+            t[0], t[1] = t[0] + r["up"], t[1] + r["down"]
+        return render_template("usage.html", out=out, days=totals, args=request.args)
 
     def as_csv(name, fields, rows):
         def cell(key, value):

@@ -70,10 +70,46 @@ def packets(data):
         data = data[(size + 3) & ~3:]
 
 
-def _config(attr, value):
-    body = struct.pack("!BBH", 0, 0, GROUP) + struct.pack("=HH", 4 + len(value), attr) + value
+def _config(group, attr, value):
+    body = struct.pack("!BBH", 0, 0, group) + struct.pack("=HH", 4 + len(value), attr) + value
     body += b"\0" * (-len(body) % 4)
     return struct.pack("=IHHII", 16 + len(body), 4 << 8 | 1, 5, 0, 0) + body     # REQUEST | ACK
+
+
+def _open(group, snaplen):
+    s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12)       # NETLINK_NETFILTER
+    try:
+        s.setsockopt(socket.SOL_SOCKET, 33, 4 << 20)                # SO_RCVBUFFORCE
+        s.bind((0, 0))
+        for attr, value in ((1, b"\x01\0\0\0"),                     # この group を受け取る
+                            (2, struct.pack("!IBB", snaplen, 2, 0)),
+                            (4, struct.pack("!I", 100))):           # 最長 1 秒でまとめて受け取る
+            s.send(_config(group, attr, value))
+    except BaseException:
+        s.close()
+        raise
+    return s
+
+
+def receive(group, snaplen, handle, lose=lambda: None):
+    """NFLOG の group を受け取り続ける (core の専用スレッド)。取りこぼすたびに lose を呼ぶ。"""
+    while True:
+        try:
+            with _open(group, snaplen) as s:
+                while True:
+                    try:
+                        data = s.recv(1 << 18)
+                    except OSError as e:
+                        if e.errno != errno.ENOBUFS:
+                            raise
+                        lose()
+                        continue
+                    for packet in packets(data):
+                        handle(packet)
+        except Exception:
+            log.exception("NFLOG の受信エラー")
+            lose()
+        time.sleep(2)
 
 
 class TrafficLog:
@@ -90,16 +126,28 @@ class TrafficLog:
             CREATE INDEX IF NOT EXISTS traffic_user ON traffic(user, ts);
             CREATE INDEX IF NOT EXISTS traffic_dst ON traffic(dst, ts);""")
         self.lock, self.user_of, self.clock, self.buffer, self.lost = threading.Lock(), user_of, clock, {}, 0
+        self.flushed = clock()
+        # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
+        self.reader, self.read_lock = self.db, self.lock
+        if path != ":memory:":
+            self.reader, self.read_lock = sqlite3.connect(path, check_same_thread=False, isolation_level=None), threading.Lock()
+            self.reader.row_factory = sqlite3.Row
+            self.reader.execute("PRAGMA query_only=ON")
 
     def add(self, packet):
         flow = parse_packet(packet)
         if flow:
-            key = (self.user_of(flow[0]), *flow)
-            with self.lock:             # 数秒以内の同じ宛先への通信は 1 行にまとめ、回数を数える
-                self.buffer.setdefault(key, [self.clock(), 0])[1] += 1
+            self.add_flow(self.clock(), *flow)
 
-    def flush(self):
+    def add_flow(self, ts, ip, dst, proto, port):
+        with self.lock:                 # 1 分ほどの間の同じ宛先への通信は 1 行にまとめ、回数を数える
+            self.buffer.setdefault((self.user_of(ip), ip, dst, proto, port), [ts, 0])[1] += 1
+
+    def flush(self, every=0):
         with self.lock:
+            if self.clock() < self.flushed + every and len(self.buffer) < 20000:
+                return
+            self.flushed = self.clock()
             rows, self.buffer = self.buffer, {}
             if rows:
                 self.db.execute("BEGIN")
@@ -113,44 +161,13 @@ class TrafficLog:
 
     def search(self, user="", text="", proto="", port=None, since=None, until=None, before=None, limit=200):
         self.flush()
-        with self.lock:
-            rows = self.db.execute(
+        with self.read_lock:
+            rows = self.reader.execute(
                 "SELECT * FROM traffic WHERE id<? AND ts>=? AND ts<? AND (?='' OR user=?) AND (?='' OR dst=? OR ip=?) "
                 "AND (?='' OR proto=?) AND (? IS NULL OR port=?) ORDER BY id DESC LIMIT ?",
                 (int(before) if before else 1 << 62, float(since or 0), float(until or 1e12), user, user,
                  text, text, text, proto, proto, port, port, min(int(limit), 20000))).fetchall()
         return [dict(r) | {"service": SERVICES.get((r["proto"], r["port"]), "")} for r in rows]
 
-    # ---- 受信 (core の専用スレッド) ----
-    def _open(self):
-        s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12)       # NETLINK_NETFILTER
-        try:
-            s.setsockopt(socket.SOL_SOCKET, 33, 4 << 20)                # SO_RCVBUFFORCE
-            s.bind((0, 0))
-            for attr, value in ((1, b"\x01\0\0\0"),                     # この group を受け取る
-                                (2, struct.pack("!IBB", SNAPLEN, 2, 0)),
-                                (4, struct.pack("!I", 100))):           # 最長 1 秒でまとめて受け取る
-                s.send(_config(attr, value))
-        except BaseException:
-            s.close()
-            raise
-        return s
-
-    def run(self):
-        while True:
-            try:
-                with self._open() as s:
-                    while True:
-                        try:
-                            data = s.recv(1 << 18)
-                        except OSError as e:
-                            if e.errno != errno.ENOBUFS:
-                                raise
-                            self.lost += 1      # 取りこぼし。定期処理が監査ログに残す
-                            continue
-                        for packet in packets(data):
-                            self.add(packet)
-            except Exception:
-                log.exception("通信記録の受信エラー")
-                self.lost += 1
-            time.sleep(2)
+    def lose(self):
+        self.lost += 1          # 定期処理が監査ログに残す

@@ -11,6 +11,9 @@ Requires:       python3 >= 3.11
 Requires:       python3-flask python3-gunicorn python3-argon2-cffi python3-cryptography
 Requires:       strongswan xl2tpd ppp nftables iproute openssl logrotate kmod squid
 Requires:       (kernel-modules-extra if kernel-core)
+# カーネルの更新のたびに、同じ版の kernel-modules-extra も入るようにする。古いカーネルの分が
+# リポジトリから消えていると満たせないので、必須にはしない
+Recommends:     (kernel-modules-extra-matched if kernel-core)
 %{?systemd_requires}
 
 %description
@@ -45,19 +48,19 @@ install -Dpm644 gunicorn-admin.py %{buildroot}%{_datadir}/vpngate/gunicorn-admin
 install -Dpm644 vpngate.sysusers %{buildroot}%{_sysusersdir}/vpngate.conf
 install -Dpm644 vpngate.logrotate %{buildroot}%{_sysconfdir}/logrotate.d/vpngate
 install -d -m750 %{buildroot}%{_sysconfdir}/vpngate/proxy
-for u in core l2tp portal portal-tls admin proxy; do
+for u in core l2tp portal admin proxy; do
   install -Dpm644 vpngate-$u.service %{buildroot}%{_unitdir}/vpngate-$u.service
 done
 
 %post
-%systemd_post vpngate-core.service vpngate-l2tp.service vpngate-portal.service vpngate-portal-tls.service vpngate-admin.service
+%systemd_post vpngate-core.service vpngate-l2tp.service vpngate-portal.service vpngate-admin.service
 [ $1 -gt 1 ] || echo "続けて vpngate-setup --admin 名前 --email アドレス を実行してください"
 
 %preun
-%systemd_preun vpngate-proxy.service vpngate-l2tp.service vpngate-admin.service vpngate-portal-tls.service vpngate-portal.service vpngate-core.service
+%systemd_preun vpngate-proxy.service vpngate-l2tp.service vpngate-admin.service vpngate-portal.service vpngate-core.service
 
 %postun
-%systemd_postun_with_restart vpngate-core.service vpngate-portal.service vpngate-portal-tls.service vpngate-admin.service
+%systemd_postun_with_restart vpngate-core.service vpngate-portal.service vpngate-admin.service
 # 遮断ルールは、L2TP が確実に止まる完全削除のときだけ消す
 [ $1 -gt 0 ] || nft delete table inet vpngate 2>/dev/null || :
 # 実行時に Python が作ったキャッシュを残さない

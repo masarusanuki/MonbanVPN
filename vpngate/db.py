@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS history(
   ip TEXT NOT NULL, remote TEXT NOT NULL, mfa INTEGER NOT NULL,
   started REAL NOT NULL, authorized REAL, ended REAL, reason TEXT,
   bytes_in INTEGER, bytes_out INTEGER, origin TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS usage(
+  day TEXT NOT NULL, user TEXT NOT NULL, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
+  PRIMARY KEY(day, user)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS events_actor ON events(actor);
 CREATE INDEX IF NOT EXISTS history_user ON history(user, started);
 CREATE INDEX IF NOT EXISTS history_started ON history(started);
@@ -36,7 +39,9 @@ CREATE INDEX IF NOT EXISTS history_started ON history(started);
 
 
 # スキーマを変えるときは、ここに「版 n から n+1 へ上げる SQL」を足す (SCHEMA も最新の形に直す)
-MIGRATIONS = []
+MIGRATIONS = ["""CREATE TABLE usage(
+  day TEXT NOT NULL, user TEXT NOT NULL, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
+  PRIMARY KEY(day, user)) WITHOUT ROWID"""]
 VERSION = 1 + len(MIGRATIONS)
 
 

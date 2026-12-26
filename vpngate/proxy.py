@@ -23,7 +23,7 @@ from cryptography.x509.oid import NameOID
 from .network import parse_nets
 
 log = logging.getLogger("vpngate.proxy")
-HTTP_PORT, HTTPS_PORT, LOG_PORT, FORWARD_PORT = 10081, 10444, 10514, 10082
+HTTP_PORT, HTTPS_PORT, LOG_PORT, FORWARD_PORT, EXPLICIT_PORT = 10081, 10444, 10514, 10082, 10083
 MODES = ("off", "log", "inspect")
 DEFAULTS = {
     "proxy_mode": "off",
@@ -33,7 +33,8 @@ DEFAULTS = {
     "proxy_notice": "この VPN を通る Web 通信は、セキュリティ確保のため管理者が記録・確認します。",
 }
 FORMAT = ('{"ts":%ts.%03tu,"ip":"%>a","method":"%"rm","url":"%"ru","sni":"%"ssl::>sni","status":%>Hs,'
-          '"bytes":%<st,"up":%>st,"ms":%tr,"type":"%"mt","action":"%Ss","bump":"%ssl::bump_mode"}')
+          '"bytes":%<st,"up":%>st,"ms":%tr,"type":"%"mt","action":"%Ss","bump":"%ssl::bump_mode",'
+          '"dst":"%<a","dport":"%<p","lport":"%>lp"}')
 
 
 def domains(text):
@@ -80,6 +81,8 @@ def squid_conf(p, net, cfg):
         if net.denied_networks else ""
     block = (f'acl blocked dstdomain "{d}/block"\nacl blocked_sni ssl::server_name "{d}/block"\n'
              "http_access deny blocked\nssl_bump terminate step2 blocked_sni\n") if p["block"] else ""
+    # 端末と同じ DNS で引き、社内の名前も同じ宛先になるようにする
+    dns = f"dns_nameservers {' '.join(map(str, net.dns))}\n" if net.dns else ""
     if p["mode"] == "inspect":
         bump = (f'acl private ssl::server_name "{d}/no_decrypt"\nssl_bump splice step2 private\n'
                 if p["no_decrypt"] else "") + "ssl_bump bump step2\n"
@@ -89,6 +92,8 @@ def squid_conf(p, net, cfg):
 http_port 0.0.0.0:{HTTP_PORT} intercept
 https_port 0.0.0.0:{HTTPS_PORT} intercept ssl-bump {tls}
 http_port 127.0.0.1:{FORWARD_PORT}
+# 自動設定 (PAC) を使う端末用
+http_port 0.0.0.0:{EXPLICIT_PORT} ssl-bump {tls}
 sslcrtd_program /usr/lib64/squid/security_file_certgen -s /var/lib/vpngate-proxy/ssl_db -M 16MB
 sslcrtd_children 8 startup=1 idle=1
 tls_outgoing_options min-version=1.2
@@ -96,7 +101,7 @@ visible_hostname vpngate
 pid_filename /run/vpngate-proxy/squid.pid
 coredump_dir none
 # 速度のため、キャッシュもディスク書き込みもしない
-cache deny all
+{dns}cache deny all
 cache_mem 16 MB
 cache_log stdio:/dev/stderr
 logfile_rotate 0
@@ -116,6 +121,11 @@ acl local dst 127.0.0.0/8 169.254.0.0/16
 acl step1 at_step SslBump1
 acl step2 at_step SslBump2
 http_access deny local
+acl explicit localport {EXPLICIT_PORT}
+acl http_only port 80
+acl https_only port 443
+http_access deny explicit CONNECT !https_only
+http_access deny explicit !CONNECT !http_only !https_only
 {denied}ssl_bump peek step1
 {block}{bump}http_access allow vpn
 http_access deny all
@@ -175,7 +185,7 @@ def service(action):
 class WebLog:
     """閲覧記録。件数が多いので監査ログとは別の DB に、数秒ごとにまとめて書く。"""
 
-    def __init__(self, path, user_of, clock=time.time):
+    def __init__(self, path, user_of, clock=time.time, on_flow=lambda *a: None):
         if path != ":memory:":
             os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -188,11 +198,21 @@ class WebLog:
             CREATE INDEX IF NOT EXISTS web_ts ON web(ts);
             CREATE INDEX IF NOT EXISTS web_user ON web(user, ts);""")
         self.lock, self.user_of, self.clock, self.buffer = threading.Lock(), user_of, clock, []
+        self.on_flow = on_flow
+        # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
+        self.reader, self.read_lock = self.db, self.lock
+        if path != ":memory:":
+            self.reader, self.read_lock = sqlite3.connect(path, check_same_thread=False, isolation_level=None), threading.Lock()
+            self.reader.row_factory = sqlite3.Row
+            self.reader.execute("PRAGMA query_only=ON")
 
     def add(self, line):
         try:
             r = json.loads(line)
             ip = str(ipaddress.IPv4Address(r["ip"]))
+            if r.get("lport") == str(EXPLICIT_PORT) and r["dst"] != "-":    # 宛先が nftables からは見えない
+                self.on_flow(float(r["ts"]) - int(r["ms"]) / 1000, ip, str(ipaddress.IPv4Address(r["dst"])), "TCP",
+                             int(r["dport"]))
             url = str(r["url"]).split("?")[0][:2000]
             sni = "" if r["sni"] in ("-", "") else str(r["sni"])[:255]
             m = re.match(r"^(?:[a-z]+://)?(\[[^\]]+\]|[^:/]+)", url)
@@ -227,8 +247,8 @@ class WebLog:
 
     def search(self, user="", text="", since=None, until=None, before=None, limit=200):
         self.flush()
-        with self.lock:
-            return [dict(r) for r in self.db.execute(
+        with self.read_lock:
+            return [dict(r) for r in self.reader.execute(
                 "SELECT * FROM web WHERE id<? AND ts>=? AND ts<? AND (?='' OR user=?) AND "
                 "(?='' OR instr(url,?) OR ip=?) ORDER BY id DESC LIMIT ?",
                 (int(before) if before else 1 << 62, float(since or 0), float(until or 1e12), user, user,
@@ -236,8 +256,8 @@ class WebLog:
 
     def top(self, user="", since=None, until=None):
         self.flush()
-        with self.lock:
-            return [dict(r) for r in self.db.execute(
+        with self.read_lock:
+            return [dict(r) for r in self.reader.execute(
                 "SELECT host, count(*) n, sum(bytes) bytes, max(ts) last FROM web WHERE ts>=? AND ts<? AND "
                 "(?='' OR user=?) GROUP BY host ORDER BY n DESC LIMIT 20",
                 (float(since or 0), float(until or 1e12), user, user))]

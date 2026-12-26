@@ -12,7 +12,7 @@ from dataclasses import dataclass
 DEFAULT_PATH = os.environ.get("VPNGATE_CONFIG", "/etc/vpngate/config.toml")
 
 # 内部ポート。外からは nftables で遮断し、VPN 内の 80/443/53 から転送する
-PORTAL_HTTP, PORTAL_HTTPS, CAPTIVE_DNS = 10080, 10443, 10053
+PORTAL_HTTP, CAPTIVE_DNS = 10080, 10053
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,6 @@ def load(path=None):
     if not nets:
         raise ValueError("admin_networks を 1 つ以上指定してください")
     url = raw.get("portal_url", "")
-    if url and not re.match(r"^https?://[A-Za-z0-9.-]+/$", url):
-        raise ValueError("portal_url は http(s)://ホスト名/ の形式で指定してください")
+    if url and not re.match(r"^http://[A-Za-z0-9.-]+/$", url):
+        raise ValueError("portal_url は http://ホスト名/ の形式で指定してください")
     return Config(wan, port, nets, url)

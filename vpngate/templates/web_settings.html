@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}プロキシの設定{% endblock %}{% block body %}<h1>プロキシの設定</h1>
 <form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label for="m">モード</label><select id="m" name="proxy_mode">{% for v,t in [("off","使わない"),("log","接続先を記録する (HTTPS は復号しない)"),("inspect","HTTPS も復号して URL を記録する")] %}<option value="{{ v }}"{% if p.proxy_mode==v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
-<p class="hint">有効にすると、利用者は Web 通信をプロキシなしで行えません。復号には端末への証明書の登録が必要で、登録していない端末では HTTPS のページが開けなくなります。本文・入力内容・パスワード・Cookie・URL の ? 以降は記録しません。</p>
+<p class="hint">有効にすると、利用者は Web 通信をプロキシなしで行えません。復号には端末への証明書の登録が必要で、登録していない端末では HTTPS のページが開けなくなります。端末のプロキシ設定は、VPN で IP アドレスを取るときに DHCP で自動的に配ります。「端末の設定」画面のファイルにも含まれます。設定を受け取らない端末の通信も、サーバー側で必ずプロキシを通します。本文・入力内容・パスワード・Cookie・URL の ? 以降は記録しません。</p>
 <label for="n">利用者への説明</label><textarea id="n" name="proxy_notice" rows="3">{{ p.proxy_notice }}</textarea><p class="hint">接続時の画面に表示し、同意を記録します。文面かモードを変えると、全員に改めて確認します。</p>
 <label for="d">復号しないサイト</label><textarea id="d" name="proxy_no_decrypt" rows="4">{{ p.proxy_no_decrypt }}</textarea><p class="hint">銀行や医療など。先頭に . を付けると、サブドメインも含みます。サイト名だけを記録します。</p>
 <label for="b">接続を禁止するサイト</label><textarea id="b" name="proxy_block" rows="3">{{ p.proxy_block }}</textarea>

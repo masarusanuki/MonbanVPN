@@ -1,8 +1,9 @@
 """LAN 側の擬似サーバー: HTTP (80), DNS (53), SMTPS (465, メールを /tmp/mail に保存), syslog (514/udp)"""
 import http.server, os, socket, socketserver, ssl, struct, sys, threading
+LIMIT, busy = threading.Semaphore(int(os.environ.get("SMTP_LIMIT", 1000))), []       # 同時接続を制限するメールサーバーの再現
 class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = f"LAN-OK {self.client_address[0]} served-by {self.connection.getsockname()[0]}\n".encode()
+        body = b"x" * 5_000_000 if self.path == "/big" else f"LAN-OK {self.client_address[0]} served-by {self.connection.getsockname()[0]}\n".encode()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 class Dns(socketserver.BaseRequestHandler):
     def handle(self):
@@ -10,6 +11,12 @@ class Dns(socketserver.BaseRequestHandler):
         s.sendto(d[:2] + struct.pack("!5H", 0x8180, 1, 1, 0, 0) + d[12:end] + struct.pack("!HHHIH", 0xC00C, 1, 1, 5, 4) + bytes([192, 168, 50, 10]), self.client_address)
 class Smtp(socketserver.StreamRequestHandler):
     def handle(self):
+        if not LIMIT.acquire(blocking=False):
+            busy.append(1); open("/tmp/smtp-busy", "w").write(str(len(busy)))
+            self.wfile.write(b"421 too many connections\r\n"); return
+        try: self.talk()
+        finally: LIMIT.release()
+    def talk(self):
         say = lambda t: self.wfile.write(t.encode() + b"\r\n")
         say("220 test"); rcpt = ""
         for raw in self.rfile:

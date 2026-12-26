@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import access, crypto, dhcp, mailer, network, origin, proxy, traffic
+from . import access, crypto, dhcp, mailer, network, origin, proxy, traffic, wpad
 from .audit import Audit, severity
 from .errors import UserError
 
@@ -31,22 +31,24 @@ PPP_IF = re.compile(r"^ppp[0-9]{1,5}$")
 FAIL_WINDOW = 15 * 60
 FAIL_PER_SOURCE = 5         # 同一ユーザー名 + 接続元
 FAIL_PER_USER = 25          # 同一ユーザー名 (接続元を変える攻撃)
-FAIL_PER_IP = 30            # 同一接続元 (ユーザー名を変える攻撃)
+FAIL_PER_IP = 100           # 同一接続元 (ユーザー名を変える攻撃)。同じ拠点の多人数が共有するので大きめにする
 MAIL_PER_HOUR = 10
 CODE_ATTEMPTS = 5
 RESEND_WAIT = 60
 RESEND_MAX = 3
 ADMIN_IDLE = 15 * 60
 ADMIN_LIFETIME = 8 * 3600
+MAIL_RETRY = (5, 15, 30, 60, 90)       # 送信サーバーが混雑しているときに再送するまでの秒数
+USAGE_EVERY = 60            # 通信量を DB に書く間隔 (秒)
 
 SETTINGS = {
     "site_name": "VPN",
     "smtp_host": "", "smtp_port": 587, "smtp_security": "starttls",
     "smtp_user": "", "smtp_password": "", "smtp_from": "", "smtp_from_name": "", "smtp_reply_to": "", "alert_to": "",
-    "syslog_host": "", "syslog_port": 6514, "syslog_proto": "tls", "log_retention_days": 400,
+    "syslog_host": "", "syslog_port": 6514, "syslog_proto": "tls", "log_retention_days": 400, "traffic_retention_days": 90,
     "code_ttl_min": 5, "pending_timeout_min": 10, "session_max_hours": 12,
 }
-SETTING_RANGES = {"syslog_port": (1, 65535), "log_retention_days": (30, 3650),
+SETTING_RANGES = {"syslog_port": (1, 65535), "log_retention_days": (30, 3650), "traffic_retention_days": (7, 3650),
                   "smtp_port": (1, 65535), "code_ttl_min": (1, 15),
                   "pending_timeout_min": (2, 30), "session_max_hours": (1, 168)}
 
@@ -96,7 +98,7 @@ class Reservation:
     user: str
     expires: float
     remote: str
-    mark: int | None
+    port: int | None        # 接続元の L2TP ポート
     ifname: str
     lease: dict | None = None
 
@@ -116,7 +118,12 @@ def mask_email(addr):
     return local[:2] + "***@" + domain
 
 
-def valid_password(password, *forbidden):
+def valid_password(password, *forbidden, legacy=False):
+    """legacy: 既存の機器から同じパスワードを引き継ぐ場合。利用者に変更を求めずに移行できるようにする。"""
+    if legacy:
+        if not isinstance(password, str) or not re.match(r"^[!-~]{6,128}$", password):
+            raise UserError("引き継ぐパスワードは、空白以外の半角 6〜128 文字にしてください")
+        return password
     if not isinstance(password, str) or not 12 <= len(password) <= 128:
         raise UserError("パスワードは 12〜128 文字にしてください")
     if not all(33 <= ord(c) <= 126 for c in password):
@@ -132,7 +139,8 @@ class Engine:
     def __init__(self, cfg, db, vault, fw, audit_path=None, send_mail=mailer.send, clock=time.time, spawn=None,
                  kill=None, alive=None, restart_l2tp=None, interfaces=network.host_interfaces,
                  probe=origin.probe, peer=origin.peer,
-                 dhcp_client=dhcp.Client, web_path=":memory:", traffic_path=":memory:", proxy_service=proxy.service):
+                 dhcp_client=dhcp.Client, web_path=":memory:", traffic_path=":memory:", proxy_service=proxy.service,
+                 public_ip=network.apply_public_ip, counters=network.counters, sleep=time.sleep):
         self.cfg, self.db, self.vault, self.fw = cfg, db, vault, fw
         self.send_mail, self.clock = send_mail, clock
         self.spawn = spawn or (lambda f, *a: threading.Thread(target=f, args=a, daemon=True).start())
@@ -148,13 +156,16 @@ class Engine:
         self.dhcp_client, self.proxy_service, self.renewing = dhcp_client, proxy_service, set()
         self.audit = Audit(db, self.lock, vault.key, audit_path, clock)
         self.alerted = {}           # 種類 -> (最後に送った時刻, その後に省いた件数)
-        self.net_error = None
+        self.net_error, self.public_ip = None, public_ip
+        self.counters, self.sleep = counters, sleep
+        self.meter, self.metered = {}, 0        # sid -> 最新の通信量と速度、最後に DB へ書いた時刻
+        self.mailer = threading.Semaphore(2)    # 送信サーバーは同時接続数を制限していることが多い
         self._load_network()
         self.access = self.fw.access = access.parse(self._load(access.DEFAULTS), cfg.admin_networks)
         self.web = self.fw.web = proxy.parse(self._load(proxy.DEFAULTS))
         self.ip_user = {r["ip"]: r["user"] for r in db.execute("SELECT ip,user FROM sessions")}
-        self.weblog = proxy.WebLog(web_path, lambda ip: self.ip_user.get(ip, "?"), clock)
         self.traffic = traffic.TrafficLog(traffic_path, lambda ip: self.ip_user.get(ip, "?"), clock)
+        self.weblog = proxy.WebLog(web_path, lambda ip: self.ip_user.get(ip, "?"), clock, self._proxy_flow)
         self._configure_syslog()
 
     # ---- 共通 ----------------------------------------------------------------
@@ -215,6 +226,7 @@ class Engine:
         except ValueError as e:         # 起動時に LAN 側 IF がまだ無い場合など。直るまで接続は拒否する
             net, self.net_error = network.parse(raw | {"address_mode": "local"}), str(e)
         self.net = self.fw.net = net
+        self.public_ip(net)
 
     def _dhcp(self):
         return self.dhcp_client(self.net.lan_iface, self.net.lan_network, self.net.lan_ip)
@@ -272,7 +284,7 @@ class Engine:
             return None
         return self.authenticate(raw_name, auth_challenge, peer_challenge, nt_response, *peer, ifname)
 
-    def authenticate(self, raw_name, auth_challenge, peer_challenge, nt_response, remote, mark=None,
+    def authenticate(self, raw_name, auth_challenge, peer_challenge, nt_response, remote, port=None,
                      ifname=""):
         """成功時は (MS-CHAPv2 の authenticator response, 割り当てる IP)、失敗時は None。"""
         plain = raw_name.rpartition("\\")[2]        # Windows の DOMAIN\user
@@ -297,7 +309,7 @@ class Engine:
                            reason="disabled" if user and good else "credentials")
                 return None
         try:                        # DHCP は数秒かかり得るので、ロックの外で行う
-            ip = self._allocate(user, remote, mark, ifname)
+            ip = self._allocate(user, remote, port, ifname)
         except dhcp.DhcpError as e:
             self.event("vpn.rejected", name, remote, reason=str(e))
             return None
@@ -305,10 +317,10 @@ class Engine:
         return crypto.mschapv2_authenticator(nthash, nt_response, peer_challenge,
                                              auth_challenge, plain), ip
 
-    def _allocate(self, user, remote, mark, ifname):
+    def _allocate(self, user, remote, port, ifname):
         if self.net_error:
             raise dhcp.DhcpError(self.net_error)
-        hold = Reservation(user["name"], self.clock() + 90, remote, mark, ifname)
+        hold = Reservation(user["name"], self.clock() + 90, remote, port, ifname)
         if self.net.dhcp:
             return self._allocate_dhcp(user, hold)
         with self.lock:             # 固定 IP があればそれを、なければ範囲内の空きを割り当てる
@@ -409,6 +421,9 @@ class Engine:
 
     def _drop(self, row, reason, terminate=True, release=True):
         """先に通信を止め、その後 pppd を終了させる。"""
+        self._measure(row)
+        self._save_usage(row)
+        self.meter.pop(row["sid"], None)
         self.fw.remove(row["ifname"], row["ip"])
         self.db.execute("DELETE FROM sessions WHERE sid=?", (row["sid"],))
         self.pending.pop(row["sid"], None)
@@ -455,7 +470,7 @@ class Engine:
                             row | {"mfa": account["mfa"]})
             self.fw.add_session(ifname, ip)
             self.event("vpn.connected", name, remote, ip=ip, mfa=bool(account["mfa"]))
-            self.spawn(self._record_origin, row, hold.mark)
+            self.spawn(self._record_origin, row, hold.port)
             consent = self._needs_consent(account)
             if account["mfa"] or consent:
                 self.pending[row["sid"]] = Pending(need_code=bool(account["mfa"]), need_consent=consent)
@@ -464,8 +479,8 @@ class Engine:
             else:
                 self._authorize(row)
 
-    def _record_origin(self, row, mark):
-        self._add_origin(row, self.probe(row["remote"], mark))
+    def _record_origin(self, row, port):
+        self._add_origin(row, self.probe(row["remote"], port))
 
     def _add_origin(self, row, info):
         if not info:
@@ -490,6 +505,13 @@ class Engine:
                 return None
         return proxy.ca_certificate(self.cfg)
 
+    def portal_pac(self):
+        return wpad.pac(self.web, self.net)
+
+    def _proxy_flow(self, *flow):
+        if self.net.log_connections:
+            self.traffic.add_flow(*flow)
+
     def _authorize(self, row):
         self.fw.authorize(row["ifname"], row["ip"])
         now = self.clock()
@@ -503,12 +525,82 @@ class Engine:
 
     def session_down(self, ifname, pid, bytes_in=None, bytes_out=None):
         with self.lock:
-            self.db.execute("UPDATE history SET bytes_in=?, bytes_out=? WHERE sid=(SELECT sid FROM history "
-                            "WHERE ifname=? AND pid=? ORDER BY started DESC LIMIT 1)",
-                            (bytes_in, bytes_out, ifname, int(pid)))
+            old = self.db.execute("SELECT sid,user FROM history WHERE ifname=? AND pid=? ORDER BY started DESC LIMIT 1",
+                                  (ifname, int(pid))).fetchone()
+            if old and bytes_in is not None and bytes_out is not None:
+                self._add_usage(old["sid"], old["user"], int(bytes_in), int(bytes_out))
             for row in self.db.execute("SELECT * FROM sessions WHERE ifname=? AND pid=?",
                                        (ifname, int(pid))).fetchall():
                 self._drop(row, "closed", terminate=False)
+
+    # ---- 通信量 ----------------------------------------------------------------
+    def _measure(self, row):
+        """カーネルが数えている値を読むだけなので、通信速度には影響しない。"""
+        got = self.counters(row["ifname"], row["ifindex"])
+        if got:
+            now, old = self.clock(), self.meter.get(row["sid"])
+            span = now - old["ts"] if old else 0
+            rate = [max(0, n - o) / span for n, o in zip(got, old["total"])] if span > 0 else [0, 0]
+            self.meter[row["sid"]] = {"ts": now, "total": got, "rate": rate}
+
+    def _save_usage(self, row):
+        if row["sid"] in self.meter:
+            self._add_usage(row["sid"], row["user"], *self.meter[row["sid"]]["total"])
+
+    def _add_usage(self, sid, user, up, down):
+        """接続ごとの累計を更新し、増えた分を利用者の日別の集計に足す。core が再起動しても二重に数えない。"""
+        old = self.db.execute("SELECT bytes_in,bytes_out FROM history WHERE sid=?", (sid,)).fetchone()
+        if not old:
+            return
+        was = old["bytes_in"] or 0, old["bytes_out"] or 0
+        total = max(up, was[0]), max(down, was[1])
+        self.db.execute("UPDATE history SET bytes_in=?, bytes_out=? WHERE sid=?", (*total, sid))
+        if total != was:
+            self.db.execute("INSERT INTO usage VALUES(?,?,?,?) ON CONFLICT(day,user) DO UPDATE SET "
+                            "bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out",
+                            (self._day(), user, total[0] - was[0], total[1] - was[1]))
+
+    def _day(self, ago=0):
+        return time.strftime("%Y-%m-%d", time.localtime(self.clock() - ago * 86400))
+
+    def save_usage(self):
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM sessions").fetchall()
+            self.db.execute("BEGIN")
+            try:
+                for row in rows:
+                    self._save_usage(row)
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+            self.metered = self.clock()
+
+    def close(self):
+        """core の終了時。メモリ上にある記録を失わないように書き出す。"""
+        with self.lock:
+            for row in self.db.execute("SELECT * FROM sessions").fetchall():
+                self._measure(row)
+            self.save_usage()
+            self.weblog.flush()
+            self.traffic.flush()
+
+    def list_usage(self, actor, remote, since="", until="", user=""):
+        """利用者ごとの合計と、日ごとの合計。期間を省くと今月。"""
+        since, until = str(since) or self._day()[:8] + "01", str(until) or self._day()
+        args = {"since": since, "until": until, "user": str(user), "today": self._day()}
+        with self.lock:
+            self.save_usage()
+            users = self.db.execute(
+                "SELECT g.user, coalesce(u.department,'') department, sum(g.bytes_in) up, sum(g.bytes_out) down, "
+                "sum(CASE WHEN day=:today THEN g.bytes_in ELSE 0 END) up_today, "
+                "sum(CASE WHEN day=:today THEN g.bytes_out ELSE 0 END) down_today "
+                "FROM usage g LEFT JOIN users u ON u.name=g.user WHERE day BETWEEN :since AND :until "
+                "AND (:user='' OR g.user=:user) GROUP BY g.user ORDER BY sum(g.bytes_in+g.bytes_out) DESC", args).fetchall()
+            days = self.db.execute(
+                "SELECT day, user, bytes_in up, bytes_out down FROM usage WHERE day BETWEEN :since AND :until "
+                "AND (:user='' OR user=:user) ORDER BY day DESC, user LIMIT 100000", args).fetchall()
+        return {"users": [dict(r) for r in users], "days": [dict(r) for r in days], "since": since, "until": until}
 
     def _send_code(self, row, account):
         state = self.pending[row["sid"]]
@@ -530,7 +622,19 @@ class Engine:
 
     def _deliver(self, state, row, to, subject, body, kind="mfa"):
         try:
-            self.send_mail(self.settings(), to, subject, body)
+            for wait in (*MAIL_RETRY, None):
+                if kind == "mfa" and self.pending.get(row["sid"]) is not state:
+                    return              # 待っている間に切断された
+                try:
+                    with self.mailer:
+                        self.send_mail(self.settings(), to, subject, body)
+                    break
+                except Exception as e:
+                    if wait is None or not mailer.temporary(e):
+                        raise
+                self.sleep(wait)
+            if state.challenge:         # 送信を待った時間で、入力できる時間を減らさない
+                state.challenge.expires = self.clock() + self.settings()["code_ttl_min"] * 60
             state.mail_state = "sent"
             self.event(kind + ".mail_sent", row["user"], row["remote"], to=mask_email(to))
         except Exception as e:  # SMTP の失敗は種類が多い。未認証のまま残るので安全側
@@ -652,12 +756,13 @@ class Engine:
             self._expire_reservations()
             self.weblog.flush()
             self.weblog.prune(self.web["days"])
-            self.traffic.flush()
-            self.traffic.prune(conf["log_retention_days"])
+            self.traffic.flush(60)
+            self.traffic.prune(conf["traffic_retention_days"])
             lost, self.traffic.lost = self.traffic.lost, 0
             if lost:
                 self.event("traffic.lost", "system", count=lost)
             for row in self.db.execute("SELECT * FROM sessions").fetchall():
+                self._measure(row)
                 if not self.alive(row["pid"], row["ifname"], row["ifindex"]):
                     self._drop(row, "gone", terminate=False)
                 elif row["state"] == "pending" and now > row["started"] + conf["pending_timeout_min"] * 60:
@@ -668,11 +773,14 @@ class Engine:
                         and row["sid"] not in self.renewing:
                     self.renewing.add(row["sid"])
                     self.spawn(self._renew, row["sid"])
+            if now >= self.metered + USAGE_EVERY:
+                self.save_usage()
             self.check_firewall()
             self.db.execute("DELETE FROM failures WHERE ts<?", (now - FAIL_WINDOW,))
             days = conf["log_retention_days"]
             self.audit.prune(days)
             self.db.execute("DELETE FROM history WHERE ended<?", (now - days * 86400,))
+            self.db.execute("DELETE FROM usage WHERE day<?", (self._day(days),))
             dropped, self.audit.forwarder.dropped = self.audit.forwarder.dropped, 0
             if dropped:
                 self.event("log.forward_dropped", "system", count=dropped)
@@ -826,12 +934,16 @@ class Engine:
             str(department).strip()[:100]
 
     def create_user(self, actor, remote, name, email, mfa=True, enabled=True, max_sessions=1,
-                    note="", static_ip="", department="", password=""):
+                    note="", static_ip="", department="", password="", legacy=False, notify="none"):
         name = str(name).strip().lower()
         if not USERNAME.match(name):
             raise UserError("ユーザー名は英小文字・数字・. _ - の 32 文字以内にしてください")
+        if notify not in ("none", "info", "password"):
+            raise UserError("通知の方法が不正です")
+        if notify != "none" and not (self.net.server_address and self.settings()["smtp_host"]):
+            raise UserError("本人へ通知するには、先に「アドレス」のサーバーアドレスと「メール」の送信設定が必要です")
         generated = "" if password else crypto.generate_secret(16)
-        valid_password(password or generated, "" if generated else name)
+        valid_password(password or generated, "" if generated else name, legacy=legacy and not generated)
         blob = self.vault.seal(crypto.nt_hash(password or generated), "nt:" + name)
         with self.lock:
             if self._user(name):
@@ -840,8 +952,30 @@ class Engine:
                                        department)
             self.db.execute("INSERT INTO users(email,mfa,enabled,max_sessions,note,static_ip,department,"
                             "name,nthash,created) VALUES(?,?,?,?,?,?,?,?,?,?)", (*fields, name, blob, self.clock()))
-            self.event("user.created", actor, remote, user=name, mfa=bool(mfa))
-        return {"password": generated}
+            self.event("user.created", actor, remote, user=name, mfa=bool(mfa), **({"legacy": True} if legacy else {}))
+        out = {"password": generated, "email": email, "mail": "none"}
+        if notify != "none":
+            out |= self._welcome(actor, remote, name, email, bool(mfa), password or generated if notify == "password" else "")
+        return out
+
+    def _welcome(self, actor, remote, name, email, mfa, password):
+        """本人へ接続情報を送る。共通フレーズは、1 通の漏えいで全てが揃わないよう決して書かない。"""
+        site = self.settings()["site_name"]
+        body = (f"{site} を利用できるようになりました。\n\n"
+                f"サーバーアドレス: {self.net.server_address}\nユーザー名: {name}\n"
+                f"パスワード: {password or '管理者から別に受け取ってください'}\n"
+                "共通フレーズ (事前共有キー): 管理者から別に受け取ってください\n"
+                "VPN の種類: L2TP/IPsec (事前共有キー)\n\n"
+                + (f"接続すると、確認コードがこのアドレスに届きます。\n{self.portal_url} を開いて入力してください。\n\n" if mfa else "")
+                + ("このメールにはパスワードが書かれています。転送せず、端末に登録したら削除してください。\n" if password else "")
+                + "心当たりがない場合は、管理者へ連絡してください。\n")
+        try:
+            self.send_mail(self.settings(), email, f"[{site}] 接続情報のお知らせ", body)
+        except Exception as e:      # 登録は済んでいるので、失敗を伝えて続ける
+            self.event("user.mail_failed", actor, remote, user=name, to=mask_email(email), error=str(e)[:300])
+            return {"mail": "failed"}
+        self.event("user.mail_sent", actor, remote, user=name, to=mask_email(email), password=bool(password))
+        return {"mail": "sent"}
 
     def update_user(self, actor, remote, name, email, mfa, enabled, max_sessions, note="",
                     static_ip="", department=""):
@@ -863,15 +997,15 @@ class Engine:
         for row in self.db.execute("SELECT * FROM sessions WHERE user=?", (name,)).fetchall():
             self._drop(row, reason)
 
-    def reset_password(self, actor, remote, name, password=""):
+    def reset_password(self, actor, remote, name, password="", legacy=False):
         generated = "" if password else crypto.generate_secret(16)
-        valid_password(password or generated, "" if generated else name)
+        valid_password(password or generated, "" if generated else name, legacy=legacy and not generated)
         with self.lock:
             self._need_user(name)
             blob = self.vault.seal(crypto.nt_hash(password or generated), "nt:" + name)
             self.db.execute("UPDATE users SET nthash=? WHERE name=?", (blob, name))
             self._drop_user(name, "password_reset")
-            self.event("user.password_reset", actor, remote, user=name)
+            self.event("user.password_reset", actor, remote, user=name, **({"legacy": True} if legacy else {}))
         return {"password": generated}
 
     def unlock_user(self, actor, remote, name):
@@ -891,7 +1025,9 @@ class Engine:
 
     def list_sessions(self, actor, remote):
         with self.lock:
+            none = {"total": (0, 0), "rate": (0, 0)}
             return [{k: r[k] for k in ("sid", "user", "ip", "remote", "state", "started", "authorized", "origin")}
+                    | {k: self.meter.get(r["sid"], none)[k] for k in ("total", "rate")}
                     for r in self.db.execute("SELECT s.*, h.origin FROM sessions s JOIN history h USING(sid) "
                                              "ORDER BY s.started DESC")]
 
@@ -963,6 +1099,7 @@ class Engine:
             conf["in_use"] = self.db.execute("SELECT count(*) FROM sessions").fetchone()[0]
         conf["interfaces"] = self.interfaces()
         conf["error"] = self.net_error
+        conf["l2tp_ready"] = os.path.exists("/sys/module/l2tp_ppp")
         conf["capacity"] = sum(1 for _ in self.net.dynamic_ips())
         return conf
 
@@ -984,23 +1121,30 @@ class Engine:
             for used in (ipaddress.IPv4Interface(i["address"]).network for i in self.interfaces()):
                 if used.prefixlen > 0 and used.overlaps(net.pool):
                     raise UserError(f"VPN アドレス帯がサーバーのネットワーク {used} と重なっています")
+                if net.public_ip and net.public_ip in used and net.public_ip != self.net.public_ip:
+                    raise UserError("ルーターのグローバル IP に、サーバー自身のネットワークのアドレスは使えません。"
+                                    "サーバーがグローバル IP を直接持つ場合は空欄にしてください")
             bad = [r["name"] for r in self.db.execute(
                 "SELECT name,static_ip FROM users WHERE static_ip IS NOT NULL")
                 if not net.usable(r["static_ip"])]
             if bad:
                 raise UserError("固定 IP が新しい範囲から外れるユーザーがいます: " + ", ".join(bad[:5]))
             def key(n):
-                return n.pool, n.gateway_ip, n.address_mode, n.lan_iface, n.lan_network
+                return n.pool, n.gateway_ip, n.address_mode, n.lan_iface, n.lan_network, n.public_ip
             moved = key(net) != key(self.net)
             if moved:                   # 旧アドレスのセッションは維持できない
                 for row in self.db.execute("SELECT * FROM sessions").fetchall():
                     self._drop(row, "network_changed")
                 self.reserved = {}
             self._store(values)
+            renat = net.public_ip != self.net.public_ip
             self.net, self.net_error = net, None
             self.fw.net = net
+            self.public_ip(net)
             network.write_l2tp(net, self.cfg)
             self._apply_firewall()
+            if renat:
+                self.fw.forget_flows()
             self._apply_proxy()
             self.event("network.updated", actor, remote, **{k: values[k] for k in sorted(values)})
         if moved:
@@ -1239,15 +1383,18 @@ class Engine:
             f.write(text)
         os.replace(tmp, self.cfg.psk_file)
 
-    def rotate_psk(self, actor, remote, password, psk=""):
+    def rotate_psk(self, actor, remote, password, psk="", legacy=False):
         self._confirm(actor, password, remote)
         psk = psk or crypto.generate_secret(32)
-        if not re.match(r"^[A-Za-z0-9._+=@%-]{20,64}$", psk) or len(set(psk)) < 8:
+        if legacy:          # 既存の機器と同じフレーズ。設定ファイルの書式を壊す文字だけは使えない
+            if not re.match(r'^(?!0[xs])[!#-\[\]-z|~]{6,128}$', psk):
+                raise UserError('引き継ぐ共通フレーズは半角 6〜128 文字で、空白と " \\ { } を含まず、0x と 0s で始まらないものにしてください')
+        elif not re.match(r"^[A-Za-z0-9._+=@%-]{20,64}$", psk) or len(set(psk)) < 8:
             raise UserError("共通フレーズは 20〜64 文字の英数字と . _ + = @ % - で、単純すぎないものにしてください")
         self.write_psk(psk)
         done = subprocess.run(["swanctl", "--load-creds", "--clear", "--noprompt"],
                               capture_output=True, text=True, timeout=15)
-        self.event("psk.rotated", actor, remote, loaded=done.returncode == 0)
+        self.event("psk.rotated", actor, remote, loaded=done.returncode == 0, **({"legacy": True} if legacy else {}))
         if done.returncode:
             raise UserError("保存しましたが strongSwan への反映に失敗しました。strongswan を再起動してください")
         return {"psk": psk}
@@ -1255,7 +1402,8 @@ class Engine:
     def client_info(self, actor, remote):
         return {"site": self.settings()["site_name"], "ca": proxy.ca_certificate(self.cfg) if self.web["mode"] == "inspect" else "",
                 "server": self.net.server_address, "portal": self.portal_url,
-                "gateway": str(self.net.gateway_ip)}
+                "gateway": str(self.net.gateway_ip),
+                "pac": wpad.url(self.net) if self.web["mode"] != "off" else ""}
 
     # ---- root の CLI 専用 --------------------------------------------------------
     def cli_admin_set(self, name, email, password):
