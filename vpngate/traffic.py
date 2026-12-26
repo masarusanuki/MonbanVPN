@@ -126,7 +126,7 @@ class TrafficLog:
             CREATE INDEX IF NOT EXISTS traffic_user ON traffic(user, ts);
             CREATE INDEX IF NOT EXISTS traffic_dst ON traffic(dst, ts);""")
         self.lock, self.user_of, self.clock, self.buffer, self.lost = threading.Lock(), user_of, clock, {}, 0
-        self.flushed = clock()
+        self.recent = {}        # 直近 1 分に書いた行: 宛先など -> (id, 時刻)
         # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
         self.reader, self.read_lock = self.db, self.lock
         if path != ":memory:":
@@ -140,20 +140,26 @@ class TrafficLog:
             self.add_flow(self.clock(), *flow)
 
     def add_flow(self, ts, ip, dst, proto, port):
-        with self.lock:                 # 1 分ほどの間の同じ宛先への通信は 1 行にまとめ、回数を数える
+        with self.lock:                 # 数秒以内の同じ宛先への通信は 1 行にまとめ、回数を数える
             self.buffer.setdefault((self.user_of(ip), ip, dst, proto, port), [ts, 0])[1] += 1
 
-    def flush(self, every=0):
+    def flush(self):
+        """数秒ごとに書く。同じ宛先への通信は 1 分間は同じ行に足し、行数を抑える。"""
         with self.lock:
-            if self.clock() < self.flushed + every and len(self.buffer) < 20000:
-                return
-            self.flushed = self.clock()
             rows, self.buffer = self.buffer, {}
-            if rows:
-                self.db.execute("BEGIN")
-                self.db.executemany("INSERT INTO traffic(ts,user,ip,dst,proto,port,count) VALUES(?,?,?,?,?,?,?)",
-                                    [(ts, *key, count) for key, (ts, count) in rows.items()])
-                self.db.execute("COMMIT")
+            if not rows:
+                return
+            old = self.clock() - 60
+            self.recent = {k: v for k, v in self.recent.items() if v[1] > old}
+            self.db.execute("BEGIN")
+            for key, (ts, count) in rows.items():
+                if key in self.recent:
+                    self.db.execute("UPDATE traffic SET count=count+? WHERE id=?", (count, self.recent[key][0]))
+                else:
+                    self.recent[key] = (self.db.execute(
+                        "INSERT INTO traffic(ts,user,ip,dst,proto,port,count) VALUES(?,?,?,?,?,?,?)",
+                        (ts, *key, count)).lastrowid, ts)
+            self.db.execute("COMMIT")
 
     def prune(self, days):
         with self.lock:

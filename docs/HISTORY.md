@@ -110,8 +110,8 @@ The initial commits were split by component after the first version was complete
 - Reading the connection-tracking table moved from sign-in to after the connection, and the table's limit was raised.
 - 接続の登録は、混雑や core の再起動が終わるまで待つ。それでも登録できなければ切断する。
 - Session registration waits out congestion and core restarts, and disconnects the client if it still fails.
-- 通信記録は 1 分ごとにまとめ、保存期間をほかのログと分けた (初期値 90 日)。検索中も記録が止まらないよう、読み取りは別の接続で行う。
-- Traffic records are merged per minute and have their own retention (90 days by default). Searches use a separate connection so they never hold up recording.
+- 通信記録は、同じ宛先なら 1 分間は同じ行に足し、保存期間をほかのログと分けた (初期値 90 日)。検索中も記録が止まらないよう、読み取りは別の接続で行う。
+- Traffic to the same destination is merged into one row per minute, and records have their own retention (90 days by default). Searches use a separate connection so they never hold up recording.
 - 同じ接続元で許す失敗の合計を 30 回から 100 回に増やした。同じ拠点の数人の設定ミスで、全員が締め出されるのを防ぐ。ユーザーごとの上限 (5 回) は変えていない。
 - The failure limit per origin address went from 30 to 100, so a few misconfigured devices do not lock out a whole office. The per-user limit of 5 is unchanged.
 

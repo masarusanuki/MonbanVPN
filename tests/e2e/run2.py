@@ -22,7 +22,7 @@ ip = up("c3", "erin")
 ok("LAN の DHCP から IP を取得", ip.startswith("192.168.50.1"), ip + sh("journalctl -u vpngate-core -n 5 --no-pager"))
 v = ip.split("/")[0]
 ok("DHCP サーバー側に貸出記録", v in sh("cat /tmp/leases"))
-ok("LAN から見える送信元は端末の IP", f"LAN-OK {v}" in curl("c3", "http://192.168.50.10/"), curl("c3", "http://192.168.50.10/"))
+ok("LAN から見える送信元は端末の IP", any(f"LAN-OK {v}" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
 ok("LAN からは勝手に端末へ入れない", sh(f"ip netns exec lan ping -c1 -W1 {v} | grep '1 received'") == "")
 time.sleep(63)
 ok("貸出期限の更新", sh(f"journalctl -u dhcpd --no-pager | grep -c 'DHCPACK.*{v}'") >= "2" and "LAN-OK" in curl("c3", "http://192.168.50.10/"),

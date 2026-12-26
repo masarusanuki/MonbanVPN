@@ -672,10 +672,11 @@ class Traffic(Base):
             self.now += 5
             self.e.tick()
         count = lambda: self.e.traffic.db.execute("SELECT count(*), sum(count) FROM traffic").fetchone()[:]
-        self.assertEqual(count(), (0, None))
+        self.assertEqual(count(), (1, 3))       # core が落ちても失わないよう、書くのは毎回
         self.now += 60
+        self.e.traffic.add(self.packet(ip, "192.0.2.9"))
         self.e.tick()
-        self.assertEqual(count(), (1, 3))
+        self.assertEqual(count(), (2, 4))
 
     def test_malformed_packets(self):
         for bad in (b"", b"\x45" * 10, b"\x60" + b"\0" * 40):

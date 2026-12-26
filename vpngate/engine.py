@@ -756,7 +756,7 @@ class Engine:
             self._expire_reservations()
             self.weblog.flush()
             self.weblog.prune(self.web["days"])
-            self.traffic.flush(60)
+            self.traffic.flush()
             self.traffic.prune(conf["traffic_retention_days"])
             lost, self.traffic.lost = self.traffic.lost, 0
             if lost:
