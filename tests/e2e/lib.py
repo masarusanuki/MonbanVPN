@@ -1,0 +1,70 @@
+"""結合テストの共通部品。"""
+import concurrent.futures as cf
+import json, os, re, subprocess, sys, time
+
+PW, ADMIN = "Correct-Horse-9", "Admin-Battery-77"
+A = "https://192.168.50.1:8443"
+fails = []
+
+
+def sh(cmd, t=60):
+    r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=t)
+    return (r.stdout + r.stderr).strip()
+
+
+def ok(name, cond, info=""):
+    if not cond:
+        fails.append(name)
+    print(("OK   " if cond else "FAIL ") + name + ("" if cond else f"   <<{str(info)[:400]}>>"), flush=True)
+
+
+def ui(path, data=None):
+    q = " ".join(f"--data-urlencode '{k}={v}'" for k, v in (data or {}).items())
+    o = f"-H 'Origin: {A}' {q}" if data is not None else ""
+    return sh(f"ip netns exec lan curl -sk -m 20 -b /tmp/jar -c /tmp/jar {o} -w '\\nHTTP=%{{http_code}}' '{A}{path}'")
+
+
+def post(path, data):
+    csrf = re.search(r'name="csrf" value="([^"]+)"', ui("/login/code") if path == "/login/code" else ui("/network"))
+    return ui(path, data | {"csrf": csrf[1]})
+
+
+def up(n, user, pw=PW, psk=None, ike="", esp=""):
+    return sh(f"bash /root/e2e/client.sh up {n} {user} '{pw}' '{psk or PSK}' '{ike}' '{esp}'").splitlines()[-1]
+
+
+def down(*names):
+    with cf.ThreadPoolExecutor() as ex:
+        list(ex.map(lambda n: sh(f"bash /root/e2e/client.sh down {n}"), names))
+
+
+def curl(n, url, extra=""):
+    return sh(f"ip netns exec {n} curl -s -m 5 {extra} '{url}'")
+
+
+def mail(user, since):
+    for _ in range(40):
+        try:
+            if os.path.getmtime(f"/tmp/mail/{user}") > since:
+                return re.search(r"^    (\S+)$", open(f"/tmp/mail/{user}").read(), re.M)[1]
+        except FileNotFoundError:
+            pass
+        time.sleep(.3)
+    return ""
+
+
+def verify(n, code, gw="10.99.0.1"):
+    return curl(n, f"http://{gw}/verify", f"-H 'Origin: http://{gw}' -A 'Mozilla/5.0 (Windows NT 10.0) Edg/1' -d code={code} -w '%{{http_code}}' -o /dev/null")
+
+
+PSK = re.search(r'secret = "(.*)"', open("/etc/strongswan/swanctl/conf.d/vpngate-secrets.conf").read())[1]
+
+
+def login():
+    code = sh("vpngate-ctl admin-code boss")
+    ui("/login", {"name": "boss", "password": ADMIN})
+    return post("/login/code", {"code": code})
+
+
+def finish():
+    print("失敗:", len(fails), fails)
