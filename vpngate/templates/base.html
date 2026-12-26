@@ -10,4 +10,4 @@
 <main>
 {% for cat, msg in get_flashed_messages(with_categories=true) %}<p class="notice {{ cat }}" role="status">{{ msg }}</p>{% endfor %}
 {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
-{% block body %}{% endblock %}</main></body></html>
+{% block body %}{% endblock %}</main><footer class="hint">vpngate_secure {{ version }}</footer></body></html>

@@ -1,9 +1,87 @@
-"""接続元の詳しい情報を集める (IKE SA、逆引きホスト名、認証ページを開いた端末)。"""
+"""接続元の詳しい情報を集める (端末名、IKE SA、逆引きホスト名、認証ページを開いた端末)。"""
+import ipaddress
 import re
 import socket
+import struct
 import subprocess
 import threading
 import time
+
+GROUP = 30322
+SNAPLEN = 512
+# 共通フレーズを知っている端末からしか届かないが、大量に送られても core が詰まらないようにする
+RULE = f"limit rate 100/second burst 300 packets log group {GROUP} snaplen {SNAPLEN} queue-threshold 1"
+
+
+def parse_hostname(packet):
+    """L2TP の接続要求 (SCCRQ) の IP パケットから、(接続元 IP, 端末名) を読む。違うものなら None。"""
+    if len(packet) < 40 or packet[0] >> 4 != 4 or packet[9] != 17:
+        return None
+    body = packet[(packet[0] & 15) * 4 + 8:]
+    if len(body) < 20 or body[0] & 0xC8 != 0xC8 or body[1] & 15 != 2:       # 制御メッセージ、長さと番号あり、版 2
+        return None
+    body, kind, name = body[12:struct.unpack("!H", body[2:4])[0]], None, b""
+    while len(body) >= 6:
+        flags, vendor, attr = struct.unpack("!3H", body[:6])
+        size = flags & 0x3FF
+        if size < 6 or size > len(body):
+            break
+        if vendor == 0 and not flags & 0x4000:                              # 0x4000 は値が隠されている印
+            if attr == 0:
+                kind = body[6:size]
+            elif attr == 7:
+                name = body[6:size]
+        body = body[size:]
+    return (str(ipaddress.IPv4Address(packet[12:16])), clean_name(name)) if kind == b"\0\1" else None
+
+
+def clean_name(raw):
+    """端末の自己申告なので、表示を乱す文字を除いて短くする。日本語の Windows の文字コードも読む。"""
+    try:
+        text = raw.decode()
+    except UnicodeDecodeError:
+        text = raw.decode("cp932", "replace")
+    return "".join(c for c in text if c.isprintable()).strip()[:64]
+
+
+class Names:
+    """接続要求で届いた端末名。IPsec の接続ごとの mark で、どの VPN 接続のものかを特定する。"""
+
+    def __init__(self, clock=time.time):
+        self.clock, self.lock, self.seen = clock, threading.Lock(), {}      # mark -> (IP, 端末名, 時刻)。接続と結び付いたら時刻を 0 にする
+
+    def add(self, packet, mark=0):
+        got = parse_hostname(packet)
+        if got and mark:
+            with self.lock:
+                self.seen.pop(mark, None)
+                self.seen[mark] = (*got, self.clock())
+                while len(self.seen) > 5000:
+                    del self.seen[next(iter(self.seen))]
+
+    def by_mark(self, mark):
+        """その接続の端末名。同じ IP から次に来る端末の候補にならないよう、済みの印を付ける。"""
+        with self.lock:
+            ip, name, _ = self.seen.get(mark, ("", "", 0))
+            if ip:
+                self.seen[mark] = ip, name, 0
+            return name
+
+    def guess(self, remote):
+        """mark を調べ終わる前の見込み。直前の 1 分に同じ IP から来て、まだどの接続とも
+        結び付いていない端末が 1 台だけなら、その名前。"""
+        with self.lock:
+            names = {name for ip, name, ts in self.seen.values() if ip == remote and ts > self.clock() - 60}
+        return names.pop() if len(names) == 1 else ""
+
+
+def label(info, remote=""):
+    """記録に付ける端末名。申告がない端末は、OS と端末側の IP で見分ける。"""
+    if info.get("device_name"):
+        return info["device_name"]
+    inner = info.get("ike_id") or ""
+    inner = inner if re.fullmatch(r"[0-9.]{7,15}", inner) and inner != remote else ""
+    return (info.get("device", "").split(" / ")[0] or "名前なし") + (f" ({inner})" if inner else "")
 
 
 class Shared:
@@ -121,7 +199,8 @@ def probe(remote, port=None):
     info = {}
     try:
         flows, sas = associations()
-        info = parse_sas(sas, remote, find_mark(flows, remote, port) if port else None)
+        mark = find_mark(flows, remote, port) if port else None
+        info = parse_sas(sas, remote, mark) | ({"mark": mark} if mark else {})
     except (OSError, subprocess.SubprocessError):
         pass
     try:

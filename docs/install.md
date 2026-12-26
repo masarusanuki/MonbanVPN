@@ -118,28 +118,32 @@ rpm -q strongswan xl2tpd ppp squid nftables iproute openssl logrotate kmod \
 
 ### 手順 4. vpngate を入れる
 
-vpngate の本体は `vpngate-0.1.0-1.el10.noarch.rpm` というファイルです。**GitHub のリリースページ**で配布しています。OS のリポジトリや EPEL にはありません。
+vpngate の本体は、`vpngate_secure` という名前のパッケージです。ファイル名は `vpngate_secure-latest.el10.noarch.rpm` です。**GitHub のリリースページ**で配布しています。OS のリポジトリや EPEL にはありません。
 
-<https://github.com/masarusanuki/vpngate_secure/releases>
+- **最新版を直接ダウンロード**: <https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm>
+- 最新版の説明と変更点: <https://github.com/masarusanuki/vpngate_secure/releases/latest>
+- 以前の版: <https://github.com/masarusanuki/vpngate_secure/releases>
+
+`latest` の付いたリンクとファイル名は、いつも最新版を指します。入れたあとの版は `rpm -q vpngate_secure` で確かめられます。
 
 このリポジトリは非公開です。閲覧の権限を持つ GitHub アカウントでログインしていないと、ページは「404」になります。
 
-1. 手元のパソコンのブラウザーで上のページを開き、最新版の「Assets」から `vpngate-0.1.0-1.el10.noarch.rpm` をダウンロードします。GitHub CLI を使う場合は、次のコマンドでも取得できます。
+1. 手元のパソコンのブラウザーで上のページを開き、最新版の「Assets」から `vpngate_secure-latest.el10.noarch.rpm` をダウンロードします。GitHub CLI を使う場合は、次のコマンドでも取得できます。
 
    ```bash
-   gh release download v0.1.0 --repo masarusanuki/vpngate_secure --pattern '*.rpm'
+   gh release download --repo masarusanuki/vpngate_secure --pattern vpngate_secure-latest.el10.noarch.rpm
    ```
 
 2. パソコンからサーバーへコピーします。ダウンロードしたフォルダーで実行します。
 
    ```bash
-   scp vpngate-0.1.0-1.el10.noarch.rpm ユーザー名@サーバーの IP:
+   scp vpngate_secure-latest.el10.noarch.rpm ユーザー名@サーバーの IP:
    ```
 
 3. サーバーで、コピーしたファイルを入れます。
 
    ```bash
-   sudo dnf install ./vpngate-0.1.0-1.el10.noarch.rpm
+   sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
    ```
 
 手順 3 が済んでいれば、入るのは vpngate の 1 つだけです。インターネットに出られないサーバーでも、手順 3 まで済んでいれば手順 4 は実行できます。
@@ -223,6 +227,8 @@ sudo vpngate-ctl admin-code 管理者名
 
 - パスワードを空欄にすると、強いパスワードが自動で作られます。表示されるのは 1 回だけです。
 - 「接続時にメールの確認コードを求める」は、初期状態でオンです。外すと、パスワードだけで通信できるようになります。あとからいつでも切り替えられます。
+- **同じユーザー名とパスワードで、複数の端末を同時に接続できます。** 「同時に使える端末の数」の初期値は 5 台で、1〜10 台から選べます。上限を超えると、一番古い接続が切れます。確認コードは端末ごとに必要です。
+- 「固定 IP」を決めたユーザーが複数の端末を使う場合、最初の 1 台がその IP を使い、残りは自動で割り当てます。
 - 「本人への通知メール」で、作成と同時に接続情報をメールで送るかどうかを選べます。
 
 | 本人への通知メール | 送る内容 |
@@ -502,7 +508,7 @@ sudo systemctl restart vpngate-admin
 
 ### 同時接続数
 
-初期設定のアドレス帯では、同時に 241 台まで割り当てられます。
+初期設定のアドレス帯では、同時に 241 台まで割り当てられます。1 人が複数の端末を使う場合は、人数ではなく端末の数で数えます。
 
 100 台が一斉に接続する試験を行い、次の結果を得ています。サーバーのサービスは CPU 2 個に制限しました。
 
@@ -560,10 +566,22 @@ sudo systemctl start vpngate-core
 ### 更新
 
 ```bash
-sudo dnf install ./vpngate-新しい版.noarch.rpm
+sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
 ```
 
-設定、利用者、ログは引き継がれます。
+最新版は[手順 4](#手順-4-vpngate-を入れる) と同じリンクからダウンロードします。設定、利用者、ログは引き継がれます。先に[変更履歴](../CHANGELOG.md)を読み、バックアップを取ってください。今の版は、管理画面の一番下に表示されます。
+
+0.1.0 からの更新だけは手順が違います。[変更履歴の「0.1.0 からの更新」](../CHANGELOG.md#010-からの更新--upgrading-from-010)に従ってください。
+
+### 端末ごとの記録
+
+接続履歴、通信記録、Web 記録、通信量には、端末名も残ります。どの画面でも端末名で絞り込め、CSV にも入ります。「ユーザー」›「ログを見る」には、その人が使った端末の一覧が出ます。
+
+![使った端末の一覧](images/devices.png)
+
+- 端末名は、接続時に端末が知らせるコンピューター名です。知らせない端末は、「Windows (192.168.0.5)」のように OS の種類と端末側の IP アドレスで見分けます。
+- 端末名は利用者が自由に変えられます。端末を見分ける目安であり、**本人や会社の端末であることの証明にはなりません**。
+- 同じ名前の端末が 2 台あると、記録は 1 台分にまとまります。端末名が重ならないようにしてください。接続履歴では、接続ごとに分かれています。
 
 ## 12. うまく動かないとき
 

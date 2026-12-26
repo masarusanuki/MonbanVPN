@@ -9,13 +9,14 @@ import os
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, url_for
 
+from . import __version__
 from . import clients, config, rpc
 from .traffic import PROTOCOLS
 from .errors import UserError
 
 COOKIE = "__Host-vpngate"
 EVENT_FIELDS = ["id", "ts", "severity", "kind", "actor", "remote", "detail", "mac"]
-HISTORY_FIELDS = ["sid", "user", "ip", "remote", "mfa", "started", "authorized", "ended", "reason",
+HISTORY_FIELDS = ["sid", "user", "device", "ip", "remote", "mfa", "started", "authorized", "ended", "reason",
                   "bytes_in", "bytes_out", "origin"]
 KINDS = [("vpn.", "VPN 接続"), ("mfa.", "メール認証"), ("admin.", "管理者"), ("user.", "ユーザー管理"),
          ("network.", "アドレス設定"), ("access.", "アクセス制限"), ("proxy.", "Web プロキシ"), ("web.", "閲覧記録の参照"), ("traffic.", "通信記録"), ("settings.", "設定"), ("psk.", "共通フレーズ"),
@@ -122,7 +123,7 @@ def create_app(call=None):
     @app.template_filter("origin")
     def origin(text):
         info = json.loads(text or "{}")
-        labels = (("hostname", "ホスト名"), ("ike_id", "端末側 IP"), ("device", "端末"), ("esp", "暗号"))
+        labels = (("hostname", "ホスト名"), ("ike_id", "端末側 IP"), ("device", "ブラウザー"), ("esp", "暗号"))
         return "、".join(f"{label}: {info[k]}" for k, label in labels if info.get(k))
 
     @app.before_request
@@ -152,7 +153,7 @@ def create_app(call=None):
 
     @app.context_processor
     def common():
-        return {"session": g.get("session"), "kinds": KINDS}
+        return {"version": __version__, "session": g.get("session"), "kinds": KINDS}
 
     @app.after_request
     def headers(resp):
@@ -236,7 +237,7 @@ def create_app(call=None):
     def user_form():
         f = request.form
         return {"email": f.get("email", "").strip(), "mfa": "mfa" in f, "enabled": "enabled" in f,
-                "max_sessions": f.get("max_sessions", "1"), "note": f.get("note", ""),
+                "max_sessions": f.get("max_sessions", "5"), "note": f.get("note", ""),
                 "static_ip": f.get("static_ip", ""), "department": f.get("department", "")}
 
     @app.get("/users")
@@ -254,18 +255,21 @@ def create_app(call=None):
                                     "created", "last_login", "last_remote", "note"], rows)
         return render_template("users.html", users=rows, args=args, departments=departments)
 
+    def wanted_device():
+        return request.args.get("device", "").strip()[:100]
+
     @app.get("/users/<name>/logs")
     def user_logs(name):
         user = next((u for u in api("list_users") if u["name"] == name), None) or abort(404)
-        period, out = log_filter(), request.args.get("format")
+        period, out, device = log_filter(), request.args.get("format"), wanted_device()
         period.pop("text")
         if out == "events":
             return as_csv(f"{name}-audit", EVENT_FIELDS, api("export_events", user=name, **period))
         if out == "history":
             return as_csv(f"{name}-history", HISTORY_FIELDS,
-                          api("list_history", user=name, limit=5000, **period))
+                          api("list_history", user=name, limit=5000, device=device, **period))
         return render_template("user_logs.html", user=user, args=request.args,
-                               rows=api("list_history", user=name, limit=50, **period),
+                               rows=api("list_history", user=name, limit=50, device=device, **period), devices=api("list_devices", user=name),
                                events=api("list_events", user=name, limit=100, **period))
 
     @app.route("/users/new", methods=["GET", "POST"])
@@ -359,12 +363,12 @@ def create_app(call=None):
     def traffic():
         a = request.args
         filt = log_filter() | {"user": a.get("user", "").strip()[:64], "proto": a.get("proto", "")[:10],
-                               "port": number(a.get("port"))}
+                               "port": number(a.get("port")), "device": wanted_device()}
         csv_out = a.get("format") == "csv"
         out = api("traffic_log", before=number(a.get("before")), limit=20000 if csv_out else 200, **filt)
         if csv_out:
-            return as_csv("traffic", ["ts", "user", "ip", "dst", "proto", "port", "service", "count"], out["rows"])
-        args = {k: v for k, v in a.items() if k in ("user", "text", "proto", "port", "from", "to")}
+            return as_csv("traffic", ["ts", "user", "device", "ip", "dst", "proto", "port", "service", "count"], out["rows"])
+        args = {k: v for k, v in a.items() if k in ("user", "device", "text", "proto", "port", "from", "to")}
         return render_template("traffic.html", rows=out["rows"], on=out["on"], args=args,
                                protocols=PROTOCOLS.values())
 
@@ -377,7 +381,7 @@ def create_app(call=None):
     # ---- Web プロキシ ----
     @app.get("/web")
     def web():
-        filt = log_filter() | {"user": request.args.get("user", "").strip()[:64]}
+        filt = log_filter() | {"user": request.args.get("user", "").strip()[:64], "device": wanted_device()}
         csv_out = request.args.get("format") == "csv"
         try:
             before = int(request.args.get("before", "") or 0) or None
@@ -385,9 +389,9 @@ def create_app(call=None):
             before = None
         out = api("web_log", before=before, limit=20000 if csv_out else 200, **filt)
         if csv_out:
-            return as_csv("web", ["ts", "user", "ip", "method", "host", "url", "status", "bytes", "up", "ms",
+            return as_csv("web", ["ts", "user", "device", "ip", "method", "host", "url", "status", "bytes", "up", "ms",
                                   "type", "action", "decrypted"], out["rows"])
-        args = {k: v for k, v in request.args.items() if k in ("user", "text", "from", "to")}
+        args = {k: v for k, v in request.args.items() if k in ("user", "device", "text", "from", "to")}
         return render_template("web.html", rows=out["rows"], top=out["top"], args=args, p=api("get_proxy"))
 
     @app.route("/web/settings", methods=["GET", "POST"])
@@ -525,10 +529,10 @@ def create_app(call=None):
     @app.get("/history")
     def history():
         csv_out = request.args.get("format") == "csv"
-        rows = api("list_history", limit=5000 if csv_out else 200, **log_filter())
+        rows = api("list_history", limit=5000 if csv_out else 200, device=wanted_device(), **log_filter())
         if csv_out:
             return as_csv("history", HISTORY_FIELDS, rows)
-        args = {k: v for k, v in request.args.items() if k in ("text", "from", "to")}
+        args = {k: v for k, v in request.args.items() if k in ("text", "device", "from", "to")}
         return render_template("history.html", rows=rows, args=args)
 
     @app.get("/usage")
@@ -538,9 +542,9 @@ def create_app(call=None):
                 return datetime.date.fromisoformat(request.args.get(key, "")).isoformat()
             except ValueError:
                 return ""
-        out = api("list_usage", since=day("from"), until=day("to"), user=request.args.get("user", "").strip()[:64])
+        out = api("list_usage", since=day("from"), until=day("to"), user=request.args.get("user", "").strip()[:64], device=wanted_device())
         if request.args.get("format") == "csv":
-            return as_csv("usage", ["day", "user", "up", "down"], out["days"])
+            return as_csv("usage", ["day", "user", "device", "up", "down"], out["days"])
         totals = {}
         for r in out["days"]:
             t = totals.setdefault(r["day"], [0, 0])

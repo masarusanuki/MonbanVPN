@@ -28,10 +28,11 @@ CREATE TABLE IF NOT EXISTS history(
   sid TEXT PRIMARY KEY, user TEXT NOT NULL, ifname TEXT NOT NULL, pid INTEGER NOT NULL,
   ip TEXT NOT NULL, remote TEXT NOT NULL, mfa INTEGER NOT NULL,
   started REAL NOT NULL, authorized REAL, ended REAL, reason TEXT,
-  bytes_in INTEGER, bytes_out INTEGER, origin TEXT NOT NULL DEFAULT '{}');
+  bytes_in INTEGER, bytes_out INTEGER, origin TEXT NOT NULL DEFAULT '{}',
+  device TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS usage(
-  day TEXT NOT NULL, user TEXT NOT NULL, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
-  PRIMARY KEY(day, user)) WITHOUT ROWID;
+  day TEXT NOT NULL, user TEXT NOT NULL, device TEXT NOT NULL, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
+  PRIMARY KEY(day, user, device)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS events_actor ON events(actor);
 CREATE INDEX IF NOT EXISTS history_user ON history(user, started);
 CREATE INDEX IF NOT EXISTS history_started ON history(started);
@@ -41,7 +42,14 @@ CREATE INDEX IF NOT EXISTS history_started ON history(started);
 # スキーマを変えるときは、ここに「版 n から n+1 へ上げる SQL」を足す (SCHEMA も最新の形に直す)
 MIGRATIONS = ["""CREATE TABLE usage(
   day TEXT NOT NULL, user TEXT NOT NULL, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
-  PRIMARY KEY(day, user)) WITHOUT ROWID"""]
+  PRIMARY KEY(day, user)) WITHOUT ROWID""",
+              """ALTER TABLE history ADD COLUMN device TEXT NOT NULL DEFAULT '';
+CREATE TABLE usage_new(
+  day TEXT NOT NULL, user TEXT NOT NULL, device TEXT NOT NULL, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
+  PRIMARY KEY(day, user, device)) WITHOUT ROWID;
+INSERT INTO usage_new SELECT day, user, '', bytes_in, bytes_out FROM usage;
+DROP TABLE usage;
+ALTER TABLE usage_new RENAME TO usage"""]
 VERSION = 1 + len(MIGRATIONS)
 
 

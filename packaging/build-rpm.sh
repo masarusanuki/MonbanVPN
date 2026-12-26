@@ -6,10 +6,10 @@ if ! command -v rpmbuild >/dev/null; then
     exec podman run --rm -v "$PWD:/src:Z" docker.io/rockylinux/rockylinux:10 \
         bash -c 'dnf -q -y install rpm-build systemd-rpm-macros >/dev/null && /src/packaging/build-rpm.sh'
 fi
-V=$(sed -n 's/^Version: *//p' packaging/vpngate.spec)
+V=$(sed -n 's/^Version: *//p' packaging/vpngate_secure.spec)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/SOURCES" dist
-tar czf "$T/SOURCES/vpngate-$V.tar.gz" --exclude=__pycache__ --transform "s,^,vpngate-$V/," vpngate packaging README.md docs
-rpmbuild --quiet -bb --define "_topdir $T" packaging/vpngate.spec
+tar czf "$T/SOURCES/vpngate_secure-$V.tar.gz" --exclude=__pycache__ --transform "s,^,vpngate_secure-$V/," vpngate packaging README.md CHANGELOG.md docs
+rpmbuild --quiet -bb --define "_topdir $T" packaging/vpngate_secure.spec
 find "$T/RPMS" -name '*.rpm' -exec cp {} dist/ \;
 ls -l dist/*.rpm

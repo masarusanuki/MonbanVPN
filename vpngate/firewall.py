@@ -9,7 +9,7 @@ import socket
 import struct
 import subprocess
 
-from . import proxy, traffic, wpad
+from . import origin, proxy, traffic, wpad
 from .config import CAPTIVE_DNS, PORTAL_HTTP
 
 TABLE = "inet vpngate"
@@ -148,6 +148,8 @@ table {TABLE} {{
     type filter hook input priority filter - 5; policy accept;
     # IPsec を通っていない L2TP は受け付けない (共通フレーズの迂回防止)
     udp dport 1701 meta secpath missing counter drop
+    # L2TP の接続要求 (制御メッセージで、トンネル番号が 0) だけを core に渡し、端末名を読み取る
+    udp dport 1701 @th,64,1 1 @th,96,16 0 {origin.RULE}
     {sources}
     tcp dport {cfg.admin_port} iifname != "lo" ip saddr != {{ {_elements(admins)} }} drop
     tcp dport {cfg.admin_port} meta nfproto ipv6 iifname != "lo" drop

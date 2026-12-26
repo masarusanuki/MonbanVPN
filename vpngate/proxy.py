@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from . import traffic
 from .network import parse_nets
 
 log = logging.getLogger("vpngate.proxy")
@@ -185,7 +186,7 @@ def service(action):
 class WebLog:
     """閲覧記録。件数が多いので監査ログとは別の DB に、数秒ごとにまとめて書く。"""
 
-    def __init__(self, path, user_of, clock=time.time, on_flow=lambda *a: None):
+    def __init__(self, path, who, clock=time.time, on_flow=lambda *a: None):
         if path != ":memory:":
             os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -194,10 +195,11 @@ class WebLog:
             PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS web(id INTEGER PRIMARY KEY, ts REAL, user TEXT, ip TEXT, method TEXT,
               host TEXT, url TEXT, status INTEGER, bytes INTEGER, up INTEGER, ms INTEGER, type TEXT,
-              action TEXT, decrypted INTEGER);
+              action TEXT, decrypted INTEGER, device TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS web_ts ON web(ts);
             CREATE INDEX IF NOT EXISTS web_user ON web(user, ts);""")
-        self.lock, self.user_of, self.clock, self.buffer = threading.Lock(), user_of, clock, []
+        traffic.add_device(self.db, "web")
+        self.lock, self.who, self.clock, self.buffer = threading.Lock(), who, clock, []
         self.on_flow = on_flow
         # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
         self.reader, self.read_lock = self.db, self.lock
@@ -221,14 +223,14 @@ class WebLog:
                 if r["bump"] in ("bump", "peek", "stare") and not r["bytes"]:
                     return          # 復号する場合、この後の実リクエストが別に届く
                 url = f"https://{host}"
-            row = (float(r["ts"]), self.user_of(ip), ip, str(r["method"])[:16], host[:255], url, int(r["status"]),
+            row = (float(r["ts"]), *self.who(ip), ip, str(r["method"])[:16], host[:255], url, int(r["status"]),
                    int(r["bytes"]), int(r["up"]), int(r["ms"]), str(r["type"])[:100], str(r["action"])[:60],
                    int(r["method"] != "CONNECT" and url.startswith("https:")))
         except (ValueError, KeyError, TypeError):
             # 壊れた行も捨てない。細工した通信で記録から消えることを防ぐ
             m = re.search(r'"ip":"([0-9.]{7,15})"', line)
             ip = m[1] if m else ""
-            row = (self.clock(), self.user_of(ip), ip, "?", "(解釈できない記録)", line[:1000], 0, 0, 0, 0, "", "", 0)
+            row = (self.clock(), *self.who(ip), ip, "?", "(解釈できない記録)", line[:1000], 0, 0, 0, 0, "", "", 0)
         with self.lock:
             self.buffer.append(row)
 
@@ -237,30 +239,35 @@ class WebLog:
             rows, self.buffer = self.buffer, []
             if rows:
                 self.db.execute("BEGIN")
-                self.db.executemany("INSERT INTO web(ts,user,ip,method,host,url,status,bytes,up,ms,type,action,"
-                                    "decrypted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                self.db.executemany("INSERT INTO web(ts,user,device,ip,method,host,url,status,bytes,up,ms,type,action,"
+                                    "decrypted) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
                 self.db.execute("COMMIT")
+
+    def rename(self, user, ip, since, device):
+        self.flush()
+        with self.lock:
+            self.db.execute("UPDATE web SET device=? WHERE user=? AND ts>=? AND ip=?", (device, user, since, ip))
 
     def prune(self, days):
         with self.lock:
             self.db.execute("DELETE FROM web WHERE ts<?", (self.clock() - days * 86400,))
 
-    def search(self, user="", text="", since=None, until=None, before=None, limit=200):
+    def search(self, user="", text="", device="", since=None, until=None, before=None, limit=200):
         self.flush()
         with self.read_lock:
             return [dict(r) for r in self.reader.execute(
                 "SELECT * FROM web WHERE id<? AND ts>=? AND ts<? AND (?='' OR user=?) AND "
-                "(?='' OR instr(url,?) OR ip=?) ORDER BY id DESC LIMIT ?",
+                "(?='' OR instr(url,?) OR ip=?) AND (?='' OR device=?) ORDER BY id DESC LIMIT ?",
                 (int(before) if before else 1 << 62, float(since or 0), float(until or 1e12), user, user,
-                 text, text, text, min(int(limit), 20000)))]
+                 text, text, text, device, device, min(int(limit), 20000)))]
 
-    def top(self, user="", since=None, until=None):
+    def top(self, user="", device="", since=None, until=None):
         self.flush()
         with self.read_lock:
             return [dict(r) for r in self.reader.execute(
                 "SELECT host, count(*) n, sum(bytes) bytes, max(ts) last FROM web WHERE ts>=? AND ts<? AND "
-                "(?='' OR user=?) GROUP BY host ORDER BY n DESC LIMIT 20",
-                (float(since or 0), float(until or 1e12), user, user))]
+                "(?='' OR user=?) AND (?='' OR device=?) GROUP BY host ORDER BY n DESC LIMIT 20",
+                (float(since or 0), float(until or 1e12), user, user, device, device))]
 
     def server(self):
         outer = self

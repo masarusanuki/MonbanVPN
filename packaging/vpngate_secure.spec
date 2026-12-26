@@ -1,5 +1,5 @@
-Name:           vpngate
-Version:        0.1.0
+Name:           vpngate_secure
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        L2TP/IPsec remote access VPN with e-mail MFA and a web console
 License:        Proprietary
@@ -14,6 +14,8 @@ Requires:       (kernel-modules-extra if kernel-core)
 # カーネルの更新のたびに、同じ版の kernel-modules-extra も入るようにする。古いカーネルの分が
 # リポジトリから消えていると満たせないので、必須にはしない
 Recommends:     (kernel-modules-extra-matched if kernel-core)
+# 0.1.0 までの名前。同じ場所にファイルを置き、削除時の処理が新しい版を壊すので、先に手で削除してもらう
+Conflicts:      vpngate
 %{?systemd_requires}
 
 %description
@@ -67,7 +69,7 @@ done
 [ $1 -gt 0 ] || rm -rf %{_datadir}/vpngate
 
 %files
-%doc README.md docs
+%doc README.md CHANGELOG.md docs
 %dir %{_sysconfdir}/vpngate
 %dir %{_sysconfdir}/vpngate/tls
 %dir %attr(750,root,squid) %{_sysconfdir}/vpngate/proxy
@@ -85,5 +87,9 @@ done
 %{_unitdir}/vpngate-*.service
 
 %changelog
+* Sun Dec 27 2026 vpngate developers <noreply@github.com> - 0.2.0-1
+- パッケージ名を vpngate_secure に変更。複数端末の同時接続と、端末ごとの記録に対応
+- 詳しくは CHANGELOG.md / Renamed; several devices per account; per-device records
+
 * Sat Dec 26 2026 vpngate developers <noreply@github.com> - 0.1.0-1
 - 最初のリリース

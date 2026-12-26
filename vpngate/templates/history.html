@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% import "tables.html" as t %}{% block title %}接続履歴{% endblock %}{% block body %}<h1>接続履歴</h1>
-<form class="filter"><input name="text" placeholder="ユーザー名か IP (完全一致)" aria-label="検索語" value="{{ args.text }}"><input type="date" name="from" aria-label="開始日" value="{{ args.from }}"><input type="date" name="to" aria-label="終了日" value="{{ args.to }}">
+<form class="filter"><input name="text" placeholder="ユーザー名か IP (完全一致)" aria-label="検索語" value="{{ args.text }}"><input name="device" placeholder="端末名" aria-label="端末名" value="{{ args.device }}"><input type="date" name="from" aria-label="開始日" value="{{ args.from }}"><input type="date" name="to" aria-label="終了日" value="{{ args.to }}">
 <button>絞り込む</button><button class="secondary" name="format" value="csv">CSV で保存</button></form>
 {% if rows %}{{ t.history(rows) }}
 <p class="hint">上りは利用者から社内・インターネットへ、下りはその逆です。画面には最大 200 件、CSV には最大 5,000 件を出力します。</p>

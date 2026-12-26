@@ -72,7 +72,7 @@ def responder(get_net):
     """NFLOG で受け取ったパケットに答える関数を作る。"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW)
 
-    def handle(packet):
+    def handle(packet, _mark=0):
         reply = answer(packet, get_net())
         if reply:
             try:

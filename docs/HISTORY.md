@@ -6,7 +6,7 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
-## 0.1.0 (2026-12-26)
+## 0.1.0〜0.2.0 (2026-12-26〜27)
 
 ### 要件の追加 / Requirements as they arrived
 
@@ -34,6 +34,11 @@ The initial commits were split by component after the first version was complete
 | 20 | 非力なマシンでも同時に 100 接続できる | Handle 100 simultaneous connections on a modest machine |
 | 21 | RTX の設定例を詳しく書く | Give a detailed RTX configuration example |
 | 22 | プロキシはオンとオフを選べるようにし、初期値はオフにする | Make the proxy an on/off option that is off by default |
+
+| 23 | 同じアカウントで複数の端末を同時に接続する | Connect several devices with one account at the same time |
+| 24 | ログを端末ごとに保存する | Keep logs per device |
+| 25 | 版を管理し、変更履歴を日本語と英語で書く | Manage versions, with a changelog in Japanese and English |
+| 26 | RPM の名前を、ほかで使われていないものにする | Use an RPM name that is not already in use |
 
 ### 主な判断 / Key decisions
 
@@ -92,6 +97,14 @@ The initial commits were split by component after the first version was complete
 **RTX の設定例は公式資料に基づく / The RTX example follows Yamaha's documents**
 - RTX 自身の VPN の停止、転送、フィルター、確認、復旧までを載せた。実機では未確認。資料に明記のない動作は、入力後に確認する手順にした。
 - It covers stopping the RTX's own VPN, forwarding, filters, checks and rollback. It has not been run on a real device; behaviour the documents do not state is followed by a check.
+
+**端末は接続要求の名前で区別する / Devices are told apart by the name in the connection request**
+- IP アドレスでは、同じ家やオフィスの端末を区別できない。L2TP の接続要求に入るコンピューター名を読み、IPsec の接続ごとの番号で結び付ける。追加のソフトは要らない。自己申告なので、本人確認には使わない。
+- IP addresses cannot separate devices in the same home or office. The computer name in the L2TP request is read and tied to the individual IPsec connection, with no extra software. It is self-reported, so it is never used for authentication.
+
+**RPM の名前だけを変える / Only the RPM name changes**
+- 「VPN Gate」は筑波大学の公開 VPN サービスの名前で、同名の Linux 用ソフトもある。`vpngate_secure` に変えた。サービス名や設定の場所まで変えると移行の手間が増えるので、そのままにした。
+- "VPN Gate" is the University of Tsukuba's public VPN service, and Linux tools already use the name. The package became `vpngate_secure`. Service names and paths stayed, because changing them would only make migration harder.
 
 **接続情報のメールに共通フレーズを書かない / The shared phrase is never e-mailed**
 - 確認コードも同じメールボックスに届くので、1 通の漏えいで全てが揃わないようにする。

@@ -1,4 +1,4 @@
-# vpngate
+# vpngate_secure
 
 Windows と macOS の**標準機能だけで接続できる**リモートアクセス VPN です (Yamaha RTX の L2TP/IPsec の置き換え用)。
 共通フレーズ・ユーザー名・パスワードで接続し、メールで届くコードを入力すると通信できるようになります。設定は Web の管理画面で行います。
@@ -15,15 +15,18 @@ RTX の標準機能だけでは手間のかかる多要素認証を、**RTX の�
 
 - [導入と設定の手引き](docs/install.md) (管理者向け)
 - [VPN の接続方法](docs/connect.md) (利用者向け)
+- [変更履歴](CHANGELOG.md) (日本語・英語)
+
+筑波大学の「VPN Gate」とは関係ありません。まぎらわしいので、パッケージ名は `vpngate_secure` にしています。サービス名とコマンド名は `vpngate-` で始まります。
 
 ## インストール
 
-RPM は [リリースページ](https://github.com/masarusanuki/vpngate_secure/releases) で配布しています (閲覧の権限を持つ GitHub アカウントでログインが必要です)。**先に入れておくソフトの一覧と、1 つずつの手順は [導入と設定の手引き](docs/install.md#3-インストール) にあります。** 要点だけを示すと、次のとおりです。
+RPM は [最新版のダウンロード](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm) で配布しています (閲覧の権限を持つ GitHub アカウントでログインが必要です)。**先に入れておくソフトの一覧と、1 つずつの手順は [導入と設定の手引き](docs/install.md#3-インストール) にあります。** 要点だけを示すと、次のとおりです。
 
 ```bash
 sudo dnf upgrade && sudo reboot                 # カーネルと L2TP の部品の版をそろえる
 sudo dnf install epel-release                   # strongSwan、xl2tpd などの配布元
-sudo dnf install ./vpngate-0.1.0-1.el10.noarch.rpm
+sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
 sudo vpngate-setup --admin 管理者名 --email 管理者のメールアドレス
 ```
 
@@ -53,11 +56,11 @@ sudo vpngate-setup --admin 管理者名 --email 管理者のメールアドレ�
 | 画面 | 内容 |
 |---|---|
 | 接続状況 | 接続中の利用者、接続元、今の速度と通信量、強制切断 |
-| ユーザー | 本人への通知メール、所属、メール認証の要否、有効・無効、固定 IP、最終ログイン、ユーザー別のログ |
+| ユーザー | 本人への通知メール、所属、メール認証の要否、有効・無効、固定 IP、同時に使える端末の数、最終ログイン、ユーザー別・端末別のログ |
 | アドレス | IP の割り当て方法 (このサーバーが発行 / LAN の DHCP から取得)、DNS、接続できる宛先、MTU |
 | アクセス制限 | VPN 接続と管理画面の接続元を IP アドレスで制限 |
 | 接続履歴 | いつ・誰が・どこから・どれだけ通信したか (CSV 出力) |
-| 通信量 | 利用者ごと・日ごとの上りと下り (CSV 出力) |
+| 通信量 | 利用者ごと・端末ごと・日ごとの上りと下り (CSV 出力) |
 | 通信記録 | VPN 接続後に、誰が・いつ・どの IP アドレスへ・どのプロトコル (ポート) で通信したか (CSV 出力) |
 | Web 記録 | プロキシで記録した接続先 (CSV 出力) |
 | ログ | 認証と管理操作の監査ログ、改ざんの検査 (CSV 出力) |
@@ -124,6 +127,15 @@ sudo journalctl -k -g vpngate-               # 遮断した通信
 ```
 
 バックアップするもの: `/etc/vpngate`、`/var/lib/vpngate`、`/etc/strongswan/swanctl/conf.d/vpngate-secrets.conf`。`master.key` を失うと、全ユーザーのパスワードを再設定することになります。
+
+## 版の管理
+
+版の番号は `主.副.修正` (セマンティックバージョニング) です。1.0.0 より前は、互換性のない変更か機能の追加で「副」を、不具合の修正だけなら「修正」を上げます。公開した版の RPM は差し替えません。直すときは、必ず新しい番号で出します。
+
+1. 変更と一緒に、`CHANGELOG.md` へ日本語と英語で書きます。
+2. `packaging/vpngate_secure.spec` の `Version` と `%changelog`、`vpngate/__init__.py` の `__version__` を新しい番号にします。食い違うと単体テストが失敗します。
+3. 単体テストと結合テストを通し、`main` に反映します。
+4. `v0.2.0` のようなタグを付け、GitHub Releases に RPM と変更履歴を載せます。同じ RPM を `vpngate_secure-latest.el10.noarch.rpm` という名前でも載せます (最新版への固定リンクのため)。
 
 ## 開発
 

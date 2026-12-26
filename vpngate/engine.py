@@ -163,9 +163,12 @@ class Engine:
         self._load_network()
         self.access = self.fw.access = access.parse(self._load(access.DEFAULTS), cfg.admin_networks)
         self.web = self.fw.web = proxy.parse(self._load(proxy.DEFAULTS))
-        self.ip_user = {r["ip"]: r["user"] for r in db.execute("SELECT ip,user FROM sessions")}
-        self.traffic = traffic.TrafficLog(traffic_path, lambda ip: self.ip_user.get(ip, "?"), clock)
-        self.weblog = proxy.WebLog(web_path, lambda ip: self.ip_user.get(ip, "?"), clock, self._proxy_flow)
+        self.names = origin.Names(clock)
+        # 割り当てた IP -> (ユーザー名, 端末名)
+        self.ip_user = {r["ip"]: (r["user"], r["device"]) for r in db.execute(
+            "SELECT s.ip, s.user, h.device FROM sessions s JOIN history h USING(sid)")}
+        self.traffic = traffic.TrafficLog(traffic_path, lambda ip: self.ip_user.get(ip, ("?", "")), clock)
+        self.weblog = proxy.WebLog(web_path, lambda ip: self.ip_user.get(ip, ("?", "")), clock, self._proxy_flow)
         self._configure_syslog()
 
     # ---- 共通 ----------------------------------------------------------------
@@ -262,10 +265,10 @@ class Engine:
     def _locked(self, scopes):
         return any(self._fail_count(s) >= limit for s, limit in scopes.items())
 
-    def _mail_allowed(self, name):
+    def _mail_allowed(self, name, limit=MAIL_PER_HOUR):
         now = self.clock()
         recent = [t for t in self.mails.get(name, []) if t > now - 3600]
-        if len(recent) >= MAIL_PER_HOUR:
+        if len(recent) >= limit:
             self.mails[name] = recent
             return False
         self.mails[name] = recent + [now]
@@ -326,8 +329,9 @@ class Engine:
         with self.lock:             # 固定 IP があればそれを、なければ範囲内の空きを割り当てる
             self._expire_reservations()
             ip = user["static_ip"]
-            if not ip:
-                used = {r["ip"] for r in self.db.execute("SELECT ip FROM sessions")} | set(self.reserved)
+            used = {r["ip"] for r in self.db.execute("SELECT ip FROM sessions")} | set(self.reserved)
+            # 複数の端末を使うユーザーでは、最初の端末が固定 IP を使い、2 台目からは範囲内から割り当てる
+            if not ip or (user["max_sessions"] > 1 and ip in used):
                 used |= {r[0] for r in self.db.execute(
                     "SELECT static_ip FROM users WHERE static_ip IS NOT NULL")}
                 ip = next((i for i in self.net.dynamic_ips() if i not in used), None)
@@ -429,7 +433,7 @@ class Engine:
         self.pending.pop(row["sid"], None)
         now = self.clock()
         self.db.execute("UPDATE history SET ended=?, reason=? WHERE sid=?", (now, reason, row["sid"]))
-        self.event("vpn.disconnected", row["user"], row["remote"], ip=row["ip"], reason=reason,
+        self.event("vpn.disconnected", row["user"], row["remote"], ip=row["ip"], reason=reason, device_name=self._device(row["sid"]),
                    seconds=int(now - row["started"]))
         if release and row["lease"]:
             self._release(row["ip"], json.loads(row["lease"]))
@@ -464,12 +468,14 @@ class Engine:
                 self._drop(old, "max_sessions")
             self.db.execute("INSERT INTO sessions VALUES(:sid,:user,:ifname,:ifindex,:ip,:remote,:pid,"
                             ":state,:started,:authorized,:lease)", row)
-            self.ip_user[ip] = name
-            self.db.execute("INSERT INTO history(sid,user,ifname,pid,ip,remote,mfa,started) VALUES"
-                            "(:sid,:user,:ifname,:pid,:ip,:remote,:mfa,:started)",
-                            row | {"mfa": account["mfa"]})
+            guess = self.names.guess(remote)
+            self.ip_user[ip] = name, guess
+            self.db.execute("INSERT INTO history(sid,user,ifname,pid,ip,remote,mfa,started,device,origin) VALUES"
+                            "(:sid,:user,:ifname,:pid,:ip,:remote,:mfa,:started,:device,:origin)",
+                            row | {"mfa": account["mfa"], "device": guess,
+                                   "origin": json.dumps({"device_name": guess} if guess else {}, ensure_ascii=False)})
             self.fw.add_session(ifname, ip)
-            self.event("vpn.connected", name, remote, ip=ip, mfa=bool(account["mfa"]))
+            self.event("vpn.connected", name, remote, ip=ip, mfa=bool(account["mfa"]), **({"device_name": guess} if guess else {}))
             self.spawn(self._record_origin, row, hold.port)
             consent = self._needs_consent(account)
             if account["mfa"] or consent:
@@ -480,16 +486,38 @@ class Engine:
                 self._authorize(row)
 
     def _record_origin(self, row, port):
-        self._add_origin(row, self.probe(row["remote"], port))
+        info = dict(self.probe(row["remote"], port))
+        name = self.names.by_mark(info.pop("mark", 0))
+        self._add_origin(row, info | ({"device_name": name} if name else {}))
 
     def _add_origin(self, row, info):
-        if not info:
-            return
         with self.lock:
-            old = self.db.execute("SELECT origin FROM history WHERE sid=?", (row["sid"],)).fetchone()
-            self.db.execute("UPDATE history SET origin=? WHERE sid=?",
-                            (json.dumps(json.loads(old["origin"]) | info, ensure_ascii=False), row["sid"]))
-            self.event("vpn.origin", row["user"], row["remote"], ip=row["ip"], **info)
+            old = self.db.execute("SELECT origin,device,bytes_in,bytes_out FROM history WHERE sid=?", (row["sid"],)).fetchone()
+            if not old:
+                return
+            if info:
+                self.event("vpn.origin", row["user"], row["remote"], ip=row["ip"], **info)
+            info = json.loads(old["origin"]) | info
+            device = origin.label(info, row["remote"])
+            self.db.execute("UPDATE history SET origin=?, device=? WHERE sid=?",
+                            (json.dumps(info, ensure_ascii=False), device, row["sid"]))
+            if device != old["device"]:
+                self._rename_device(row, old, device)
+
+    def _rename_device(self, row, old, device):
+        """端末名が確定したら、それまでに書いた記録にも付け直す。"""
+        moved = old["bytes_in"] or 0, old["bytes_out"] or 0
+        self.db.execute("UPDATE usage SET bytes_in=max(0,bytes_in-?), bytes_out=max(0,bytes_out-?) "
+                        "WHERE day=? AND user=? AND device=?", (*moved, self._day(), row["user"], old["device"]))
+        self._put_usage(row["user"], device, *moved)
+        if self._row(row["sid"]):
+            self.ip_user[row["ip"]] = row["user"], device
+        for book in (self.traffic, self.weblog):
+            book.rename(row["user"], row["ip"], row["started"], device)
+
+    def _device(self, sid):
+        row = self.db.execute("SELECT device FROM history WHERE sid=?", (sid,)).fetchone()
+        return row["device"] if row else ""
 
     # ---- Web プロキシの説明と同意 -----------------------------------------------
     def consent_version(self):
@@ -521,7 +549,7 @@ class Engine:
         self.db.execute("UPDATE users SET last_login=?, last_remote=? WHERE name=?",
                         (now, row["remote"], row["user"]))
         self.pending.pop(row["sid"], None)
-        self.event("vpn.authorized", row["user"], row["remote"], ip=row["ip"])
+        self.event("vpn.authorized", row["user"], row["remote"], ip=row["ip"], device_name=self._device(row["sid"]))
 
     def session_down(self, ifname, pid, bytes_in=None, bytes_out=None):
         with self.lock:
@@ -549,16 +577,20 @@ class Engine:
 
     def _add_usage(self, sid, user, up, down):
         """接続ごとの累計を更新し、増えた分を利用者の日別の集計に足す。core が再起動しても二重に数えない。"""
-        old = self.db.execute("SELECT bytes_in,bytes_out FROM history WHERE sid=?", (sid,)).fetchone()
+        old = self.db.execute("SELECT bytes_in,bytes_out,device FROM history WHERE sid=?", (sid,)).fetchone()
         if not old:
             return
         was = old["bytes_in"] or 0, old["bytes_out"] or 0
         total = max(up, was[0]), max(down, was[1])
         self.db.execute("UPDATE history SET bytes_in=?, bytes_out=? WHERE sid=?", (*total, sid))
         if total != was:
-            self.db.execute("INSERT INTO usage VALUES(?,?,?,?) ON CONFLICT(day,user) DO UPDATE SET "
+            self._put_usage(user, old["device"], total[0] - was[0], total[1] - was[1])
+
+    def _put_usage(self, user, device, up, down):
+        if up or down:
+            self.db.execute("INSERT INTO usage VALUES(?,?,?,?,?) ON CONFLICT(day,user,device) DO UPDATE SET "
                             "bytes_in=bytes_in+excluded.bytes_in, bytes_out=bytes_out+excluded.bytes_out",
-                            (self._day(), user, total[0] - was[0], total[1] - was[1]))
+                            (self._day(), user, device, up, down))
 
     def _day(self, ago=0):
         return time.strftime("%Y-%m-%d", time.localtime(self.clock() - ago * 86400))
@@ -585,26 +617,30 @@ class Engine:
             self.weblog.flush()
             self.traffic.flush()
 
-    def list_usage(self, actor, remote, since="", until="", user=""):
-        """利用者ごとの合計と、日ごとの合計。期間を省くと今月。"""
+    def list_usage(self, actor, remote, since="", until="", user="", device=""):
+        """利用者ごと、端末ごと、日ごとの合計。期間を省くと今月。"""
         since, until = str(since) or self._day()[:8] + "01", str(until) or self._day()
-        args = {"since": since, "until": until, "user": str(user), "today": self._day()}
+        args = {"since": since, "until": until, "user": str(user), "device": str(device), "today": self._day()}
         with self.lock:
             self.save_usage()
-            users = self.db.execute(
-                "SELECT g.user, coalesce(u.department,'') department, sum(g.bytes_in) up, sum(g.bytes_out) down, "
+            users, devices = (self.db.execute(
+                f"SELECT {key}, coalesce(u.department,'') department, sum(g.bytes_in) up, sum(g.bytes_out) down, "
                 "sum(CASE WHEN day=:today THEN g.bytes_in ELSE 0 END) up_today, "
                 "sum(CASE WHEN day=:today THEN g.bytes_out ELSE 0 END) down_today "
                 "FROM usage g LEFT JOIN users u ON u.name=g.user WHERE day BETWEEN :since AND :until "
-                "AND (:user='' OR g.user=:user) GROUP BY g.user ORDER BY sum(g.bytes_in+g.bytes_out) DESC", args).fetchall()
+                "AND (:user='' OR g.user=:user) AND (:device='' OR g.device=:device) "
+                f"GROUP BY {key} HAVING up+down>0 ORDER BY sum(g.bytes_in+g.bytes_out) DESC LIMIT 5000", args).fetchall()
+                for key in ("g.user", "g.user, g.device"))
             days = self.db.execute(
-                "SELECT day, user, bytes_in up, bytes_out down FROM usage WHERE day BETWEEN :since AND :until "
-                "AND (:user='' OR user=:user) ORDER BY day DESC, user LIMIT 100000", args).fetchall()
-        return {"users": [dict(r) for r in users], "days": [dict(r) for r in days], "since": since, "until": until}
+                "SELECT day, user, device, bytes_in up, bytes_out down FROM usage WHERE day BETWEEN :since AND :until "
+                "AND (:user='' OR user=:user) AND (:device='' OR device=:device) AND bytes_in+bytes_out>0 "
+                "ORDER BY day DESC, user, device LIMIT 100000", args).fetchall()
+        return {"users": [dict(r) for r in users], "devices": [dict(r) for r in devices], "days": [dict(r) for r in days], "since": since, "until": until}
 
     def _send_code(self, row, account):
         state = self.pending[row["sid"]]
-        if not self._mail_allowed("vpn:" + row["user"]):
+        # 端末ごとにコードが要るので、使える台数に応じて上限を増やす
+        if not self._mail_allowed("vpn:" + row["user"], MAIL_PER_HOUR + 5 * (account["max_sessions"] - 1)):
             state.mail_state = "limited"
             self.event("mfa.mail_limited", row["user"], row["remote"])
             return
@@ -615,7 +651,8 @@ class Engine:
         when = time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(self.clock()))
         body = (f"{site} への接続の確認コードです。\n\n    {crypto.format_code(code)}\n\n"
                 f"接続後に開くページ {self.portal_url} に {ttl} 分以内に入力してください。\n\n"
-                f"ユーザー: {row['user']}\n接続元: {row['remote']}\n日時: {when}\n\n"
+                f"ユーザー: {row['user']}\n" + (f"端末: {device}\n" if (device := self._device(row["sid"])) else "")
+                + f"接続元: {row['remote']}\n日時: {when}\n\n"
                 "心当たりがない場合、パスワードが漏れている可能性があります。\n"
                 "コードを誰にも伝えず、すぐに管理者へ連絡してください。\n")
         self.spawn(self._deliver, state, row, account["email"], f"[{site}] 接続の確認コード", body)
@@ -912,7 +949,7 @@ class Engine:
         except (TypeError, ValueError):
             count = 0
         if not 1 <= count <= 10:
-            raise UserError("同時接続数は 1〜10 にしてください")
+            raise UserError("同時に使える端末の数は 1〜10 にしてください")
         static_ip = str(static_ip or "").strip() or None
         if static_ip:
             try:
@@ -922,8 +959,6 @@ class Engine:
             if not usable:
                 raise UserError(f"固定 IP は {self.net.pool} の中から選んでください")
             static_ip = str(ipaddress.IPv4Address(static_ip))
-            if count != 1:
-                raise UserError("固定 IP を使うユーザーの同時接続数は 1 にしてください")
             if self.db.execute("SELECT 1 FROM users WHERE static_ip=? AND name<>?",
                                (static_ip, name)).fetchone():
                 raise UserError("その固定 IP は他のユーザーが使っています")
@@ -933,7 +968,7 @@ class Engine:
         return email, int(bool(mfa)), int(bool(enabled)), count, str(note)[:200], static_ip, \
             str(department).strip()[:100]
 
-    def create_user(self, actor, remote, name, email, mfa=True, enabled=True, max_sessions=1,
+    def create_user(self, actor, remote, name, email, mfa=True, enabled=True, max_sessions=5,
                     note="", static_ip="", department="", password="", legacy=False, notify="none"):
         name = str(name).strip().lower()
         if not USERNAME.match(name):
@@ -1026,10 +1061,17 @@ class Engine:
     def list_sessions(self, actor, remote):
         with self.lock:
             none = {"total": (0, 0), "rate": (0, 0)}
-            return [{k: r[k] for k in ("sid", "user", "ip", "remote", "state", "started", "authorized", "origin")}
+            return [{k: r[k] for k in ("sid", "user", "ip", "remote", "state", "started", "authorized", "origin", "device")}
                     | {k: self.meter.get(r["sid"], none)[k] for k in ("total", "rate")}
-                    for r in self.db.execute("SELECT s.*, h.origin FROM sessions s JOIN history h USING(sid) "
+                    for r in self.db.execute("SELECT s.*, h.origin, h.device FROM sessions s JOIN history h USING(sid) "
                                              "ORDER BY s.started DESC")]
+
+    def list_devices(self, actor, remote, user):
+        """利用者が使った端末の一覧。保存期間内の接続履歴から求める。"""
+        with self.lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT device, count(*) n, max(started) last, sum(bytes_in) up, sum(bytes_out) down, "
+                "sum(ended IS NULL) active FROM history WHERE user=? GROUP BY device ORDER BY last DESC LIMIT 200", (str(user),))]
 
     def disconnect(self, actor, remote, sid):
         with self.lock:
@@ -1083,14 +1125,14 @@ class Engine:
         self.event("log.verified", actor, remote, ok=result["ok"], bad_id=result["bad_id"])
         return result
 
-    def list_history(self, actor, remote, text="", since=None, until=None, limit=200, user=""):
+    def list_history(self, actor, remote, text="", since=None, until=None, limit=200, user="", device=""):
         with self.lock:
             return [dict(r) for r in self.db.execute(
-                "SELECT sid,user,ip,remote,mfa,started,authorized,ended,reason,bytes_in,bytes_out,origin "
+                "SELECT sid,user,device,ip,remote,mfa,started,authorized,ended,reason,bytes_in,bytes_out,origin "
                 "FROM history WHERE started>=? AND started<? AND (?='' OR user=? OR ip=? OR remote=?) "
-                "AND (?='' OR user=?) "
+                "AND (?='' OR user=?) AND (?='' OR device=?) "
                 "ORDER BY started DESC LIMIT ?",
-                (*self._period(since, until), *[str(text)] * 4, *[str(user)] * 2, min(int(limit), 5000)))]
+                (*self._period(since, until), *[str(text)] * 4, *[str(user)] * 2, *[str(device)] * 2, min(int(limit), 5000)))]
 
     # ---- アドレス割り当て --------------------------------------------------------
     def get_network(self, actor, remote):
@@ -1183,18 +1225,18 @@ class Engine:
                 if self._needs_consent(self._user(row["user"])):
                     self._drop(row, "proxy_changed")
 
-    def web_log(self, actor, remote, user="", text="", since=None, until=None, before=None, limit=200):
+    def web_log(self, actor, remote, user="", text="", device="", since=None, until=None, before=None, limit=200):
         """閲覧記録。誰が誰の記録を見たかも監査ログに残す。"""
-        self.event("web.viewed", actor, remote, target=user or "(全員)", text=text)
-        return {"rows": self.weblog.search(user, text, since, until, before, limit),
-                "top": self.weblog.top(user, since, until)}
+        self.event("web.viewed", actor, remote, target=user or "(全員)", text=text, **({"device_name": device} if device else {}))
+        return {"rows": self.weblog.search(user, text, device, since, until, before, limit),
+                "top": self.weblog.top(user, device, since, until)}
 
-    def traffic_log(self, actor, remote, user="", text="", proto="", port=None, since=None, until=None,
+    def traffic_log(self, actor, remote, user="", text="", device="", proto="", port=None, since=None, until=None,
                     before=None, limit=200):
         """VPN 接続後に通信した IP アドレスとプロトコル。見たことも監査ログに残す。"""
-        self.event("traffic.viewed", actor, remote, target=user or "(全員)", text=text)
+        self.event("traffic.viewed", actor, remote, target=user or "(全員)", text=text, **({"device_name": device} if device else {}))
         return {"on": self.net.log_connections,
-                "rows": self.traffic.search(user, text, proto, port, since, until, before, limit)}
+                "rows": self.traffic.search(user, text, device, proto, port, since, until, before, limit)}
 
     def _apply_firewall(self):
         rows = self.db.execute("SELECT * FROM sessions").fetchall()

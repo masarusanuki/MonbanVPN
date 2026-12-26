@@ -1,7 +1,10 @@
 {% extends "base.html" %}{% import "tables.html" as t %}{% block title %}{{ user.name }} のログ{% endblock %}{% block body %}
 <div class="head"><h1>{{ user.name }} のログ</h1><a class="button secondary" href="{{ url_for('traffic', user=user.name) }}">通信記録</a> <a class="button secondary" href="{{ url_for('web', user=user.name) }}">Web 閲覧記録</a> <a class="button secondary" href="{{ url_for('user_edit', name=user.name) }}">ユーザー設定</a></div>
 <p>{% if user.department %}所属は{{ user.department }}です。{% endif %}{% if user.last_login %}最終ログインは {{ user.last_login|dt }} (接続元 {{ user.last_remote }}) です。{% else %}まだログインしていません。{% endif %}</p>
-<form class="filter"><input type="date" name="from" aria-label="開始日" value="{{ args.from }}"><input type="date" name="to" aria-label="終了日" value="{{ args.to }}">
+{% if devices %}<h2>使った端末</h2><div class="scroll"><table><thead><tr><th>端末<th>状態<th>接続回数<th>最後の接続<th>上り<th>下り<th>この端末の記録</tr></thead><tbody>
+{% for d in devices %}<tr><td>{{ d.device or "–" }}<td>{% if d.active %}<span class="tag ok">接続中</span>{% endif %}<td class="num">{{ d.n }}<td class="num">{{ d.last|dt }}<td class="num">{{ d.up|size }}<td class="num">{{ d.down|size }}<td>{% if d.device %}<a href="{{ url_for('user_logs', name=user.name, device=d.device) }}">接続履歴</a> <a href="{{ url_for('traffic', user=user.name, device=d.device) }}">通信</a> <a href="{{ url_for('web', user=user.name, device=d.device) }}">Web</a> <a href="{{ url_for('usage', user=user.name, device=d.device) }}">通信量</a>{% endif %}</tr>{% endfor %}</tbody></table></div>
+<p class="hint">端末名は、接続時に端末が知らせたコンピューター名です。知らせない端末は、OS の種類と端末側の IP アドレスで見分けます。利用者が変えられるので、本人確認には使えません。</p>{% endif %}
+<form class="filter"><input type="date" name="from" aria-label="開始日" value="{{ args.from }}"><input type="date" name="to" aria-label="終了日" value="{{ args.to }}"><input name="device" placeholder="端末名" aria-label="端末名" value="{{ args.device }}">
 <button>絞り込む</button><button class="secondary" name="format" value="history">接続履歴を CSV で保存</button><button class="secondary" name="format" value="events">操作・認証ログを CSV で保存</button></form>
 <h2>接続履歴 (最新 50 件)</h2>{% if rows %}{{ t.history(rows) }}{% else %}<p class="empty">接続履歴はありません。</p>{% endif %}
 <h2>操作・認証ログ (最新 100 件)</h2>{% if events %}{{ t.events(events) }}{% else %}<p class="empty">ログはありません。</p>{% endif %}{% endblock %}

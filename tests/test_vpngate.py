@@ -4,8 +4,10 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import shutil
 import smtplib
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -113,6 +115,9 @@ class Base(unittest.TestCase):
         ip = self.login(user, **kw)[1]
         self.e.session_up(user, ifname, ip, pid, 7)
         return ip
+
+    def only_one_device(self):
+        self.db.execute("UPDATE users SET max_sessions=1")
 
     def code(self):
         return next(ln.strip() for ln in self.mails[-1][1].splitlines() if ln.startswith("    "))
@@ -239,6 +244,7 @@ class Vpn(Base):
             self.e.portal_verify(ip, "AAAA")
 
     def test_mail_flood_limit(self):
+        self.only_one_device()
         for i in range(14):
             self.up(ifname="ppp0", pid=100 + i)
         self.assertEqual(len(self.mails), 10)
@@ -297,6 +303,7 @@ class Vpn(Base):
         self.assertIn("ppp0", self.killed)
 
     def test_max_sessions(self):
+        self.only_one_device()
         self.up(ifname="ppp0")
         self.up(ifname="ppp1", pid=101)
         self.assertEqual(self.killed, ["ppp0"])
@@ -402,6 +409,7 @@ class DhcpMode(Base):
         self.assertEqual(self.up(), ip, "同じユーザーは同じ IP")
 
     def test_reconnect_keeps_address(self):
+        self.only_one_device()
         ip = self.up(ifname="ppp0")
         self.assertEqual(self.up(ifname="ppp1", pid=101), ip)
         self.assertEqual((self.dhcp.released, self.killed), ([], ["ppp0"]), "引き継ぐ IP は返却しない")
@@ -694,7 +702,10 @@ class Traffic(Base):
         data = self.packet("10.0.0.1", "10.0.0.2")
         attr = struct.pack("=HH", 4 + len(data), 9) + data
         msg = struct.pack("=IHHII", 20 + len(attr), 4 << 8, 0, 0, 0) + b"\0" * 4 + attr
-        self.assertEqual(list(traffic.packets(msg * 2)), [data] * 2)
+        self.assertEqual(list(traffic.packets(msg * 2)), [(data, 0)] * 2)
+        marked = struct.pack("=HH", 8, 2) + struct.pack("!I", 77) + attr
+        msg = struct.pack("=IHHII", 20 + len(marked), 4 << 8, 0, 0, 0) + b"\0" * 4 + marked
+        self.assertEqual(list(traffic.packets(msg)), [(data, 77)])
         self.assertEqual(list(traffic.packets(b"\0" * 64)), [])
         with self.assertRaises(OSError):
             list(traffic.packets(struct.pack("=IHHIIi", 20, 2, 0, 0, 0, -1)))
@@ -746,6 +757,141 @@ class Usage(Base):
         self.assertEqual(network.counters("lo", 1)[0], int(open("/sys/class/net/lo/statistics/rx_bytes").read()))
         self.assertIsNone(network.counters("lo", 2))
         self.assertIsNone(network.counters("ppp999", 2))
+
+
+def sccrq(name, src="203.0.113.5", tunnel=0, kind=1):
+    """L2TP の接続要求。Windows や macOS は、ここにコンピューター名を入れる。"""
+    def avp(attr, value):
+        return struct.pack("!3H", 0x8000 | 6 + len(value), 0, attr) + value
+    avps = avp(0, struct.pack("!H", kind)) + avp(2, b"\1\0") + avp(7, name) + avp(9, b"\0\1")
+    body = struct.pack("!6H", 0xC802, 12 + len(avps), tunnel, 0, 0, 0) + avps
+    head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 28 + len(body), 0, 0, 64, 17, 0,
+                       ipaddress.IPv4Address(src).packed, ipaddress.IPv4Address("203.0.113.1").packed)
+    return head + struct.pack("!4H", 1701, 1701, 8 + len(body), 0) + body
+
+
+class Version(unittest.TestCase):
+    def test_versions_agree(self):
+        import vpngate
+        root, version = os.path.join(os.path.dirname(__file__), ".."), vpngate.__version__
+
+        def read(path):
+            with open(os.path.join(root, path)) as f:
+                return f.read()
+        spec, log = read("packaging/vpngate_secure.spec"), read("CHANGELOG.md")
+        self.assertRegex(spec, rf"(?m)^Version: +{re.escape(version)}$")
+        self.assertIn(f"- {version}-1", spec.partition("%changelog")[2].splitlines()[1])
+        self.assertEqual(re.search(r"(?m)^## \[([^\]]+)\]", log)[1], version)
+        for path in ("README.md", "docs/install.md"):       # 手引きは最新版への固定リンクだけを使う
+            self.assertNotRegex(read(path), r"vpngate_secure-\d")
+
+
+class Devices(Base):
+    def connect(self, name, mark, ifname, pid, **kw):
+        if name:
+            self.e.names.add(sccrq(name), mark)
+        self.e.probe = lambda remote, port: {"ike_id": f"192.168.0.{mark}", "mark": mark}
+        return self.up(ifname=ifname, pid=pid, **kw)
+
+    def test_parse(self):
+        self.assertEqual(origin.parse_hostname(sccrq(b"DESKTOP-1")), ("203.0.113.5", "DESKTOP-1"))
+        self.assertEqual(origin.parse_hostname(sccrq("経理のPC".encode("cp932")))[1], "経理のPC")
+        self.assertEqual(origin.parse_hostname(sccrq("a\u202eb\n<c>".encode()))[1], "ab<c>")
+        self.assertIsNone(origin.parse_hostname(sccrq(b"x", kind=2)))
+        good = sccrq(b"DESKTOP-1")
+        for i in range(len(good)):              # 途中で切れたもの、壊れたもの
+            origin.parse_hostname(good[:i])
+            origin.parse_hostname(good[:i] + b"\xff" + good[i + 1:])
+        self.e.names.add(good, 0)               # IPsec の印がないものは使わない
+        self.assertEqual(self.e.names.seen, {})
+
+    def test_two_devices_one_account_behind_one_address(self):
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW, mfa=False)
+        a = self.connect(b"PC-A", 11, "ppp0", 100, user="bob")
+        self.assertIn(("bob", "PC-A"), self.e.ip_user.values())
+        b = self.connect(b"PC-B", 12, "ppp1", 101, user="bob")
+        self.assertEqual(self.killed, [])
+        self.assertEqual((self.e.ip_user[a], self.e.ip_user[b]), (("bob", "PC-A"), ("bob", "PC-B")))
+        for ip, n in ((a, 1), (b, 2)):
+            self.e.traffic.add_flow(self.now, ip, f"192.0.2.{n}", "TCP", 443)
+            self.e.weblog.add(json.dumps({"ts": self.now, "ms": 1, "ip": ip, "dst": "-", "url": f"http://site{n}/", "sni": "-", "method": "GET",
+                                          "bump": "-", "bytes": 5, "up": 1, "status": 200, "type": "-", "action": "-"}))
+        self.bytes.update(ppp0=(10, 20), ppp1=(100, 200))
+        self.e.tick()
+        self.e.save_usage()
+        for name, n, size in (("PC-A", 1, 10), ("PC-B", 2, 100)):
+            self.assertEqual([r["dst"] for r in self.e.traffic_log("boss", "", device=name)["rows"]], [f"192.0.2.{n}"])
+            self.assertEqual([r["host"] for r in self.e.web_log("boss", "", device=name)["rows"]], [f"site{n}"])
+            self.assertEqual([r["ip"] for r in self.e.list_history("boss", "", device=name)], [a if n == 1 else b])
+            self.assertEqual([r["up"] for r in self.e.list_usage("boss", "", device=name)["days"]], [size])
+        self.assertEqual({d["device"]: (d["n"], d["active"]) for d in self.e.list_devices("boss", "", "bob")}, {"PC-A": (1, 1), "PC-B": (1, 1)})
+        self.assertEqual(len(self.e.list_usage("boss", "", user="bob")["devices"]), 2)
+
+    def test_name_known_late_fixes_earlier_records(self):
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW, mfa=False)
+        later, self.e.spawn = [], lambda f, *a: later.append((f, a))
+        for name, mark in ((b"PC-A", 11), (b"PC-B", 12)):   # 同じ IP から同時に来ると、すぐには決められない
+            self.e.names.add(sccrq(name), mark)
+        self.e.probe = lambda remote, port: {"mark": 12}
+        ip = self.up("bob")
+        self.e.traffic.add_flow(self.now, ip, "192.0.2.1", "TCP", 443)
+        self.bytes["ppp0"] = (10, 20)
+        self.e.tick()
+        self.e.save_usage()
+        self.assertEqual(self.e.traffic_log("boss", "")["rows"][0]["device"], "")
+        for f, a in later:
+            f(*a)
+        self.assertEqual(self.e.traffic_log("boss", "")["rows"][0]["device"], "PC-B")
+        self.e.traffic.add_flow(self.now, ip, "192.0.2.1", "TCP", 443)
+        self.assertEqual({r["device"] for r in self.e.traffic_log("boss", "")["rows"]}, {"PC-B"})
+        self.assertEqual([(r["device"], r["up"]) for r in self.e.list_usage("boss", "")["days"]], [("PC-B", 10)])
+
+    def test_unnamed_devices(self):
+        ip = self.connect(b"", 11, "ppp0", 100)
+        self.assertEqual(self.e.ip_user[ip][1], "名前なし (192.168.0.11)")
+        self.e.portal_verify(ip, self.code(), "Mozilla/5.0 (Windows NT 10.0) Edg/1")
+        self.assertEqual(self.e.list_sessions("boss", "")[0]["device"], "Windows (192.168.0.11)")
+
+    def test_code_mail_and_events_name_the_device(self):
+        self.connect(b"PC-A", 11, "ppp0", 100)
+        self.assertIn("端末: PC-A\n", self.mails[-1][1])
+        self.connect(b"PC-B", 12, "ppp1", 101)      # 同じ IP からすぐ後に来た 2 台目
+        self.assertIn("端末: PC-B\n", self.mails.pop()[1])
+        self.e.session_down("ppp1", 101)
+        self.e.portal_verify(self.e.list_sessions("boss", "")[0]["ip"], self.code())
+        self.e.session_down("ppp0", 100)
+        named = {r["kind"] for r in self.db.execute("SELECT kind FROM events WHERE detail LIKE '%PC-A%'")}
+        self.assertEqual(named, {"vpn.connected", "vpn.origin", "vpn.authorized", "vpn.disconnected"})
+
+    def test_static_ip_with_several_devices(self):
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW, static_ip="10.99.0.50")
+        self.assertEqual((self.up("bob"), self.up("bob", "ppp1", 101)), ("10.99.0.50", "10.99.0.10"))
+        self.assertEqual(self.killed, [])
+
+    def test_old_databases_are_upgraded(self):
+        with tempfile.TemporaryDirectory() as d:
+            con = sqlite3.connect(d + "/old.db", isolation_level=None)
+            con.row_factory = sqlite3.Row
+            con.executescript("""CREATE TABLE history(sid TEXT PRIMARY KEY, user TEXT, started REAL);
+                INSERT INTO history VALUES('s','alice',1);
+                CREATE TABLE usage(day TEXT NOT NULL, user TEXT NOT NULL, bytes_in INTEGER NOT NULL, bytes_out INTEGER NOT NULL,
+                  PRIMARY KEY(day, user)) WITHOUT ROWID;
+                INSERT INTO usage VALUES('2026-12-26','alice',3,4); PRAGMA user_version=2;""")
+            db.migrate(con)
+            self.assertEqual(tuple(con.execute("SELECT * FROM usage").fetchone()), ("2026-12-26", "alice", "", 3, 4))
+            self.assertEqual(con.execute("SELECT device FROM history").fetchone()[0], "")
+            con.close()
+            con = sqlite3.connect(d + "/traffic.db")
+            con.executescript("""CREATE TABLE traffic(id INTEGER PRIMARY KEY, ts REAL NOT NULL, user TEXT NOT NULL, ip TEXT NOT NULL,
+                dst TEXT NOT NULL, proto TEXT NOT NULL, port INTEGER, count INTEGER NOT NULL);
+                INSERT INTO traffic VALUES(1,1,'alice','10.99.0.10','192.0.2.1','TCP',443,1);""")
+            con.close()
+            for _ in range(2):
+                book = traffic.TrafficLog(d + "/traffic.db", lambda ip: ("alice", "PC-A"))
+                book.add_flow(5, "10.99.0.10", "192.0.2.2", "TCP", 80)
+                self.assertEqual({r["device"] for r in book.search()}, {"", "PC-A"})
+                book.reader.close()
+                book.db.close()
 
 
 class Busy(Base):

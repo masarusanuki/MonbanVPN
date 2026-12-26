@@ -1,10 +1,10 @@
 {% extends "base.html" %}{% block title %}Web 記録{% endblock %}{% block body %}<div class="head"><h1>Web 記録</h1><a class="button secondary" href="/web/settings">プロキシの設定</a></div>
 <p>{% if p.proxy_mode == "off" %}プロキシは無効です。Web 通信は記録していません。{% elif p.proxy_mode == "log" %}全員の Web 通信をプロキシに通し、接続先のサイトを記録しています。{% else %}全員の Web 通信をプロキシに通し、HTTPS も復号して URL を記録しています。{% endif %}この画面を見たことは、監査ログに残ります。</p>
-<form class="filter"><input name="user" placeholder="ユーザー名" aria-label="ユーザー名" value="{{ args.user }}"><input name="text" placeholder="URL の一部か IP" aria-label="検索語" value="{{ args.text }}"><input type="date" name="from" aria-label="開始日" value="{{ args.from }}"><input type="date" name="to" aria-label="終了日" value="{{ args.to }}">
+<form class="filter"><input name="user" placeholder="ユーザー名" aria-label="ユーザー名" value="{{ args.user }}"><input name="device" placeholder="端末名" aria-label="端末名" value="{{ args.device }}"><input name="text" placeholder="URL の一部か IP" aria-label="検索語" value="{{ args.text }}"><input type="date" name="from" aria-label="開始日" value="{{ args.from }}"><input type="date" name="to" aria-label="終了日" value="{{ args.to }}">
 <button>絞り込む</button><button class="secondary" name="format" value="csv">CSV で保存</button></form>
 {% if rows %}<h2>よく使われたサイト</h2><div class="scroll"><table><thead><tr><th>サイト<th>回数<th>受信量<th>最終</tr></thead><tbody>
 {% for t in top %}<tr><td>{{ t.host }}<td class="num">{{ t.n }}<td class="num">{{ t.bytes|size }}<td class="num">{{ t.last|dt }}</tr>{% endfor %}</tbody></table></div>
-<h2>記録</h2><div class="scroll"><table><thead><tr><th>日時<th>ユーザー<th>VPN の IP<th>接続先<th>結果<th>受信<th>送信</tr></thead><tbody>
-{% for r in rows %}<tr><td class="num">{{ r.ts|dt }}<td>{{ r.user }}<td class="num">{{ r.ip }}<td class="wrap">{{ r.method if r.method != "CONNECT" }} {{ r.url }}<td class="num">{% if "DENIED" in r.action %}<span class="tag bad">遮断</span>{% else %}{{ r.status or "–" }}{% endif %}<td class="num">{{ r.bytes|size }}<td class="num">{{ r.up|size }}</tr>{% endfor %}</tbody></table></div>
+<h2>記録</h2><div class="scroll"><table><thead><tr><th>日時<th>ユーザー<th>端末<th>VPN の IP<th>接続先<th>結果<th>受信<th>送信</tr></thead><tbody>
+{% for r in rows %}<tr><td class="num">{{ r.ts|dt }}<td>{{ r.user }}<td>{{ r.device }}<td class="num">{{ r.ip }}<td class="wrap">{{ r.method if r.method != "CONNECT" }} {{ r.url }}<td class="num">{% if "DENIED" in r.action %}<span class="tag bad">遮断</span>{% else %}{{ r.status or "–" }}{% endif %}<td class="num">{{ r.bytes|size }}<td class="num">{{ r.up|size }}</tr>{% endfor %}</tbody></table></div>
 {% if rows|length == 200 %}<p><a href="{{ url_for('web', before=rows[-1].id, **args) }}">さらに古い記録</a></p>{% endif %}
 {% else %}<p class="empty">条件に合う記録はありません。</p>{% endif %}{% endblock %}

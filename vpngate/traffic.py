@@ -54,15 +54,18 @@ def _attrs(data):
 
 
 def packets(data):
-    """netlink の受信データから、記録対象のパケットを順に返す。"""
+    """netlink の受信データから、記録対象の (パケット, mark) を順に返す。"""
     while len(data) >= 16:
         size, kind = struct.unpack("=IH", data[:6])
         if size < 16:
             return
         if kind == 4 << 8:              # NFNL_SUBSYS_ULOG / NFULNL_MSG_PACKET
+            mark = 0
             for attr, value in _attrs(data[20:size]):
-                if attr == 9:           # NFULA_PAYLOAD
-                    yield value
+                if attr == 2 and len(value) == 4:       # NFULA_MARK (PAYLOAD より先に届く)
+                    mark = struct.unpack("!I", value)[0]
+                elif attr == 9:         # NFULA_PAYLOAD
+                    yield value, mark
         elif kind == 2:                 # NLMSG_ERROR
             code = -struct.unpack("=i", data[16:20])[0]
             if code:
@@ -104,16 +107,22 @@ def receive(group, snaplen, handle, lose=lambda: None):
                             raise
                         lose()
                         continue
-                    for packet in packets(data):
-                        handle(packet)
+                    for packet, mark in packets(data):
+                        handle(packet, mark)
         except Exception:
             log.exception("NFLOG の受信エラー")
             lose()
         time.sleep(2)
 
 
+def add_device(db, table):
+    """以前の版の DB に、端末名の列を足す。"""
+    if "device" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
+        db.execute(f"ALTER TABLE {table} ADD COLUMN device TEXT NOT NULL DEFAULT ''")
+
+
 class TrafficLog:
-    def __init__(self, path, user_of, clock=time.time):
+    def __init__(self, path, who, clock=time.time):
         if path != ":memory:":
             os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -121,11 +130,13 @@ class TrafficLog:
         self.db.executescript("""
             PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS traffic(id INTEGER PRIMARY KEY, ts REAL NOT NULL, user TEXT NOT NULL,
-              ip TEXT NOT NULL, dst TEXT NOT NULL, proto TEXT NOT NULL, port INTEGER, count INTEGER NOT NULL);
+              ip TEXT NOT NULL, dst TEXT NOT NULL, proto TEXT NOT NULL, port INTEGER, count INTEGER NOT NULL,
+              device TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS traffic_ts ON traffic(ts);
             CREATE INDEX IF NOT EXISTS traffic_user ON traffic(user, ts);
             CREATE INDEX IF NOT EXISTS traffic_dst ON traffic(dst, ts);""")
-        self.lock, self.user_of, self.clock, self.buffer, self.lost = threading.Lock(), user_of, clock, {}, 0
+        add_device(self.db, "traffic")
+        self.lock, self.who, self.clock, self.buffer, self.lost = threading.Lock(), who, clock, {}, 0
         self.recent = {}        # 直近 1 分に書いた行: 宛先など -> (id, 時刻)
         # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
         self.reader, self.read_lock = self.db, self.lock
@@ -134,14 +145,14 @@ class TrafficLog:
             self.reader.row_factory = sqlite3.Row
             self.reader.execute("PRAGMA query_only=ON")
 
-    def add(self, packet):
+    def add(self, packet, _mark=0):
         flow = parse_packet(packet)
         if flow:
             self.add_flow(self.clock(), *flow)
 
     def add_flow(self, ts, ip, dst, proto, port):
         with self.lock:                 # 数秒以内の同じ宛先への通信は 1 行にまとめ、回数を数える
-            self.buffer.setdefault((self.user_of(ip), ip, dst, proto, port), [ts, 0])[1] += 1
+            self.buffer.setdefault((*self.who(ip), ip, dst, proto, port), [ts, 0])[1] += 1
 
     def flush(self):
         """数秒ごとに書く。同じ宛先への通信は 1 分間は同じ行に足し、行数を抑える。"""
@@ -157,22 +168,29 @@ class TrafficLog:
                     self.db.execute("UPDATE traffic SET count=count+? WHERE id=?", (count, self.recent[key][0]))
                 else:
                     self.recent[key] = (self.db.execute(
-                        "INSERT INTO traffic(ts,user,ip,dst,proto,port,count) VALUES(?,?,?,?,?,?,?)",
+                        "INSERT INTO traffic(ts,user,device,ip,dst,proto,port,count) VALUES(?,?,?,?,?,?,?,?)",
                         (ts, *key, count)).lastrowid, ts)
             self.db.execute("COMMIT")
+
+    def rename(self, user, ip, since, device):
+        """端末名は接続の数秒後に確定することがある。それまでに書いた分を直す。"""
+        self.flush()
+        with self.lock:
+            self.db.execute("UPDATE traffic SET device=? WHERE user=? AND ts>=? AND ip=?", (device, user, since, ip))
+            self.recent = {}
 
     def prune(self, days):
         with self.lock:
             self.db.execute("DELETE FROM traffic WHERE ts<?", (self.clock() - days * 86400,))
 
-    def search(self, user="", text="", proto="", port=None, since=None, until=None, before=None, limit=200):
+    def search(self, user="", text="", device="", proto="", port=None, since=None, until=None, before=None, limit=200):
         self.flush()
         with self.read_lock:
             rows = self.reader.execute(
-                "SELECT * FROM traffic WHERE id<? AND ts>=? AND ts<? AND (?='' OR user=?) AND (?='' OR dst=? OR ip=?) "
+                "SELECT * FROM traffic WHERE id<? AND ts>=? AND ts<? AND (?='' OR user=?) AND (?='' OR dst=? OR ip=?) AND (?='' OR device=?) "
                 "AND (?='' OR proto=?) AND (? IS NULL OR port=?) ORDER BY id DESC LIMIT ?",
                 (int(before) if before else 1 << 62, float(since or 0), float(until or 1e12), user, user,
-                 text, text, text, proto, proto, port, port, min(int(limit), 20000))).fetchall()
+                 text, text, text, device, device, proto, proto, port, port, min(int(limit), 20000))).fetchall()
         return [dict(r) | {"service": SERVICES.get((r["proto"], r["port"]), "")} for r in rows]
 
     def lose(self):

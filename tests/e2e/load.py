@@ -151,7 +151,7 @@ sh("systemctl kill -s KILL vpngate-core", 20); time.sleep(12)
 free = each(lambda n: curl(n, "http://192.168.50.10/", "--retry 3 --retry-all-errors"), workers=20)
 ok("core が落ちても全員の通信が続く", all("LAN-OK" in x for x in free.values()), [n for n, x in free.items() if "LAN-OK" not in x])
 login(); time.sleep(8)
-rows = {x.split(",")[1]: int(x.strip().split(",")[3]) for x in ui("/usage?format=csv").splitlines() if ",v" in x}
+rows = {x.split(",")[1]: int(x.strip().split(",")[4]) for x in ui("/usage?format=csv").splitlines() if ",v" in x}
 # 再送も通信量に入るので、ファイルの大きさではなく、端末側のカーネルが数えた受信量と比べる
 real = {n: int(sh(f"ip netns exec {n} grep ppp /proc/net/dev").split()[1]) for n in big}
 ok("通信量の集計が端末側の値と合う (誤差 3% 以内)", all(real[n] > 5_000_000 and abs(rows.get(n, 0) / real[n] - 1) < .03 for n in big), (rows, real))

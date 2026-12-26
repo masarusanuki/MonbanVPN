@@ -7,8 +7,8 @@
 <label for="email">メールアドレス</label><input id="email" type="email" name="email" value="{{ user.email if user }}" required>
 <label class="check"><input type="checkbox" name="mfa"{% if not user or user.mfa %} checked{% endif %}> 接続時にメールの確認コードを求める</label>
 <label class="check"><input type="checkbox" name="enabled"{% if not user or user.enabled %} checked{% endif %}> このユーザーの接続を許可する</label>
-<label for="sip">固定 IP</label><input id="sip" name="static_ip" value="{{ user.static_ip or '' if user }}"><p class="hint">空欄なら接続のたびに自動で割り当てます。LAN の DHCP サーバーから取得する設定では、ここは使われません。代わりに DHCP サーバー側で{% if user and user.dhcp_mac %} MAC アドレス {{ user.dhcp_mac }} に{% endif %}予約してください。</p>
-<label for="ms">同時接続数</label><input id="ms" type="number" name="max_sessions" min="1" max="10" value="{{ user.max_sessions if user else 1 }}"><p class="hint">上限を超えると、古い接続を切断します。</p>
+<label for="sip">固定 IP</label><input id="sip" name="static_ip" value="{{ user.static_ip or '' if user }}"><p class="hint">空欄なら接続のたびに自動で割り当てます。複数の端末を使う場合は、最初の 1 台がこの IP を使い、残りは自動で割り当てます。LAN の DHCP サーバーから取得する設定では、ここは使われません。代わりに DHCP サーバー側で{% if user and user.dhcp_mac %} MAC アドレス {{ user.dhcp_mac }} に{% endif %}予約してください。</p>
+<label for="ms">同時に使える端末の数</label><input id="ms" type="number" name="max_sessions" min="1" max="10" value="{{ user.max_sessions if user else 5 }}"><p class="hint">1〜10 台。同じユーザー名とパスワードで、同時に接続できます。上限を超えると、古い接続を切断します。確認コードは端末ごとに必要です。</p>
 <label for="note">メモ</label><input id="note" name="note" maxlength="200" value="{{ user.note if user }}">
 {% if new %}<label for="nt">本人への通知メール</label><select id="nt" name="notify">{% for v,t in [("none","通知しない"),("info","接続先とユーザー名を送る"),("password","パスワードも含めて送る")] %}<option value="{{ v }}"{% if v == notify %} selected{% endif %}>{{ t }}</option>{% endfor %}</select><p class="hint">共通フレーズは、どの場合もメールに書きません。確認コードも同じアドレスに届くため、パスワードは電話など別の手段で伝えるほうが安全です。</p>{% endif %}
 <button>{{ "追加" if new else "保存" }}</button></form>
