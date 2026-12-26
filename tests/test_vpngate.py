@@ -1,0 +1,831 @@
+"""単体テスト: python3 -m unittest discover -s tests"""
+import dataclasses
+import ipaddress
+import json
+import logging
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from vpngate import admin, audit, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius  # noqa: E402,E501
+from vpngate.engine import UserError  # noqa: E402
+
+logging.disable(logging.CRITICAL)
+
+PW = "Correct-Horse-9"
+ADMIN_PW = "Admin-Battery-77"
+
+
+class FakeFW:
+    net = None
+
+    def __init__(self):
+        self.sessions, self.auth, self.applied = set(), set(), 0
+
+    def apply(self, authorized=(), sessions=()):
+        self.auth, self.sessions, self.applied = set(authorized), set(sessions), self.applied + 1
+
+    def present(self):
+        return True
+
+    def add_session(self, i, ip):
+        self.sessions.add((i, ip))
+
+    def authorize(self, i, ip):
+        self.auth.add((i, ip))
+
+    def remove(self, i, ip):
+        self.auth.discard((i, ip))
+        self.sessions.discard((i, ip))
+
+
+class FakeDhcp:
+    """MAC ごとに同じ IP を貸す DHCP サーバー。"""
+
+    def __init__(self):
+        self.leases, self.released, self.error = {}, [], None
+
+    def discover(self, mac):
+        if self.error:
+            raise self.error
+        return {"ip": "192.168.1.99"}
+
+    def acquire(self, mac):
+        self.discover(mac)
+        ip = self.leases.setdefault(mac.hex(), f"192.168.1.{100 + len(self.leases)}")
+        return {"ip": ip, "mac": mac.hex(), "server": "192.168.1.1", "server_mac": "00" * 6, "seconds": 600}
+
+    def renew(self, lease):
+        return self.acquire(bytes.fromhex(lease["mac"]))
+
+    def release(self, lease):
+        self.released.append(lease["ip"])
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = self.tmp.name
+        self.cfg = dataclasses.replace(
+            config.Config("eth0", 8443, (ipaddress.IPv4Network("192.168.1.0/24"),)),
+            run_dir=d, etc_dir=d, psk_file=d + "/psk.conf")
+        self.now, self.mails, self.killed, self.restarts = 1_800_000_000.0, [], [], []
+        self.fw, self.dhcp, self.services = FakeFW(), FakeDhcp(), []
+        os.mkdir(d + "/proxy")
+        self.db = db.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.e = engine.Engine(
+            self.cfg, self.db, crypto.Vault(b"k" * 32), self.fw, d + "/audit.jsonl",
+            send_mail=lambda conf, to, s, body: self.mails.append((to, body)),
+            clock=lambda: self.now, spawn=lambda f, *a: f(*a), kill=lambda r: self.killed.append(r["ifname"]),
+            alive=lambda *a: True, restart_l2tp=lambda: self.restarts.append(1),
+            peer=lambda ifname: ("203.0.113.5", 3) if ifname == "ppp4" else None,
+            probe=lambda remote, mark: {"hostname": "pc.example.jp", "ike_id": "10.0.0.11"},
+            interfaces=lambda: [{"ifname": "lan0", "address": "192.168.1.2/24"}],
+            dhcp_client=lambda *a: self.dhcp, proxy_service=lambda a: self.services.append(a))
+        self.e.cli_admin_set("boss", "boss@example.jp", ADMIN_PW)
+        self.e.create_user("boss", "", "alice", "alice@example.jp", password=PW)
+
+    def login(self, user="alice", pw=PW, remote="203.0.113.5"):
+        ac, pc = os.urandom(16), os.urandom(16)
+        plain = user.rpartition("\\")[2]
+        nt = crypto.mschapv2_nt_response(crypto.nt_hash(pw), pc, ac, plain)
+        return self.e.authenticate(user, ac, pc, nt, remote)
+
+    def up(self, user="alice", ifname="ppp0", pid=100, **kw):
+        ip = self.login(user, **kw)[1]
+        self.e.session_up(user, ifname, ip, pid, 7)
+        return ip
+
+    def code(self):
+        return next(ln.strip() for ln in self.mails[-1][1].splitlines() if ln.startswith("    "))
+
+    def kinds(self):
+        return [r["kind"] for r in self.db.execute("SELECT kind FROM events ORDER BY id")]
+
+
+class Crypto(unittest.TestCase):
+    def test_md4_rfc1320(self):
+        for text, want in ((b"", "31d6cfe0d16ae931b73c59d7e0c089c0"),
+                           (b"abc", "a448017aaf21d8525fc10ae87aa6729d"),
+                           (b"1234567890" * 8, "e33b4ddc9c38f2199c3e7b164fcc0536")):
+            self.assertEqual(crypto.md4(text).hex(), want)
+
+    def test_mschapv2_rfc2759(self):
+        ac = bytes.fromhex("5B5D7C7D7B3F2F3E3C2C602132262628")
+        pc = bytes.fromhex("21402324255E262A28295F2B3A337C7E")
+        nt = crypto.nt_hash("clientPass")
+        resp = crypto.mschapv2_nt_response(nt, pc, ac, "User")
+        self.assertEqual(resp.hex().upper(), "82309ECD8D708B5EA08FAA3981CD83544233114A3D85D6DF")
+        self.assertEqual(crypto.mschapv2_authenticator(nt, resp, pc, ac, "User"),
+                         "S=407A5589115FD0D6209F510FE9C04566932CDA56")
+
+    def test_vault_binds_context(self):
+        v = crypto.Vault(b"a" * 32)
+        blob = v.seal(b"x", "nt:alice")
+        self.assertEqual(v.open(blob, "nt:alice"), b"x")
+        with self.assertRaises(ValueError):
+            v.open(blob, "nt:bob")
+
+    def test_vault_rejects_loose_permissions(self):
+        with tempfile.TemporaryDirectory() as d:
+            crypto.Vault.from_file(d + "/k")
+            os.chmod(d + "/k", 0o644)
+            with self.assertRaises(PermissionError):
+                crypto.Vault.from_file(d + "/k")
+
+    def test_password_check(self):
+        h = crypto.hash_password("x")
+        self.assertTrue(crypto.check_password(h, "x"))
+        self.assertFalse(crypto.check_password(h, "y"))
+        self.assertFalse(crypto.check_password(None, "x"))
+
+
+class Vpn(Base):
+    def test_auth(self):
+        self.assertTrue(self.login()[0].startswith("S="))
+        self.assertTrue(self.login("CORP\\Alice"))
+        self.assertIsNone(self.login(pw="wrong"))
+        self.assertIsNone(self.login("nobody"))
+
+    def test_lockout_per_source_and_expiry(self):
+        for _ in range(5):
+            self.assertIsNone(self.login(pw="bad"))
+        self.assertIsNone(self.login())
+        self.assertIsNotNone(self.login(remote="198.51.100.9"), "別の接続元の本人は巻き込まない")
+        self.now += 16 * 60
+        self.assertIsNotNone(self.login())
+
+    def test_lockout_distributed(self):
+        for i in range(25):
+            self.login(pw="bad", remote=f"198.51.100.{i}")
+        self.assertIsNone(self.login(remote="192.0.2.77"))
+        self.e.unlock_user("boss", "", "alice")
+        self.assertIsNotNone(self.login(remote="192.0.2.77"))
+
+    def test_mfa_flow(self):
+        ip = self.up()
+        self.assertEqual(self.fw.sessions, {("ppp0", ip)})
+        self.assertEqual(self.fw.auth, set(), "コード入力前は通信不可")
+        self.assertEqual(self.e.portal_status(ip)["email"], "al***@example.jp")
+        with self.assertRaises(UserError):
+            self.e.portal_verify(ip, "WRONG")
+        self.assertEqual(self.fw.auth, set())
+        self.e.portal_verify(ip, self.code().lower().replace("-", " "))
+        self.assertEqual(self.fw.auth, {("ppp0", ip)})
+        self.assertEqual(self.e.portal_status(ip)["state"], "authorized")
+
+    def test_code_is_bound_to_session(self):
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW)
+        self.up()
+        alice = self.code()
+        ip = self.up("bob", "ppp1", 101)
+        with self.assertRaises(UserError):
+            self.e.portal_verify(ip, alice)
+
+    def test_code_expiry_and_attempts(self):
+        ip = self.up()
+        self.now += 301
+        with self.assertRaisesRegex(UserError, "有効期限"):
+            self.e.portal_verify(ip, self.code())
+        self.e.portal_resend(ip)
+        for _ in range(5):
+            with self.assertRaises(UserError):
+                self.e.portal_verify(ip, "AAAA")
+        self.assertEqual(self.killed, ["ppp0"])
+        self.assertEqual(self.fw.sessions, set())
+        self.assertIsNone(self.login(), "再接続しても試行回数は回復しない")
+
+    def test_resend_does_not_reset_attempts(self):
+        ip = self.up()
+        for _ in range(4):
+            with self.assertRaises(UserError):
+                self.e.portal_verify(ip, "AAAA")
+        with self.assertRaisesRegex(UserError, "60 秒"):
+            self.e.portal_resend(ip)
+        self.now += 61
+        self.e.portal_resend(ip)
+        with self.assertRaisesRegex(UserError, "切断"):
+            self.e.portal_verify(ip, "AAAA")
+
+    def test_mail_flood_limit(self):
+        for i in range(14):
+            self.up(ifname="ppp0", pid=100 + i)
+        self.assertEqual(len(self.mails), 10)
+
+    def test_mail_failure_stays_blocked(self):
+        def broken(*a):
+            raise OSError("smtp down")
+        self.e.send_mail = broken
+        ip = self.up()
+        self.assertEqual(self.e.portal_status(ip)["mail"], "failed")
+        self.assertEqual(self.fw.auth, set())
+
+    def test_no_mfa_user(self):
+        self.e.update_user("boss", "", "alice", "alice@example.jp", False, True, 1)
+        self.assertIn(("ppp0", self.up()), self.fw.auth)
+        self.assertEqual(self.mails, [])
+
+    def test_enabling_mfa_drops_sessions(self):
+        self.e.update_user("boss", "", "alice", "alice@example.jp", False, True, 1)
+        self.up()
+        self.e.update_user("boss", "", "alice", "alice@example.jp", True, True, 1)
+        self.assertEqual((self.fw.auth, self.killed), (set(), ["ppp0"]))
+
+    def test_disabled_and_deleted(self):
+        self.up()
+        self.e.update_user("boss", "", "alice", "alice@example.jp", True, False, 1)
+        self.assertEqual(self.killed, ["ppp0"])
+        self.assertIsNone(self.login())
+        self.e.delete_user("boss", "", "alice")
+        self.assertIsNone(self.login())
+
+    def test_unreserved_address_is_rejected(self):
+        self.e.session_up("alice", "ppp0", "10.99.0.50", 1, 7)
+        self.assertEqual((self.killed, self.fw.sessions), (["ppp0"], set()))
+        with self.assertRaises(UserError):
+            self.e.session_up("alice", "eth0", "10.99.0.50", 1, 7)
+
+    def test_timeouts(self):
+        self.up()
+        self.now += 601
+        self.e.tick()
+        self.assertEqual(self.killed, ["ppp0"])
+        self.now += 1000
+        ip = self.up()
+        self.e.portal_verify(ip, self.code())
+        self.now += 12 * 3600 + 1
+        self.e.tick()
+        self.assertEqual(self.fw.auth, set())
+
+    def test_restore_keeps_only_authorized(self):
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW, mfa=False)
+        self.up()
+        ip = self.up("bob", "ppp1", 101)
+        self.e.restore()
+        self.assertEqual(self.fw.sessions, {("ppp1", ip)})
+        self.assertIn("ppp0", self.killed)
+
+    def test_max_sessions(self):
+        self.up(ifname="ppp0")
+        self.up(ifname="ppp1", pid=101)
+        self.assertEqual(self.killed, ["ppp0"])
+
+
+class Addresses(Base):
+    def test_dynamic_allocation(self):
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW)
+        a, b = self.login()[1], self.login("bob")[1]
+        self.assertEqual((a, b), ("10.99.0.10", "10.99.0.11"))
+
+    def test_static_ip_is_reserved(self):
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW, static_ip="10.99.0.10")
+        self.assertEqual(self.login()[1], "10.99.0.11")
+        self.assertEqual(self.login("bob")[1], "10.99.0.10")
+        for bad in ("10.99.0.1", "10.99.0.255", "192.168.1.5", "x"):
+            with self.assertRaises(UserError):
+                self.e.create_user("boss", "", "eve", "e@example.jp", password=PW, static_ip=bad)
+        with self.assertRaisesRegex(UserError, "他のユーザー"):
+            self.e.create_user("boss", "", "eve", "e@example.jp", password=PW, static_ip="10.99.0.10")
+
+    def test_exhaustion(self):
+        self.e.save_network("boss", "", {"range_start": "10.99.0.10", "range_end": "10.99.0.10"}, ADMIN_PW)
+        self.assertIsNotNone(self.login())
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW)
+        self.assertIsNone(self.login("bob"))
+
+    def test_change_pool(self):
+        self.up()
+        new = {"pool": "10.50.0.0/24", "gateway_ip": "10.50.0.1", "range_start": "10.50.0.2",
+               "range_end": "10.50.0.9", "dns1": "192.168.1.53"}
+        self.assertTrue(self.e.save_network("boss", "", new, ADMIN_PW)["disconnected"])
+        self.assertEqual((self.killed, self.restarts), (["ppp0"], [1]))
+        self.assertEqual(self.login()[1], "10.50.0.2")
+        with open(self.tmp.name + "/l2tp/ppp-options") as f:
+            self.assertIn("ms-dns 192.168.1.53\n", f.read())
+        with open(self.tmp.name + "/l2tp/xl2tpd.conf") as f:
+            self.assertIn("local ip = 10.50.0.1\n", f.read())
+
+    def test_rejects_bad_values(self):
+        for bad in ({"pool": "192.168.1.0/24", "gateway_ip": "192.168.1.1", "range_start": "192.168.1.2",
+                     "range_end": "192.168.1.9"},
+                    {"pool": "8.8.8.0/24"}, {"range_end": "10.98.0.1"}, {"gateway_ip": "10.99.0.0"},
+                    {"dns1": "1.1.1.1\nplugin evil.so"}, {"allowed_networks": "0.0.0.0/0; flush ruleset"},
+                    {"allowed_networks": ""}, {"server_address": "a b"}, {"mtu": 1500}, {"mtu": "x"}, {"evil": 1}):
+            with self.subTest(bad), self.assertRaises(UserError):
+                self.e.save_network("boss", "", bad, ADMIN_PW)
+        with self.assertRaisesRegex(UserError, "管理者パスワード"):
+            self.e.save_network("boss", "", {}, "wrong")
+
+
+class DhcpMode(Base):
+    def setUp(self):
+        super().setUp()
+        self.e.save_network("boss", "", {"address_mode": "dhcp", "lan_iface": "lan0"}, ADMIN_PW)
+
+    def test_lease_lifecycle(self):
+        ip = self.up()
+        self.assertEqual(ip, "192.168.1.100")
+        self.e.portal_verify(ip, self.code())
+        self.now += 301
+        self.e.tick()
+        lease = json.loads(self.db.execute("SELECT lease FROM sessions").fetchone()[0])
+        self.assertEqual(lease["expires"], self.now + 600, "期限の半分で更新")
+        self.e.session_down("ppp0", 100)
+        self.assertEqual(self.dhcp.released, [ip])
+        self.assertEqual(self.up(), ip, "同じユーザーは同じ IP")
+
+    def test_reconnect_keeps_address(self):
+        ip = self.up(ifname="ppp0")
+        self.assertEqual(self.up(ifname="ppp1", pid=101), ip)
+        self.assertEqual((self.dhcp.released, self.killed), ([], ["ppp0"]), "引き継ぐ IP は返却しない")
+
+    def test_multiple_sessions_get_distinct_addresses(self):
+        self.e.update_user("boss", "", "alice", "alice@example.jp", True, True, 2)
+        self.assertEqual({self.up(ifname="ppp0"), self.up(ifname="ppp1", pid=101)},
+                         {"192.168.1.100", "192.168.1.101"})
+
+    def test_server_down(self):
+        self.up()
+        self.dhcp.error = dhcp.DhcpError("no answer")
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW)
+        self.assertIsNone(self.login("bob"))
+        self.now += 301
+        self.e.tick()
+        self.assertEqual(self.killed, [], "期限内は接続を保つ")
+        self.now += 300
+        self.e.tick()
+        self.assertEqual(self.killed, ["ppp0"])
+        self.e.save_network("boss", "", {"address_mode": "local"}, ADMIN_PW)
+        with self.assertRaisesRegex(UserError, "DHCP を確認できません"):
+            self.e.save_network("boss", "", {"address_mode": "dhcp"}, ADMIN_PW)
+
+    def test_nak_drops(self):
+        self.up()
+        self.dhcp.error = dhcp.Refused("nak")
+        self.now += 301
+        self.e.tick()
+        self.assertEqual(self.killed, ["ppp0"])
+
+    def test_unused_reservation_is_released(self):
+        self.login()
+        self.now += 91
+        self.e.tick()
+        self.assertEqual(self.dhcp.released, ["192.168.1.100"])
+
+    def test_packets(self):
+        mac = dhcp.identity("alice")
+        frame = dhcp.build(dhcp.DISCOVER, 7, mac, b"\x00" * 6)
+        self.assertEqual(dhcp._checksum(frame[14:34]), 0)
+        self.assertIsNone(dhcp.parse(frame), "要求は応答として扱わない")
+        reply = bytearray(frame)
+        reply[34:38], reply[42] = struct.pack("!2H", 67, 68), 2
+        got = dhcp.parse(bytes(reply))
+        self.assertEqual((got["xid"], got["mac"], got["kind"]), (7, mac, 1))
+        for i in range(len(reply)):
+            dhcp.parse(bytes(reply[:i]))
+            dhcp.parse(bytes(reply[:i]) + b"\xff" + bytes(reply[i + 1:]))
+        client = dhcp.Client("lan0", ipaddress.IPv4Network("192.168.1.0/24"), "192.168.1.2")
+        for bad in ("8.8.8.8", "192.168.1.2", "192.168.1.255"):
+            with self.assertRaises(dhcp.DhcpError):
+                client._check(bad)
+
+
+class Proxy(Base):
+    def enable(self, mode="log", **kw):
+        with unittest.mock.patch("shutil.chown"):
+            self.e.save_proxy("boss", "", {"proxy_mode": mode} | kw, ADMIN_PW)
+
+    def test_consent_is_required(self):
+        self.enable()
+        ip = self.up()
+        self.assertIn("管理者が記録", self.e.portal_status(ip)["web"]["notice"])
+        with self.assertRaisesRegex(UserError, "同意"):
+            self.e.portal_verify(ip, self.code())
+        self.assertEqual(self.fw.auth, set())
+        self.e.portal_verify(ip, self.code(), consent=True)
+        self.assertIn("proxy.consent", self.kinds())
+        ip = self.up(ifname="ppp1", pid=101)
+        self.assertFalse(self.e.portal_status(ip)["need_consent"], "同意は一度でよい")
+
+    def test_no_mfa_user_still_sees_notice(self):
+        self.enable()
+        self.e.update_user("boss", "", "alice", "alice@example.jp", False, True, 1)
+        ip = self.up()
+        self.assertEqual((self.fw.auth, self.mails), (set(), []))
+        self.e.portal_verify(ip, "", consent=True)
+        self.assertEqual(self.fw.auth, {("ppp0", ip)})
+        self.assertIn(("ppp1", self.up(ifname="ppp1", pid=101)), self.fw.auth)
+        self.enable("inspect")
+        self.assertEqual(self.fw.auth, set(), "モードを変えたら改めて確認")
+
+    def test_config(self):
+        self.enable("inspect", proxy_block="bad.example .bad.example www.bad.example")
+        with open(self.tmp.name + "/proxy/squid.conf") as f:
+            text = f.read()
+        self.assertIn("ssl_bump bump step2", text)
+        with open(self.tmp.name + "/proxy/block") as f:
+            self.assertEqual(f.read(), ".bad.example\n")
+        self.assertNotIn("PRIVATE", proxy.ca_certificate(self.cfg))
+        self.assertEqual(os.stat(self.tmp.name + "/proxy/ca.pem").st_mode & 0o777, 0o640)
+        for bad in ({"proxy_block": "x\nhttp_access allow all"}, {"proxy_mode": "x"}, {"proxy_notice": ""},
+                    {"proxy_bypass": "abc"}):
+            with self.subTest(bad), self.assertRaises(UserError):
+                self.enable(**{"mode": "log"} | {k[6:] if k == "proxy_mode" else k: v for k, v in bad.items()})
+
+    def test_weblog(self):
+        ip = self.up()
+
+        def add(**kw):
+            self.e.weblog.add(json.dumps({"ts": self.now, "ip": ip, "method": "GET", "url": "https://a.example/p?token=x",
+                                          "sni": "a.example", "status": 200, "bytes": 10, "up": 1, "ms": 1,
+                                          "type": "-", "action": "NONE", "bump": "-"} | kw))
+        add()
+        add(method="CONNECT", url="192.0.2.1:443", sni="b.example", bump="splice")
+        self.e.weblog.add("broken")
+        out = self.e.web_log("boss", "", user="alice")
+        self.assertEqual([r["url"] for r in out["rows"]], ["https://b.example", "https://a.example/p"])
+        self.assertIn("web.viewed", self.kinds())
+        self.assertEqual(self.e.web_log("boss", "", text="broken")["rows"][0]["host"], "(解釈できない記録)")
+        self.now += 91 * 86400
+        self.e.tick()
+        self.assertEqual(self.e.web_log("boss", "")["rows"], [])
+
+
+class Audit(Base):
+    def test_chain_detects_tampering(self):
+        self.up()
+        self.assertTrue(self.e.audit.verify()["ok"])
+        for sql in ("UPDATE events SET actor='mallory' WHERE id=2", "DELETE FROM events WHERE id=2",
+                    "DELETE FROM events WHERE id=(SELECT max(id) FROM events)", "DELETE FROM events"):
+            with self.subTest(sql):
+                self.db.execute("SAVEPOINT s")
+                self.db.execute(sql)
+                self.assertFalse(self.e.audit.verify()["ok"])
+                self.db.execute("ROLLBACK TO s")
+                self.db.execute("RELEASE s")
+        self.assertTrue(self.e.audit.verify()["ok"])
+
+    def test_prune_keeps_chain_valid(self):
+        self.now += 401 * 86400
+        self.e.event("system.started")
+        self.e.tick()
+        self.assertTrue(self.e.audit.verify()["ok"])
+        self.assertIn("log.pruned", self.kinds())
+
+    def test_injection_and_file(self):
+        self.login("x\nfake", pw="bad")
+        with open(self.tmp.name + "/audit.jsonl") as f:
+            lines = [json.loads(x) for x in f]
+        self.assertEqual(len(lines), len(self.kinds()))
+        self.assertEqual(lines[-1]["actor"], "x?fake")
+        self.assertEqual(os.stat(self.tmp.name + "/audit.jsonl").st_mode & 0o777, 0o600)
+
+    def test_no_secrets_in_log(self):
+        ip = self.up()
+        self.e.portal_verify(ip, self.code())
+        self.e.save_settings("boss", "", {"smtp_password": "SmtpSecret-1"}, ADMIN_PW)
+        with open(self.tmp.name + "/audit.jsonl") as f:
+            text = f.read()
+        for secret in (PW, ADMIN_PW, "SmtpSecret-1", self.code()):
+            self.assertNotIn(secret, text)
+
+    def test_history(self):
+        ip = self.up()
+        self.now += 60
+        self.e.session_down("ppp0", 100, 1234, 5678)
+        row = self.e.list_history("boss", "")[0]
+        self.assertEqual((row["ip"], row["reason"], row["bytes_in"], row["bytes_out"]),
+                         (ip, "closed", 1234, 5678))
+
+    def test_origin(self):
+        ip = self.up()
+        self.e.portal_verify(ip, self.code(), "Mozilla/5.0 (Windows NT 10.0) Chrome/140 Safari/5 Edg/140")
+        info = json.loads(self.e.list_history("", "")[0]["origin"])
+        self.assertEqual((info["hostname"], info["ike_id"], info["device"]),
+                         ("pc.example.jp", "10.0.0.11", "Windows / Edge"))
+        raw = ("list-sa event {vpngate {uniqueid=%d version=1 state=ESTABLISHED local-host=203.0.113.1 "
+               "remote-host=203.0.113.2 remote-port=4500 remote-id=10.0.0.1%d nat-remote=yes encr-alg=AES_CBC "
+               "encr-keysize=256 dh-group=ECP_384 child-sas {l2tp-1 {name=l2tp encr-alg=AES_CBC encr-keysize=128 "
+               "integ-alg=HMAC_SHA1_96}}}}\n")
+        got = origin.parse_sas(raw % (1, 1) + raw % (2, 2), "203.0.113.2")
+        self.assertEqual((got["ike_id"], got["nat"], got["same_address_connections"]), ("10.0.0.12", True, 2))
+        self.assertEqual((got["ike"], got["esp"]), ("AES_CBC/256/ECP_384", "AES_CBC/128/HMAC_SHA1_96"))
+        self.assertEqual(origin.parse_sas(raw % (1, 1), "198.51.100.1"), {})
+        marked = "".join((raw % (i, i)).replace("name=l2tp", f"name=l2tp mark-in=0000000{i}") for i in (1, 2))
+        self.assertEqual(origin.parse_sas(marked, "203.0.113.2", 1)["ike_id"], "10.0.0.11")
+        proc = ("TUNNEL 'tunl 45288', Y 3\n  SESSION 'sess 45288/36683' CB007101/1701 B0E8/8F4B\n   interface ppp1\n"
+                "  SESSION 'sess 7/8' CB007101/1701 B0E8/8F4B\n   interface ppp10\n")
+        self.assertEqual([origin.find_tunnel(proc, i) for i in ("ppp1", "ppp10", "ppp2")], [45288, 7, None])
+        ct = ("ipv4 2 udp 17 66 src=203.0.113.2 dst=203.0.113.1 sport=1701 dport=1701 zone-orig=6011 "
+              "src=203.0.113.1 dst=203.0.113.2 sport=1701 dport=23799 [ASSURED] mark=2 use=2\n")
+        self.assertEqual((origin.find_mark(ct, "203.0.113.2", 23799), origin.find_mark(ct, "203.0.113.2", 1701)),
+                         (2, None))
+
+    def test_syslog_format(self):
+        line = audit.Forwarder.format({"ts": 0, "severity": "warning", "kind": "vpn.locked"})
+        self.assertTrue(line.startswith(b"<108>1 1970-01-01T00:00:00Z "))
+
+
+class AdminLogin(Base):
+    R = "192.168.1.10"
+
+    def full(self):
+        t = self.e.admin_login("boss", ADMIN_PW, self.R)["token"]
+        return t, self.e.admin_verify(t, self.code(), self.R)["token"]
+
+    def test_two_steps(self):
+        t, t2 = self.full()
+        self.assertNotEqual(t, t2)
+        self.assertIsNone(self.e.admin_session(t, self.R))
+        self.assertTrue(self.e.admin_session(t2, self.R)["complete"])
+        self.assertIsNone(self.e.admin_session(t2, "192.168.1.99"), "別の接続元では使えない")
+
+    def test_password_only_cannot_call_api(self):
+        t = self.e.admin_login("boss", ADMIN_PW, self.R)["token"]
+        api = core.admin_api(self.e)
+        with self.assertRaises(UserError):
+            api["list_users"](token=t, remote=self.R)
+        _, t2 = self.full()
+        self.assertEqual(api["list_users"](token=t2, remote=self.R)[0]["name"], "alice")
+        self.assertNotIn("nthash", api["list_users"](token=t2, remote=self.R)[0])
+        with self.assertRaises(UserError):
+            api["list_users"](token=t2, remote=self.R, actor="root")
+
+    def test_idle_timeout_and_lockout(self):
+        _, t = self.full()
+        self.now += 15 * 60 + 1
+        self.assertIsNone(self.e.admin_session(t, self.R))
+        for _ in range(5):
+            with self.assertRaises(UserError):
+                self.e.admin_login("boss", "bad", self.R)
+        with self.assertRaises(UserError):
+            self.e.admin_login("boss", ADMIN_PW, self.R)
+
+    def test_code_guess_limit(self):
+        t = self.e.admin_login("boss", ADMIN_PW, self.R)["token"]
+        for _ in range(5):
+            with self.assertRaises(UserError):
+                self.e.admin_verify(t, "AAAA", self.R)
+        with self.assertRaises(UserError):
+            self.e.admin_verify(t, self.code(), self.R)
+
+    def test_console_code_is_single_use(self):
+        code = self.e.cli_admin_code("boss")["code"]
+        t = self.e.admin_login("boss", ADMIN_PW, self.R)["token"]
+        self.e.admin_verify(t, code, self.R)
+        t = self.e.admin_login("boss", ADMIN_PW, self.R)["token"]
+        with self.assertRaises(UserError):
+            self.e.admin_verify(t, code, self.R)
+
+    def test_smtp_password_not_exfiltrated(self):
+        self.e.save_settings("boss", "", {"smtp_host": "a.example", "smtp_password": "s"}, ADMIN_PW)
+        self.assertIs(self.e.get_settings("boss", "")["smtp_password"], True)
+        with self.assertRaises(UserError):
+            self.e.save_settings("boss", "", {"smtp_host": "evil.example"}, ADMIN_PW)
+
+    def test_weak_passwords(self):
+        for bad in ("short", "aaaaaaaaaaaaaaaa", "xx-bobby-12345", "パスワードパスワードです"):
+            with self.subTest(bad), self.assertRaises(UserError):
+                self.e.create_user("boss", "", "bobby", "b@example.jp", password=bad)
+
+    def test_psk_file(self):
+        self.e.write_psk("A" * 10 + "bcdefghijk")
+        self.assertEqual(os.stat(self.cfg.psk_file).st_mode & 0o777, 0o600)
+        self.assertEqual(self.e.show_psk("boss", "", ADMIN_PW)["psk"], "A" * 10 + "bcdefghijk")
+        for bad in ("short", 'x" } include /etc/shadow {"aaaa', "a" * 30):
+            with self.assertRaises(UserError):
+                self.e.rotate_psk("boss", "", ADMIN_PW, bad)
+
+
+class Radius(Base):
+    SECRET = b"s" * 48
+
+    def request(self, resp_type=25, pw=PW, unit=4):
+        ac, pc = os.urandom(16), os.urandom(16)
+        nt = crypto.mschapv2_nt_response(crypto.nt_hash(pw), pc, ac, "alice")
+        body = b"\x01\x07alice" + struct.pack("!BBI", 5, 6, unit) + radius.vsa(11, ac) \
+            + radius.vsa(resp_type, b"\x05\x00" + pc + b"\x00" * 8 + nt)
+        return struct.pack("!BBH", 1, 9, 20 + len(body)) + os.urandom(16) + body
+
+    def test_accept_reject(self):
+        reply = radius.handle_auth(self.request(), self.SECRET, self.e)
+        code, ident, _, attrs, _ = radius.parse(reply)
+        self.assertEqual((code, ident, attrs[8]), (2, 9, bytes([10, 99, 0, 10])))
+        self.assertTrue(attrs[(311, 26)].startswith(b"\x05S="))
+        self.assertEqual(radius.handle_auth(self.request(pw="bad"), self.SECRET, self.e)[0], 3)
+        self.assertEqual(radius.handle_auth(self.request(resp_type=1), self.SECRET, self.e)[0], 3)
+
+    def test_origin_comes_from_kernel(self):
+        self.assertEqual(radius.handle_auth(self.request(unit=9), self.SECRET, self.e)[0], 3, "接続元不明は拒否")
+        radius.handle_auth(self.request(), self.SECRET, self.e)
+        self.e.session_up("alice", "ppp7", "10.99.0.10", 1, 7)
+        self.assertEqual(self.killed, ["ppp7"], "認証した IF と違えば拒否")
+        radius.handle_auth(self.request(), self.SECRET, self.e)
+        self.e.session_up("alice", "ppp4", "10.99.0.10", 1, 7)
+        self.assertEqual(self.e.list_sessions("", "")[0]["remote"], "203.0.113.5")
+
+    def test_malformed(self):
+        good = self.request()
+        for i in range(len(good)):
+            for data in (good[:i], good[:i] + b"\xff" + good[i + 1:]):
+                try:
+                    radius.handle_auth(data, self.SECRET, self.e)
+                except ValueError:
+                    pass
+
+
+class Dns(unittest.TestCase):
+    IP = bytes([10, 99, 0, 1])
+
+    def q(self, qtype=1):
+        return struct.pack("!6H", 7, 0x100, 1, 0, 0, 0) + b"\x07example\x03com\x00" + struct.pack("!2H", qtype, 1)
+
+    def test_answers(self):
+        r = captive_dns.answer(self.q(), self.IP)
+        self.assertEqual((r[:2], r[-4:], r[7]), (b"\x00\x07", self.IP, 1))
+        self.assertEqual(captive_dns.answer(self.q(28), self.IP)[7], 0)
+        for i in range(len(self.q())):
+            captive_dns.answer(self.q()[:i], self.IP)
+        self.assertIsNone(captive_dns.answer(r, self.IP), "応答には返事をしない")
+
+
+class Web(Base):
+    BASE = "https://vpn.local:8443"
+    ENV = {"REMOTE_ADDR": "192.168.1.10"}
+
+    def client(self):
+        api = core.admin_api(self.e)
+        return admin.create_app(lambda m, **k: api[m](**k), self.cfg.admin_networks).test_client()
+
+    def post(self, c, path, data=None, origin=None, csrf=True):
+        data = dict(data or {})
+        if csrf:
+            s = [s for s in self.e.admin_sessions.values()]
+            data["csrf"] = s[-1].csrf if s else ""
+        return c.post(path, base_url=self.BASE, data=data, environ_base=self.ENV,
+                      headers={"Origin": origin or self.BASE})
+
+    def get(self, c, path, **env):
+        return c.get(path, base_url=self.BASE, environ_base=self.ENV | env)
+
+    def signed_in(self):
+        c = self.client()
+        self.post(c, "/login", {"name": "boss", "password": ADMIN_PW}, csrf=False)
+        self.assertEqual(self.get(c, "/").headers["Location"], "/login", "パスワードだけでは入れない")
+        r = self.post(c, "/login/code", {"code": self.code()})
+        self.assertEqual(r.status_code, 303)
+        for flag in ("Secure", "HttpOnly", "SameSite=Strict"):
+            self.assertIn(flag, r.headers["Set-Cookie"])
+        return c
+
+    def test_pages(self):
+        c = self.signed_in()
+        self.up()
+        self.e.save_network("boss", "", {"server_address": "vpn.example.jp"}, ADMIN_PW)
+        for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/web/settings", "/network", "/settings", "/logs", "/history",
+                     "/clients", "/logs?kind=vpn.&level=warning&text=alice&from=2026-01-01&to=bad&before=x",
+                     "/logs?format=csv", "/history?format=csv", "/clients/windows", "/clients/mac-profile",
+                     "/clients/mac-script"):
+            r = self.get(c, path)
+            self.assertEqual(r.status_code, 200, path)
+            self.assertIn("default-src 'none'", r.headers["Content-Security-Policy"])
+        self.assertEqual(self.get(c, "/clients/nope").status_code, 404)
+        self.assertIn("改ざんは見つかりません",
+                      self.get(c, self.post(c, "/logs/verify").headers["Location"]).text)
+
+    def test_forms(self):
+        c = self.signed_in()
+        r = self.post(c, "/users/new", {"name": "carol", "email": "c@example.jp", "enabled": "on",
+                                        "max_sessions": "1", "note": "<script>x</script>"})
+        self.assertIn('class="secret"', r.text)
+        self.assertNotIn("<script>x", self.get(c, "/users").text)
+        user = next(u for u in self.e.list_users("", "") if u["name"] == "carol")
+        self.assertEqual((user["mfa"], user["enabled"]), (0, 1))
+        self.assertEqual(self.post(c, "/users/carol/delete", {"confirm": "x"}).status_code, 303)
+        self.assertEqual(len(self.e.list_users("", "")), 2)
+        self.post(c, "/users/carol/delete", {"confirm": "carol"})
+        self.assertEqual(len(self.e.list_users("", "")), 1)
+        r = self.post(c, "/network", {"pool": "bad", "password": ADMIN_PW})
+        self.assertEqual(r.status_code, 400)
+
+    def test_user_department_and_logs(self):
+        c = self.signed_in()
+        self.post(c, "/users/new", {"name": "carol", "email": "c@example.jp", "enabled": "on", "max_sessions": "1",
+                                    "department": "総務部", "password": PW})
+        ip = self.up("carol", "ppp3", 300)
+        self.up()
+        self.assertIn(ip, self.get(c, "/users/carol/logs").text)
+        self.assertIn("総務部", self.get(c, "/users?department=総務部").text)
+        self.assertNotIn("alice@", self.get(c, "/users?department=総務部").text)
+        for kind in ("events", "history"):
+            text = self.get(c, "/users/carol/logs?format=" + kind).text
+            self.assertIn("carol", text)
+            self.assertNotIn("alice", text)
+        self.assertIn("user.created", self.get(c, "/users/carol/logs?format=events").text)
+        self.assertIn("last_login", self.get(c, "/users?format=csv").text)
+        user = next(u for u in self.e.list_users("", "") if u["name"] == "carol")
+        self.assertEqual((user["last_login"], user["last_remote"]), (self.now, "203.0.113.5"))
+        self.assertEqual(self.get(c, "/users/nobody/logs").status_code, 404)
+
+    def test_guards(self):
+        c = self.client()
+        self.assertEqual(self.get(c, "/", REMOTE_ADDR="203.0.113.1").status_code, 403)
+        for path in ("/", "/users", "/logs", "/settings", "/network", "/history", "/clients"):
+            self.assertEqual(self.get(c, path).status_code, 302)
+        c = self.signed_in()
+        self.assertEqual(self.post(c, "/users/alice/unlock", origin="https://evil.example").status_code, 403)
+        self.assertEqual(self.post(c, "/users/alice/unlock", csrf=False).status_code, 403)
+
+    def test_core_down(self):
+        def dead(*a, **k):
+            raise ConnectionRefusedError
+        app = portal.create_app(dead)
+        self.assertEqual(app.test_client().get("/").status_code, 503)
+
+    def test_every_event_kind_has_label(self):
+        import re
+        root = os.path.dirname(engine.__file__)
+        src = "".join(open(os.path.join(root, f)).read() for f in ("engine.py", "audit.py"))
+        kinds = set(re.findall(r'(?:event|write)\("([a-z]+\.[a-z_]+)"', src))
+        self.assertGreater(len(kinds), 30)
+        self.assertEqual(kinds - set(admin.KIND_LABELS), set())
+
+    def test_csv_formula(self):
+        c = self.signed_in()
+        self.e.event("vpn.auth_failed", "=cmd()", "")
+        self.assertIn("'=cmd()", self.get(c, "/logs?format=csv").text)
+
+    def test_portal(self):
+        api = core.portal_api(self.e)
+        c = portal.create_app(lambda m, **k: api[m](**k)).test_client()
+        ip = self.up()
+        env, base = {"REMOTE_ADDR": ip}, "http://10.99.0.1"
+        r = c.get("/connecttest.txt", base_url="http://www.msftconnecttest.com", environ_base=env)
+        self.assertEqual((r.status_code, r.headers["Location"]), (302, base + "/"))
+        self.assertIn("al***@example.jp", c.get("/", base_url=base, environ_base=env).text)
+
+        def verify(code, origin=base, addr=ip):
+            return c.post("/verify", base_url=base, environ_base={"REMOTE_ADDR": addr},
+                          data={"code": code}, headers={"Origin": origin, "X-Forwarded-For": ip})
+        self.assertIn('http-equiv="refresh"', c.get("/", base_url=base, environ_base={"REMOTE_ADDR": "10.99.0.88"}).text)
+        self.assertEqual(verify(self.code(), "http://evil.example").status_code, 403)
+        self.assertEqual(verify(self.code(), addr="10.99.0.77").status_code, 400)
+        self.assertEqual(self.fw.auth, set())
+        self.assertEqual(verify(self.code()).status_code, 303)
+        self.assertEqual(self.fw.auth, {("ppp0", ip)})
+        self.assertIn("接続できました", c.get("/", base_url=base, environ_base=env).text)
+
+
+class Generated(Base):
+    def test_ruleset_text(self):
+        text = firewall.ruleset(self.cfg, network.parse({}), [("ppp0", "10.99.0.10")], [("ppp0", "10.99.0.10")])
+        self.assertIn('elements = { "ppp0" . 10.99.0.10 }', text)
+        self.assertNotIn("None", text)
+
+    @unittest.skipUnless(os.geteuid() == 0 and shutil.which("nft"), "root と nft が必要")
+    def test_ruleset_is_valid(self):
+        for raw in ({}, {"denied_networks": "10.0.0.0/8 192.168.9.0/24", "client_to_client": True,
+                         "log_connections": False},
+                    {"address_mode": "dhcp", "lan_iface": "lan0", "denied_networks": "10.0.0.0/8"}):
+            web = proxy.parse({"proxy_mode": "log", "proxy_bypass": "192.168.5.0/24"} if raw else {})
+            net = network.parse(raw, [{"ifname": "lan0", "address": "192.168.1.2/24"}])
+            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23)
+            r = subprocess.run(["nft", "-c", "-f", "-"], input=text, text=True, capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    @unittest.skipUnless(shutil.which("squid"), "squid が必要")
+    def test_squid_accepts_config(self):
+        cfg = dataclasses.replace(self.cfg, etc_dir=self.tmp.name)
+        net = network.parse({"denied_networks": "10.0.0.0/8"})
+        with unittest.mock.patch("shutil.chown"):
+            proxy.ensure_ca(cfg)
+        for mode in ("log", "inspect"):
+            proxy.write(proxy.parse({"proxy_mode": mode, "proxy_block": "bad.example"}), net, cfg)
+            r = subprocess.run(["squid", "-k", "parse", "-f", self.tmp.name + "/proxy/squid.conf"],
+                               capture_output=True, text=True)
+            bad = [ln for ln in r.stderr.splitlines() if "ERROR" in ln or "FATAL" in ln or "WARNING" in ln]
+            self.assertEqual((r.returncode, bad), (0, []), r.stderr[-1500:])
+
+    def test_client_files_have_no_psk(self):
+        info = {"server": "vpn.example.jp", "portal": "http://10.99.0.1/", "gateway": "10.99.0.1"}
+        import plistlib
+        info["ca"] = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"
+        plist = plistlib.loads(clients.build("mac-profile", info)[1])
+        self.assertEqual(plist["PayloadContent"][0]["PPP"]["CommRemoteAddress"], "vpn.example.jp")
+        for kind in ("windows", "mac-script"):
+            self.assertNotIn(b"@", clients.build(kind, info)[1].replace(b"@{", b"").replace(b'@"', b"")
+                             .replace(b'"@', b"").replace(b"[@Name", b"")
+                             .replace(b"@'", b"").replace(b"'@", b""))
+
+
+if __name__ == "__main__":
+    unittest.main()
