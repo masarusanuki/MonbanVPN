@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block title %}ユーザー{% endblock %}{% block body %}<div class="head"><h1>ユーザー</h1><a class="button" href="/users/new">ユーザーを追加</a></div>
+<form class="filter"><input name="text" placeholder="ユーザー名・メールなど" aria-label="検索語" value="{{ args.text }}"><select name="department" aria-label="所属"><option value="">全ての所属</option>{% for d in departments %}<option{% if d == args.department %} selected{% endif %}>{{ d }}</option>{% endfor %}</select>
+<button>絞り込む</button><button class="secondary" name="format" value="csv">CSV で保存</button></form>
+{% if users %}<div class="scroll"><table><thead><tr><th>ユーザー名<th>所属<th>メール<th>メール認証<th>状態<th>IP アドレス<th>最終ログイン<th>メモ<th></tr></thead><tbody>
+{% for u in users %}<tr><td><a href="{{ url_for('user_edit', name=u.name) }}">{{ u.name }}</a><td>{{ u.department }}<td>{{ u.email }}
+<td>{% if u.mfa %}<span class="tag ok">必要</span>{% else %}<span class="tag wait">不要</span>{% endif %}
+<td>{% if not u.enabled %}<span class="tag">無効</span>{% elif u.locked %}<span class="tag bad">ロック中</span>{% else %}<span class="tag ok">有効</span>{% endif %}
+<td class="num">{{ u.static_ip or "自動" }}<td class="num">{{ u.last_login|dt }}<td>{{ u.note }}<td><a href="{{ url_for('user_logs', name=u.name) }}">ログ</a></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="empty">該当するユーザーがいません。</p>{% endif %}{% endblock %}

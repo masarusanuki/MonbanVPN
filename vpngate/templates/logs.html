@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% import "tables.html" as t %}{% block title %}ログ{% endblock %}{% block body %}<div class="head"><h1>ログ</h1><form method="post" action="/logs/verify"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="secondary">改ざんを検査</button></form></div>
+<form class="filter"><select name="kind" aria-label="種類"><option value="">全ての種類</option>{% for v,t in kinds %}<option value="{{ v }}"{% if args.kind==v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+<select name="level" aria-label="重要度"><option value="">全ての重要度</option>{% for v,t in [("warning","警告"),("notice","重要な操作"),("info","情報")] %}<option value="{{ v }}"{% if args.level==v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+<input name="text" placeholder="ユーザー名・IP など" aria-label="検索語" value="{{ args.text }}"><input type="date" name="from" aria-label="開始日" value="{{ args.from }}"><input type="date" name="to" aria-label="終了日" value="{{ args.to }}">
+<button>絞り込む</button><button class="secondary" name="format" value="csv">CSV で保存</button></form>
+{% if events %}{{ t.events(events) }}
+{% if events|length == 100 %}<p><a href="{{ url_for('logs', before=events[-1].id, **args) }}">さらに古いログ</a></p>{% endif %}
+{% else %}<p class="empty">条件に合うログはありません。</p>{% endif %}{% endblock %}

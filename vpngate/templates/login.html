@@ -1,0 +1,5 @@
+{% extends "card.html" %}{% block title %}VPN 管理 ログイン{% endblock %}{% block body %}<h1>VPN 管理</h1>
+{% for cat, msg in get_flashed_messages(with_categories=true) %}<p class="notice {{ cat }}">{{ msg }}</p>{% endfor %}
+<form method="post"><label for="n">管理者名</label><input id="n" name="name" autocomplete="username" required autofocus>
+<label for="p">パスワード</label><input id="p" type="password" name="password" autocomplete="current-password" required>
+<button>次へ</button></form>{% endblock %}

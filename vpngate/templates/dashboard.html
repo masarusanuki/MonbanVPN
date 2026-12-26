@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}接続状況{% endblock %}{% block body %}<h1>接続状況</h1>
+<p>{{ sessions|length }} 件が接続中です。{% if net.address_mode == "dhcp" %}アドレスは {{ net.lan_iface }} 側の DHCP サーバーから取得しています。{% else %}割り当て可能なアドレスは {{ net.range_start }}〜{{ net.range_end }} の {{ net.capacity }} 個です。{% endif %}</p>
+{% if not net.server_address %}<p class="notice error">サーバーアドレスが未設定です。<a href="/network">アドレス</a>画面で設定してください。</p>{% endif %}
+{% if sessions %}<div class="scroll"><table><thead><tr><th>ユーザー<th>状態<th>VPN の IP<th>接続元<th>開始<th></tr></thead><tbody>
+{% for s in sessions %}<tr><td>{{ s.user }}<td>{% if s.state == "authorized" %}<span class="tag ok">接続中</span>{% else %}<span class="tag wait">コード待ち</span>{% endif %}
+<td class="num">{{ s.ip }}<td class="num">{{ s.remote }}<div class="hint">{{ s.origin|origin }}</div><td class="num">{{ s.started|dt }}
+<td><form method="post" action="/sessions/{{ s.sid }}/disconnect"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button class="small danger">切断</button></form></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="empty">接続中のユーザーはいません。</p>{% endif %}{% endblock %}

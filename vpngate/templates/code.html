@@ -1,0 +1,5 @@
+{% extends "card.html" %}{% block title %}ログインコード{% endblock %}{% block body %}<h1>確認コードを入力</h1>
+<p>登録されているメールアドレスにコードを送りました。</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}"><label for="code">確認コード</label>
+<input id="code" name="code" class="code" autocomplete="one-time-code" maxlength="9" placeholder="XXXX-XXXX" required autofocus>
+<button>ログイン</button></form><p class="sub"><a href="/login">最初からやり直す</a></p>{% endblock %}

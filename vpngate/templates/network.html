@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% block title %}アドレス{% endblock %}{% block body %}<h1>アドレス割り当て</h1>
+<p>接続した端末には、IP アドレスを自動で割り当てます。</p>
+{% if net.error %}<p class="notice error">今は接続を受け付けていません。{{ net.error }}</p>{% endif %}
+<form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label for="sa">サーバーアドレス</label><input id="sa" name="server_address" value="{{ net.server_address }}" placeholder="vpn.example.jp"><p class="hint">端末の設定ファイルに書き込む接続先です。</p>
+<label for="am">アドレスの割り当て方法</label><select id="am" name="address_mode"><option value="local"{% if net.address_mode=="local" %} selected{% endif %}>このサーバーが発行する</option><option value="dhcp"{% if net.address_mode=="dhcp" %} selected{% endif %}>LAN の DHCP サーバーから取得する</option></select>
+<p class="hint">DHCP を選ぶと、端末は LAN 内の機器と同じアドレス帯になります。割り当て開始・終了と固定 IP は、このサーバーが発行する場合だけ使います。</p>
+<label for="li">DHCP で使う LAN 側インターフェース</label><select id="li" name="lan_iface"><option value="">(選択)</option>{% for i in net.interfaces %}<option value="{{ i.ifname }}"{% if i.ifname==net.lan_iface %} selected{% endif %}>{{ i.ifname }} ({{ i.address }})</option>{% endfor %}</select><p class="hint">保存するときに、DHCP サーバーが応答するか確認します。</p>
+<label for="pool">VPN アドレス帯</label><input id="pool" name="pool" value="{{ net.pool }}" required><p class="hint">社内や自宅で使っているアドレスと重ならないものにします。ここかゲートウェイを変えると、全員が切断されます。</p>
+<label for="gw">ゲートウェイ IP</label><input id="gw" name="gateway_ip" value="{{ net.gateway_ip }}" required>
+<div class="pair"><div><label for="rs">割り当て開始</label><input id="rs" name="range_start" value="{{ net.range_start }}" required></div><div><label for="re">割り当て終了</label><input id="re" name="range_end" value="{{ net.range_end }}" required></div></div>
+<div class="pair"><div><label for="d1">DNS サーバー 1</label><input id="d1" name="dns1" value="{{ net.dns1 }}"></div><div><label for="d2">DNS サーバー 2</label><input id="d2" name="dns2" value="{{ net.dns2 }}"></div></div>
+<label for="an">接続を許可する宛先</label><textarea id="an" name="allowed_networks" rows="3">{{ net.allowed_networks }}</textarea><p class="hint">空白か改行で区切ります。0.0.0.0/0 はインターネットを含む全てです。</p>
+<label for="dn">接続を拒否する宛先</label><textarea id="dn" name="denied_networks" rows="3">{{ net.denied_networks }}</textarea><p class="hint">許可より優先します。</p>
+<label for="mtu">MTU</label><input id="mtu" type="number" name="mtu" min="1280" max="1400" value="{{ net.mtu }}"><p class="hint">1350 なら、PPPoE (1454) の回線でもパケットが分割されず速度が落ちません。通信が不安定な場合は 1280 に下げます。</p>
+<label class="check"><input type="checkbox" name="masquerade"{% if net.masquerade %} checked{% endif %}> VPN からの通信をサーバーの IP に変換する (NAT)</label>
+<label class="check"><input type="checkbox" name="client_to_client"{% if net.client_to_client %} checked{% endif %}> VPN 利用者どうしの通信を許可する</label>
+<label class="check"><input type="checkbox" name="log_connections"{% if net.log_connections %} checked{% endif %}> 利用者の通信先を記録する</label><p class="hint">新しい通信が始まるたびに 1 行だけ記録します。通信中の速度には影響しません。</p>
+<label for="pw">あなたの管理者パスワード</label><input id="pw" type="password" name="password" autocomplete="current-password" required><button>保存</button></form>{% endblock %}

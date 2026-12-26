@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block title %}設定{% endblock %}{% block body %}<h1>設定</h1>
+<form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<h2>メール送信 (SMTP)</h2>
+<label for="h">サーバー</label><input id="h" name="smtp_host" value="{{ s.smtp_host }}">
+<div class="pair"><div><label for="po">ポート</label><input id="po" type="number" name="smtp_port" value="{{ s.smtp_port }}"></div>
+<div><label for="se">暗号化</label><select id="se" name="smtp_security"><option value="starttls"{% if s.smtp_security=="starttls" %} selected{% endif %}>STARTTLS (587)</option><option value="tls"{% if s.smtp_security=="tls" %} selected{% endif %}>TLS (465)</option></select></div></div>
+<label for="su">ユーザー</label><input id="su" name="smtp_user" value="{{ s.smtp_user }}" autocomplete="off">
+<label for="sp">パスワード</label><input id="sp" type="password" name="smtp_password" autocomplete="new-password" placeholder="{{ '設定済み。変更するときだけ入力' if s.smtp_password }}">
+<label for="sf">送信元アドレス</label><input id="sf" type="email" name="smtp_from" value="{{ s.smtp_from }}">
+<h2>認証とセッション</h2>
+<label for="ct">確認コードの有効期間 (分)</label><input id="ct" type="number" name="code_ttl_min" min="1" max="15" value="{{ s.code_ttl_min }}">
+<label for="pt">コード入力を待つ時間 (分)</label><input id="pt" type="number" name="pending_timeout_min" min="2" max="30" value="{{ s.pending_timeout_min }}"><p class="hint">過ぎると切断します。</p>
+<label for="sm">連続接続の上限 (時間)</label><input id="sm" type="number" name="session_max_hours" min="1" max="168" value="{{ s.session_max_hours }}">
+<h2>ログ</h2>
+<label for="lr">保存期間 (日)</label><input id="lr" type="number" name="log_retention_days" min="30" max="3650" value="{{ s.log_retention_days }}">
+<label for="lh">転送先 syslog サーバー</label><input id="lh" name="syslog_host" value="{{ s.syslog_host }}"><p class="hint">別のサーバーにも控えを残すと、このサーバーが侵害されてもログが残ります。空欄なら転送しません。</p>
+<div class="pair"><div><label for="lp">ポート</label><input id="lp" type="number" name="syslog_port" value="{{ s.syslog_port }}"></div>
+<div><label for="lq">方式</label><select id="lq" name="syslog_proto">{% for v,t in [("tls","TLS"),("tcp","TCP (暗号化なし)"),("udp","UDP (暗号化なし)")] %}<option value="{{ v }}"{% if s.syslog_proto==v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div></div>
+<label for="ap">あなたの管理者パスワード</label><input id="ap" type="password" name="password" autocomplete="current-password" required><button>保存</button></form>
+<h2>メールの確認</h2><form method="post" action="/settings/test-mail" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}"><p>保存済みの設定で、あなたのアドレスにメールを送ります。</p><button>テストメールを送る</button></form>
+<h2>共通フレーズ (事前共有キー)</h2><form method="post" class="panel" action="/settings/psk/show"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label for="k">新しい共通フレーズ</label><input id="k" name="psk" autocomplete="off"><p class="hint">変更するときに使います。空欄なら強いものを自動生成します。変更すると、全員の端末で設定し直しが必要です。</p>
+<label for="kp">あなたの管理者パスワード</label><input id="kp" type="password" name="password" autocomplete="current-password" required>
+<button>今のフレーズを表示</button> <button class="danger" formaction="/settings/psk/rotate">フレーズを変更</button></form>
+<h2>あなたのパスワード</h2><form method="post" class="panel" action="/settings/admin-password"><input type="hidden" name="csrf" value="{{ session.csrf }}">
+<label for="o">今のパスワード</label><input id="o" type="password" name="password" autocomplete="current-password" required>
+<label for="n1">新しいパスワード</label><input id="n1" type="password" name="new_password" autocomplete="new-password" minlength="12" required>
+<label for="n2">もう一度入力</label><input id="n2" type="password" name="new_password2" autocomplete="new-password" minlength="12" required><button>変更</button></form>{% endblock %}
