@@ -6,7 +6,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
-## 未公開 / Unreleased
+## [0.7.0] - 2026-12-27
 
 ### 追加 / Added
 
@@ -333,6 +333,7 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
+[0.7.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.3.1...v0.4.0

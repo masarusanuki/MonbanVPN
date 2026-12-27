@@ -6,7 +6,7 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
-## 未公開 / Unreleased
+## 0.7.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
 
@@ -35,6 +35,11 @@ The initial commits were split by component after the first version was complete
 
 - 型検査の最初の指摘 21 件に、利用者に影響する不具合はなかった。全ての関数に型を書いた後に 1 件見つかった。切断の記録に失敗して、削除した利用者の接続だけが残っていると、プロキシ設定の保存が途中で止まった。  
   None of the first 21 type errors affected users. One real defect appeared once every function was annotated: saving the proxy settings stopped halfway if a failed disconnect had left a deleted user's connection behind.
+
+### 検証 / Verification
+
+- コマンドだけでアドレスの設定と利用者の作成を行い、表示された値だけで接続できることを結合テストに加えた。  
+  An end-to-end suite now sets the addresses and creates a user with commands only, then connects using nothing but the values printed.
 
 ## 0.6.0 (2026-12-27)
 

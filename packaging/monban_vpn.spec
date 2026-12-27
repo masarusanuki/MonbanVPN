@@ -1,5 +1,5 @@
 Name:           monban_vpn
-Version:        0.6.0
+Version:        0.7.0
 Release:        1%{?dist}
 Summary:        L2TP/IPsec remote access VPN with e-mail MFA and a web console
 License:        MIT
@@ -85,6 +85,9 @@ fi
 %{_unitdir}/monban_vpn_*.service
 
 %changelog
+* Sun Dec 27 2026 MonbanVPN developers <noreply@github.com> - 0.7.0-1
+- コマンドだけで利用者の追加と設定ができるようにし、利用者の作成時に共通フレーズも表示 / Manage users and settings from the command line, and show the shared phrase when a user is created
+
 * Sun Dec 27 2026 MonbanVPN developers <noreply@github.com> - 0.6.0-1
 - 名前を secure_gate から MonbanVPN (monban_vpn) に変更 / Renamed from secure_gate to MonbanVPN (monban_vpn)
 
