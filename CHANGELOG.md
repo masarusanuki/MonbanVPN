@@ -16,6 +16,8 @@ See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found i
   Update your own scripts and monitoring if they use the old names. `/etc/cron.d/vpngate-backup`, if created as the guide describes, is changed to `/etc/cron.d/vpngate_secure_backup` automatically.
 - 0.3.1 までに作ったバックアップも、そのまま復元できます。  
   Backups made with 0.3.1 and earlier can still be restored.
+- RHEL 系で更新すると、`/etc/vpngate: remove failed` や `Unit vpngate-core.service not found` のような警告が出ます。古い名前のファイルがすでに移っているためで、問題はありません。  
+  On RHEL-family systems the update prints warnings such as `/etc/vpngate: remove failed` and `Unit vpngate-core.service not found`. They only mean the old files have already moved, and are harmless.
 - strongSwan などの設定ファイルを手で変えていた場合、変更は引き継がれません。元のファイルを `/etc/vpngate_secure/old/` に残すので、必要な分を書き写してください。  
   Manual changes to the strongSwan and similar files are not carried over. The previous files are kept in `/etc/vpngate_secure/old/` for reference.
 - deb の名前は `vpngate-secure` のままです。deb の名前には下線を使えないためです。  

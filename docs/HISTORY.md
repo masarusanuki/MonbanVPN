@@ -26,6 +26,29 @@ The initial commits were split by component after the first version was complete
 - 監査ログの検証鍵、DHCP サーバーへ名乗る端末の番号、バックアップの形式を決める内部の文字列。変えると、過去のログの検査が失敗し、端末の IP アドレスが変わり、古いバックアップを復元できなくなる。画面や設定には出ない。  
   Internal strings that derive the audit log key, the device numbers sent to DHCP servers, and the backup format. Changing them would break verification of past logs, change device addresses and make old backups unreadable. They are not shown anywhere.
 
+**停止しただけの L2TP サービスを「失敗」と表示しない / A stopped L2TP service is not shown as failed**
+- xl2tpd は正常に止めても終了コード 1 を返すので、systemd の一覧に failed と残っていた。1 を正常な終了として扱う。  
+  xl2tpd exits with code 1 even on a normal stop, so systemd listed it as failed. Code 1 now counts as a normal exit.
+
+### 検証で見つけた不具合 / Defects found during verification
+
+どちらも公開前に直した。
+Both were fixed before release.
+
+1. **更新すると、利用者もログも空になった / Users and logs were empty after the update** — データベースのファイル名も変えたのに、引っ越しの処理が改名していなかった。元のデータは残っていたが、新しい空のデータベースで動き出した。書き込み途中の記録と一緒に改名するようにした。 / The database file name changed too, but the migration did not rename it. The old data was still there, but the server started with a new, empty database. It is now renamed together with its write-ahead log.
+2. **0.3.1 までのバックアップを復元できなかった / Backups from 0.3.1 and earlier could not be restored** — 同じ理由で、中のデータベースを見つけられなかった。古い名前も受け付けるようにした。 / For the same reason, the database inside was not found. The old name is now accepted.
+
+### 検証 / Verification
+
+- 公開済みの 0.3.1 を入れて利用者と記録を作り、接続したまま 0.4.0 へ更新した (Ubuntu 24.04、26.04、Rocky Linux 10)。利用者、接続履歴、通信と Web の記録、鍵、共通フレーズが残り、監査ログの検査も通った。古い名前のサービス、ユーザー、遮断ルールは残らなかった。  
+  Published 0.3.1 was installed, given users and records, and updated to 0.4.0 with a user connected (Ubuntu 24.04, 26.04, Rocky Linux 10). Users, connection history, traffic and web records, keys and the shared phrase were kept, and audit log verification passed. No services, users or firewall rules with the old names remained.
+- HTTPS を復号するプロキシが動いたままの更新でも、配布済みの証明書がそのまま使えた (24.04)。  
+  Updating with HTTPS inspection running kept the certificate already given to devices working (24.04).
+- 0.3.1 で作ったバックアップの復元 (26.04) と、手引きどおりの 0.1.0 からの更新 (Rocky Linux 10) も通った。  
+  Restoring a backup made with 0.3.1 (26.04) and upgrading from 0.1.0 as documented (Rocky Linux 10) also worked.
+- 結合試験 7 組、203 件が、Ubuntu 24.04、26.04、Rocky Linux 10 の VM で全て通った。新規の導入と削除 (26.04)、再起動後の自動起動と接続 (Rocky Linux 10) も確かめた。SELinux は有効のままで、本製品に対する拒否はなかった。  
+  All 203 end-to-end checks in seven suites pass in Ubuntu 24.04, 26.04 and Rocky Linux 10 VMs. A clean install and removal (26.04) and starting and connecting after a reboot (Rocky Linux 10) were also checked. SELinux stayed enforcing and denied nothing to the product.
+
 ## 0.3.1 (2026-12-27)
 
 ### 0.3.0 の監査 / Audit of 0.3.0
