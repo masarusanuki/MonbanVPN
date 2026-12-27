@@ -32,6 +32,11 @@ The initial commits were split by component after the first version was complete
 - SELinux の方針は CIL で書き、パッケージのビルドに開発用のファイルを要らなくした。  
   The SELinux policy is written in CIL, so building the package needs no policy development files.
 
+### 検証 / Verification
+
+- 実機の Windows から、ルーターの内側に置いたサーバーへ初めて接続できた (0.7.0、利用者の環境)。最初は、IPsec の確立後に L2TP の通信が届かず切れた。「ルーターのグローバル IP」(`public_ip`) が空だったためで、設定すると端末を変えずに接続できた。コマンドでの設定手順にこの項目がなかったので、書き足した。  
+  A real Windows PC connected for the first time to a server behind a router (0.7.0, at a user's site). At first IPsec came up but no L2TP traffic arrived, because the router's global IP (`public_ip`) was empty. Setting it fixed the problem without touching the PC. The command-line setup steps did not mention it and now do.
+
 ## 0.7.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
@@ -475,8 +480,8 @@ What remains is listed under "Known issues" in the [changelog](../CHANGELOG.md).
 
 ### 未検証 / Not verified
 
-- 実機の Windows と macOS からの接続。検証には、同じプロトコルと暗号の組み合わせを使う Linux クライアントを用いた。  
-  Connections from real Windows and macOS machines. Tests used Linux clients with the same protocols and cipher suites.
+- 実機の macOS からの接続 (Windows は 0.8.0 の項を参照)。検証には、同じプロトコルと暗号の組み合わせを使う Linux クライアントを用いた。  
+  Connections from real macOS machines (for Windows, see 0.8.0). Tests used Linux clients with the same protocols and cipher suites.
 - 実機の RTX での NAT 設定。検証では Linux で同じ NAT を再現した。  
   NAT settings on a real RTX. Tests reproduced the same NAT with Linux.
 - 100 人が同時に大きなデータを流したときの速度。負荷試験は、CPU をソフトウェアで模擬した VM で行った。  
