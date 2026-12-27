@@ -22,6 +22,7 @@ Besides remote access for staff, it can serve as a maintenance line for outside 
 - [Installation and configuration guide](docs/install.md) (Japanese, for administrators)
 - [Worked example](docs/example.md) (Japanese, with a network diagram and commands with sample IP addresses)
 - [How to connect](docs/connect.md) (Japanese, for users)
+- [Security assurance](docs/security.md) (Japanese; the attacks assumed and the test that checks each defence)
 - [Changelog](CHANGELOG.md) (Japanese and English)
 
 Named after the Japanese word for gatekeeper (monban). Formerly `secure_gate` and `vpngate_secure`. This project is not related to the University of Tsukuba's "VPN Gate". Services and commands start with `monban_vpn_`.
@@ -190,7 +191,7 @@ pip install -r tests/requirements-check.txt && mypy && ruff check   # type and s
 
 Every function in `monban_vpn/` must have type annotations. CI fails if they are missing or do not match.
 
-`tests/e2e/` makes real IPsec connections inside a throwaway VM, and `tests/e2e/load.py` connects 100 devices at once. They rewrite the network and firewall, so **never run them on a production machine**. See [docs/architecture.md](docs/architecture.md) (Japanese) for the design and [docs/HISTORY.md](docs/HISTORY.md) (Japanese and English) for the history.
+`tests/e2e/` makes real IPsec connections inside a throwaway VM, and `tests/e2e/load.py` connects 100 devices at once. They rewrite the network and firewall, so **never run them directly on your own machine**; `tests/vm/vm.sh test` builds a throwaway VM for each OS and runs them there (podman is all you need), as GitHub does on every change. [docs/security.md](docs/security.md) (Japanese) says which test checks which defence. See [docs/architecture.md](docs/architecture.md) (Japanese) for the design and [docs/HISTORY.md](docs/HISTORY.md) (Japanese and English) for the history.
 
 Versions follow Semantic Versioning. Published packages are never replaced; fixes always get a new number.
 

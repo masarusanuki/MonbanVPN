@@ -1119,6 +1119,48 @@ class Ops(unittest.TestCase):
                     self.assertNotRegex(f.read(), r'"(systemctl|swanctl|systemd-run|sh|bash)"', name)
 
 
+class SecurityTable(unittest.TestCase):
+    """docs/security.md の「確かめる試験」が、実在する試験を指していること。"""
+
+    ROOT = os.path.join(os.path.dirname(__file__), "..")
+
+    def setUp(self):
+        with open(os.path.join(self.ROOT, "docs/security.md")) as f:
+            self.doc = f.read()
+        self.rows = [r for r in self.doc.splitlines() if r.startswith("|") and "---" not in r and "確かめる試験" not in r]
+
+    def test_unit_tests_exist(self):
+        cited = set(re.findall(r"`([A-Z]\w+)\.(test_\w+)`", self.doc))
+        self.assertGreater(len(cited), 30)
+        have, name = set(), None
+        with open(__file__) as f:
+            for line in f:
+                found = re.match(r"class (\w+)", line) or re.match(r"    def (test_\w+)", line)
+                if found and line.startswith("class"):
+                    name = found[1]
+                elif found:
+                    have.add((name, found[1]))
+        self.assertEqual(sorted(f"{c}.{t}" for c, t in cited - have), [])
+
+    def test_end_to_end_tests_exist(self):
+        texts = {}
+        for n in "123456789":
+            with open(os.path.join(self.ROOT, f"tests/e2e/run{'' if n == '1' else n}.py")) as f:
+                texts[n] = f.read()
+        with open(os.path.join(self.ROOT, "tests/e2e/upgrade.py")) as f:
+            texts["更新"] = f.read()
+        cited = [(n, t) for row in self.rows for n, t in re.findall(r"結合 (\d)[^|]*?「([^」]+)」", row)]
+        cited += [("更新", t) for row in self.rows for t in re.findall(r"更新「([^」]+)」", row)]
+        self.assertGreater(len(cited), 30)
+        self.assertEqual([c for c in cited if c[1].split("(")[0].strip() not in texts[c[0]]], [])
+
+    def test_every_row_names_a_test_or_says_there_is_none(self):
+        for row in self.rows:
+            cells = [c.strip() for c in row.strip("|").split("|")]
+            self.assertEqual(len(cells), 4, row)
+            self.assertTrue(re.search(r"結合 \d|更新「|単体 `|試験なし|^—$", cells[2]), row)
+
+
 class SigningKey(unittest.TestCase):
     def test_guide_shows_the_fingerprint(self):
         """説明書の指紋は、同梱の公開鍵のもの。秘密鍵を誤って入れていない。"""

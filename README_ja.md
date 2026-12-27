@@ -22,6 +22,7 @@ RTX の標準機能だけでは手間のかかる多要素認証を、**RTX の�
 - [導入と設定の手引き](docs/install.md) (管理者向け)
 - [設定例](docs/example.md) (ネットワークの図と、IP アドレスを入れたコマンド)
 - [VPN の接続方法](docs/connect.md) (利用者向け)
+- [安全性の確認](docs/security.md) (想定する攻撃と、それを確かめる試験の一覧)
 - [変更履歴](CHANGELOG.md) (日本語・英語)
 
 前の名前は `secure_gate`、`vpngate_secure` です。「門番」から名付けました。筑波大学の「VPN Gate」とは関係ありません。コマンドとサービスの名前は `monban_vpn_` で始まります。
@@ -188,7 +189,15 @@ pip install -r tests/requirements-check.txt && mypy && ruff check   # 型検査�
 
 `tests/e2e/load.py` は、100 台が一斉に接続する負荷試験です。
 
-`tests/e2e/` は、使い捨ての VM の中で実際に IPsec 接続を行う結合テストです。ネットワークとファイアウォールを書き換えるので、**本番機では実行しないでください**。仕組みは [docs/architecture.md](docs/architecture.md) にあります。
+`tests/e2e/` は、使い捨ての VM の中で実際に IPsec 接続を行う結合テストです。ネットワークとファイアウォールを書き換えるので、**手元で直に実行しないでください**。次のコマンドが、使い捨ての VM を作って中で動かします (必要なのは podman だけ)。
+
+```bash
+packaging/build-rpm.sh && packaging/build-deb.sh    # 試験するパッケージを作る
+tests/vm/vm.sh test                                 # 3 つの OS で、結合テストと更新テスト
+tests/vm/vm.sh test rocky10                         # OS を選ぶ場合
+```
+
+GitHub への変更のたびに、同じものが自動で動きます。どの試験が何を守っているかは [docs/security.md](docs/security.md) に、仕組みは [docs/architecture.md](docs/architecture.md) にあります。
 
 ## ライセンス
 

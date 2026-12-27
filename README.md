@@ -15,6 +15,7 @@ A remote-access VPN with e-mail code authentication that works with the VPN clie
 | 導入と設定 / Installation | [docs/install.md](docs/install.md) | [Summary](README_en.md#installation) |
 | 利用者の接続方法 / Connecting | [docs/connect.md](docs/connect.md) | [Summary](README_en.md#connecting-from-a-device) |
 | 変更履歴 / Changelog | [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG.md](CHANGELOG.md) |
+| 安全性 / Security assurance | [docs/security.md](docs/security.md) | [docs/security.md](docs/security.md) |
 | 開発記録 / Development history | [docs/HISTORY.md](docs/HISTORY.md) | [docs/HISTORY.md](docs/HISTORY.md) |
 
 前の名前は `secure_gate`、`vpngate_secure` です。筑波大学の「VPN Gate」とは関係ありません。 / Formerly `secure_gate` and `vpngate_secure`. Not related to the University of Tsukuba's "VPN Gate".
