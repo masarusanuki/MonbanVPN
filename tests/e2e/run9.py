@@ -1,25 +1,11 @@
 """core の囲い (AppArmor / SELinux)。これまでの試験で余計な拒否がなく、奪われた core のつもりの試みは全て拒まれること。"""
 import re
 
-from lib import DEBIAN, finish, ok, sh
+from lib import DEBIAN, denials, finish, ok, sh
 
 UNIT, PROBE = "/run/systemd/system/monban_vpn_probe.service", "/usr/libexec/monban_vpn/probe"
 L2TP = "/run/monban_vpn/l2tp"
 EVIL = "/var/lib/monban_vpn/evil.so"        # /run は、OS によっては実行禁止なので使わない
-
-
-def denials():
-    """白紙から設定した後に、囲いが拒んだ記録。SELinux は auditd があれば、そのファイルに出る。"""
-    began = int(sh("stat -c %W /var/lib/monban_vpn/monban_vpn.db"))
-    text = sh(f"journalctl -k --since @{began} --no-pager -o cat" + ("" if DEBIAN else "; cat /var/log/audit/audit.log 2>/dev/null"))
-    found = []
-    for line in text.splitlines():
-        at = re.search(r"audit\((\d+)", line)
-        if at and int(at[1]) >= began and (
-                ('apparmor="DENIED"' in line and "monban_vpn_" in line)
-                or ("avc:  denied" in line and "permissive=1" not in line and re.search("scontext=[^ ]*:monban_vpn_(core|l2tp)_t:", line))):
-            found.append(line)
-    return found
 
 
 def run_as(service, change):

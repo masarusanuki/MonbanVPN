@@ -1,0 +1,13 @@
+ARG V
+FROM docker.io/library/ubuntu:$V
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update -q >/dev/null && apt-get install -qy --no-install-recommends systemd systemd-sysv dbus udev \
+    python3-flask gunicorn python3-gunicorn python3-argon2 python3-cryptography strongswan-swanctl charon-systemd libstrongswan-standard-plugins \
+    libcharon-extra-plugins xl2tpd ppp nftables iproute2 openssl logrotate kmod squid-openssl ufw apparmor apparmor-utils curl dpkg-dev iputils-ping \
+    linux-image-generic initramfs-tools e2fsprogs tcpdump procps conntrack bind9-dnsutils cpio dnsmasq-base ca-certificates netcat-openbsd jq psmisc \
+    hostname file rsyslog >/tmp/apt.log 2>&1 || { tail -20 /tmp/apt.log; false; }
+RUN printf 'virtio_blk\nvirtio_pci\nvirtio_net\next4\n' >> /etc/initramfs-tools/modules; update-initramfs -c -k $(ls /lib/modules) >/dev/null 2>&1; \
+    cp -L /boot/vmlinuz-* /boot/kernel && cp -L /boot/initrd.img-* /boot/initrd
+COPY agent.py /root/agent.py
+COPY agent.service /etc/systemd/system/agent.service
+RUN rm -f /etc/systemd/system/multi-user.target.wants/systemd-networkd*; systemctl enable agent; systemctl set-default multi-user.target; : > /etc/fstab; mkdir -p /root/e2e

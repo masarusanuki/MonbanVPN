@@ -1,0 +1,7 @@
+[Unit]
+After=basic.target
+[Service]
+ExecStartPre=/bin/bash -c 'for i in $(seq 60); do I=$(ls /sys/class/net | grep -v lo | head -1); [ -n "$I" ] && break; sleep 1; done; ip link set $I up; ip addr replace 10.0.2.15/24 dev $I; ip route replace default via 10.0.2.2'
+ExecStart=/usr/bin/python3 /root/agent.py
+[Install]
+WantedBy=multi-user.target

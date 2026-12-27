@@ -1,0 +1,13 @@
+ARG V
+FROM docker.io/rockylinux/rockylinux:$V
+RUN dnf -q -y install epel-release && dnf -q -y --setopt=install_weak_deps=False install \
+    strongswan xl2tpd ppp python3-flask python3-gunicorn python3-argon2-cffi python3-cryptography nftables iproute iputils openssl curl \
+    procps-ng bind-utils binutils squid dnsmasq systemd systemd-udev kernel-core kernel-modules-core kernel-modules kernel-modules-extra dracut \
+    firewalld logrotate e2fsprogs tcpdump hostname selinux-policy-targeted policycoreutils libselinux-utils && dnf clean all
+RUN printf 'SELINUX=enforcing\nSELINUXTYPE=targeted\n' > /etc/selinux/config; touch /.autorelabel; \
+    K=$(ls /lib/modules) && dracut --no-hostonly --force --kver $K --add-drivers "virtio_blk virtio_pci virtio_net ext4" --omit "network nfs" /boot/initrd && cp /lib/modules/$K/vmlinuz /boot/kernel
+# 試験の操作に使う回線は、ファイアウォールで止めない
+RUN printf '<?xml version="1.0"?><zone target="ACCEPT"><short>Trusted</short><source address="10.0.2.0/24"/></zone>' > /etc/firewalld/zones/trusted.xml
+COPY agent.py /root/agent.py
+COPY agent.service /etc/systemd/system/agent.service
+RUN systemctl enable agent firewalld && systemctl set-default multi-user.target; : > /etc/fstab; mkdir -p /root/e2e

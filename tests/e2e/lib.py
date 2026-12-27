@@ -65,6 +65,20 @@ FLOWS = "conntrack -L 2>/dev/null" if DEBIAN else "cat /proc/net/nf_conntrack"  
 PSK = re.search(r'secret = "(.*)"', open(SWANCTL + "/conf.d/monban_vpn_secrets.conf").read())[1]
 
 
+def denials():
+    """白紙から設定した後に、囲いが拒んだ記録。SELinux は auditd があれば、そのファイルに出る。"""
+    began = int(sh("stat -c %W /var/lib/monban_vpn/monban_vpn.db"))
+    text = sh(f"journalctl -k --since @{began} --no-pager -o cat" + ("" if DEBIAN else "; cat /var/log/audit/audit.log 2>/dev/null"))
+    found = []
+    for line in text.splitlines():
+        at = re.search(r"audit\((\d+)", line)
+        if at and int(at[1]) >= began and (
+                ('apparmor="DENIED"' in line and "monban_vpn_" in line)
+                or ("avc:  denied" in line and "permissive=1" not in line and re.search("scontext=[^ ]*:monban_vpn_(core|l2tp)_t:", line))):
+            found.append(line)
+    return found
+
+
 def login():
     code = sh("monban_vpn_ctl admin-code boss")
     ui("/login", {"name": "boss", "password": ADMIN})

@@ -1,0 +1,36 @@
+# 使い捨ての VM で、実際の IPsec 接続、攻撃の試み、更新を試す (tests/vm/vm.sh)
+name: vm
+on:
+  push:
+    paths-ignore: ["docs/**", "**.md"]
+  pull_request:
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vm-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  vm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [rocky10, ubuntu24, ubuntu26]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo chmod 666 /dev/kvm; ls -l /dev/kvm; df -h . | tail -1; podman --version
+      - run: if [ ${{ matrix.os }} = rocky10 ]; then sudo rm -f "$(command -v rpmbuild)"; packaging/build-rpm.sh; else packaging/build-deb.sh; fi
+      - run: tests/vm/vm.sh test ${{ matrix.os }}
+        env:
+          MONBAN_VM_DIR: ${{ github.workspace }}/.vm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: vm-${{ matrix.os }}
+          path: |
+            .vm/${{ matrix.os }}/results/*.log
+            .vm/${{ matrix.os }}/summary.txt
+          include-hidden-files: true
