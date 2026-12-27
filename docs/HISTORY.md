@@ -29,6 +29,13 @@ The initial commits were split by component after the first version was complete
 - core を再起動すると、接続中の端末から管理画面を開けなくなった。再起動時に遮断ルールを作る処理だけが、新しい許可を渡していなかった。ルールを作る処理を 1 つにまとめた。  
   After core restarted, connected devices could no longer open the console, because the code that rebuilds the firewall rules at start-up did not pass on the new permission. One function now builds the rules in every case.
 
+### 検証 / Verification
+
+- Rocky Linux 10、Ubuntu 24.04、26.04 で結合テスト 9 組 (267 項目、Rocky は 269 項目) を行い、全て通った。VPN の端末からのログインと操作、確認コードの入力前や許可していない利用者が開けないこと、許可を外すとすぐに閉じること、SSH が閉じたままであることを含む。  
+  Nine end-to-end suites (267 checks, 269 on Rocky) passed on Rocky Linux 10, Ubuntu 24.04 and 26.04. They cover logging in and working from a VPN device, refusal before the code is entered and for users not permitted, closing at once when permission is removed, and SSH staying closed.
+- 3 つの OS で、端末を接続したまま 0.8.0 から更新した。データと鍵は残り、更新前からの接続でそのまま管理画面を開けた。  
+  Upgraded from 0.8.0 with a device connected on all three systems. Data and keys were kept, and the existing connection could open the console.
+
 ## 0.8.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
