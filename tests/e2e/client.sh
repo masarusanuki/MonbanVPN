@@ -2,8 +2,9 @@
 # client.sh up|down 名前 ユーザー パスワード PSK [IKE 提案] [ESP 提案]
 # Windows/macOS と同じ L2TP/IPsec を strongSwan + xl2tpd + pppd で再現する
 S=/etc/strongswan/strongswan.d; [ -d $S ] || S=/etc/strongswan.d
-# Ubuntu では AppArmor がサーバー用の場所しか許さないので、端末役は写しを使う
-if [ -e /etc/debian_version ]; then [ -x /root/e2e/swanctl ] || cp /usr/sbin/swanctl /root/e2e/swanctl; swanctl() { /root/e2e/swanctl "$@"; }; fi
+# Ubuntu では、pppd に付属の処理 (サーバーの resolv.conf の書き換えなど) を端末役が動かさないようにし、
+# AppArmor がサーバー用の場所しか許さないので、端末役は写しを使う
+if [ -e /etc/debian_version ]; then chmod -x /etc/ppp/ip-up.d/0000usepeerdns /etc/ppp/ip-down.d/0000usepeerdns 2>/dev/null; [ -x /root/e2e/swanctl ] || cp /usr/sbin/swanctl /root/e2e/swanctl; swanctl() { /root/e2e/swanctl "$@"; }; fi
 N=$2; D=/run/cl-$N; E="ip netns exec $N"
 down() { [ -d $D ] || return 0; for p in xl2tpd charon; do [ -s $D/$p.pid ] && kill $(cat $D/$p.pid) 2>/dev/null; done
   # 古い ppp が残っていると、次の接続で経路をそちらへ向けてしまう

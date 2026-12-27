@@ -40,6 +40,16 @@ The initial commits were split by component after the first version was complete
 4. **標準のサービスとポートを取り合う / Stock services competed for ports** — Ubuntu では、入れただけで xl2tpd と squid が動き出す。`vpngate-setup` が止める。設定を変えて使っている squid は止めない。 / On Ubuntu, xl2tpd and squid start as soon as they are installed. `vpngate-setup` stops them, except a squid whose configuration was changed.
 5. **同じ NAT の内側の 2 台目が接続できない / A second device behind the same NAT could not connect** — Ubuntu の strongSwan が標準で読み込む `connmark` プラグインが、vpngate と同じ印 (mark) を別の規則で書き換え、2 台目への返事を 1 台目へ送っていた。読み込まないようにした。 / Ubuntu's strongSwan loads the `connmark` plugin by default. It rewrote the marks vpngate relies on, so replies to the second device went to the first. It is now disabled.
 6. **Web プロキシが起動の途中で止まる / The web proxy hung while starting** — Ubuntu の Squid は、内部の補助プログラム (pinger) と通信できないと待ち続ける。vpngate の遮断ルールがその通信を止めていた。使わない機能なのでオフにした。 / Ubuntu's Squid waits forever for a helper (pinger) that our firewall rules block. The helper is not needed and is now off.
+7. **接続ごとに動くプログラムが、不要な部品まで読み込む / The per-connection program loaded modules it did not need** — 0.2.0 で入った無駄を除き、一斉接続のときの負荷を減らした。 / Something 0.2.0 introduced. Removing it lowers the load when many people connect at once.
+
+### 検証したこと / What was verified
+
+- Ubuntu 24.04、26.04、Rocky Linux 10 の VM で、同じ結合試験 182 件が全て通った。AppArmor と ufw、SELinux と firewalld は有効のまま。  
+  The same 182 end-to-end checks pass in VMs running Ubuntu 24.04, Ubuntu 26.04 and Rocky Linux 10, with AppArmor and ufw, or SELinux and firewalld, left on.
+- Ubuntu 24.04 に 100 台が一斉に接続し、全員が通信できた (中央値 58 秒、最後 94 秒。8 台は 2 回目で接続)。VM は CPU をソフトウェアで模擬しているので、実機ではもっと速い。最初の試験では 2 台が通信できなかった。端末役の余分な処理がサーバーと同じ CPU を使っていたため、止めて測り直した。  
+  100 devices connected to Ubuntu 24.04 at once and all of them could communicate (median 58 s, last 94 s, 8 needed a second try). The VM emulates its CPU in software, so real machines are faster. In the first run two devices failed, because extra work done by the simulated clients shared the CPU with the server. That work was removed and the test repeated.
+- 再起動後の自動起動、RHEL 系のバックアップからの復元、削除と入れ直しを Ubuntu 26.04 で確かめた。  
+  Start-up after a reboot, restoring a backup from EL10, and removal and reinstallation were checked on Ubuntu 26.04.
 
 ## 0.1.0〜0.2.0 (2026-12-26〜27)
 

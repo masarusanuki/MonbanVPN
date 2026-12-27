@@ -8,7 +8,6 @@ import os
 import socket
 import time
 
-from . import limits
 from .errors import UserError
 
 MAX = 1 << 20
@@ -46,6 +45,8 @@ def serve(path, methods, group=None, limit=None, deadline=10):
     import logging
     import shutil
     import socketserver
+
+    from . import limits
     log = logging.getLogger("vpngate.rpc")
 
     class Handler(socketserver.StreamRequestHandler):
