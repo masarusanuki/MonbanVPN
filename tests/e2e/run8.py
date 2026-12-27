@@ -38,4 +38,11 @@ r = sh(CTL + "client-file windows /tmp/w8.ps1; stat -c%a /tmp/w8.ps1; rm -f /tmp
 r = sh(CTL + "user-delete cli1 < /dev/null"); ok("確認なしでは消さない", "--yes" in r, r)
 sh(CTL + "user-delete cli1 --yes"); ok("削除", "cli1" not in sh(CTL + "user-list"))
 r = sh(CTL + "log -n 200"); ok("監査ログに root の操作が残る", any("user.deleted" in x and " root " in x for x in r.splitlines()), r[-300:])
+name = "taro.yamada_1234567890.abcdefghijklmnopqrs" + "@" + "s.example.ac.jp"      # ちょうど 64 文字の長い名前
+name = name.replace("@", "x" * (64 - len(name)) + "@")
+r = sh(CTL + f"user-add {name} {name} --mfa off"); pw = re.search(r"パスワード: +(\S+)", r); ok("メールアドレスをユーザー名にできる", len(name) == 64 and pw, r)
+ip = up("c1", name, pw[1] if pw else ""); time.sleep(3)
+ok("64 文字のメールアドレスの名前で接続できる", "LAN-OK" in curl("c1", "http://192.168.50.10/"), ip)
+rows = json.loads(sh(CTL + "session-list --json")); ok("接続の一覧に名前が全て出る", [x["user"] for x in rows] == [name], rows)
+down("c1"); r = sh(CTL + f"user-delete {name} --yes; " + CTL + "user-list"); ok("その利用者を削除", name not in r, r)
 finish()

@@ -34,7 +34,7 @@ from .network import Network
 
 log = logging.getLogger("monban_vpn.engine")
 
-USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}\Z")
+USERNAME = re.compile(r"^[a-z0-9][a-z0-9._@-]{0,63}\Z")      # メールアドレスも名前に使える
 EMAIL = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\Z")
 PPP_IF = re.compile(r"^ppp[0-9]{1,5}\Z")
 
@@ -237,11 +237,18 @@ class Engine:
                 self.alerted[kind] = (last, skipped + 1)
                 return
             self.alerted[kind] = (now, 0)
-        clean, target = (v if not v or USERNAME.match(v) else "(登録のない名前)" for v in (actor, target))
+        clean, target = (v if not v or self._mailable(kind, v) else "(登録のない名前)" for v in (actor, target))
         self._mail_alert(kind, f"{ALERTS[kind]}。\n\n" + (f"操作した管理者: {clean}\n対象: {target}\n" if target else f"対象: {clean}\n")
                          + f"接続元: {remote or '-'}\n"
                          f"日時: {time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(now))}\n"
                          + (f"前回の通知から、同じ種類の出来事が他に {skipped} 件ありました。\n" if skipped else ""), before)
+
+    def _mailable(self, kind: str, name: str) -> bool:
+        """ログイン画面では誰でも好きな名前を試せる。偽の連絡先などを警告メールに載せさせない。"""
+        if not USERNAME.match(name) or "@" not in name or not kind.endswith(".locked"):
+            return bool(USERNAME.match(name))
+        with self.lock:
+            return self.db.execute("SELECT 1 FROM admins WHERE name=? UNION SELECT 1 FROM users WHERE name=?", (name, name)).fetchone() is not None
 
     def _mail_alert(self, kind: str, text: str, before: dict[str, Any] | None = None) -> None:
         conf, sent = self.settings(), set()
@@ -1171,7 +1178,7 @@ class Engine:
                     password: str = "", legacy: bool = False, notify: str = "none") -> dict[str, Any]:
         name = str(name).strip().lower()
         if not USERNAME.match(name):
-            raise UserError("ユーザー名は英小文字・数字・. _ - の 32 文字以内にしてください")
+            raise UserError("ユーザー名は英小文字・数字・. _ - @ の 64 文字以内で、先頭は英小文字か数字にしてください")
         if notify not in ("none", "info", "password"):
             raise UserError("通知の方法が不正です")
         if notify != "none" and not (self.net.server_address and self.settings()["smtp_host"]):

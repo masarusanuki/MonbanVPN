@@ -1837,6 +1837,30 @@ class AdminLogin(Base):
         self.assertEqual(self.mails[-1][0], "b@example.jp")
         self.assertRegex(self.mails[-1][1], "制限しました(.|\n)*他に 1 件", "続きがなくても、省いた件数を知らせる")
 
+    def test_email_address_as_a_name(self):
+        name = "taro.yamada" + "x" * 37 + "@s.example.ac.jp"
+        self.assertEqual(len(name), 64)
+        self.e.create_user("boss", "", name.upper(), name, password=PW)
+        self.assertIsNotNone(self.login(name))
+        self.assertIsNotNone(self.login("CORP\\" + name))
+        for bad in ("x" + name, "@a", ".a", "a b", "a/b", "a+b", "あ", ""):
+            with self.subTest(bad), self.assertRaisesRegex(UserError, "64 文字"):
+                self.e.create_user("boss", "", bad, "b@example.jp", password=PW)
+
+    def test_alert_does_not_carry_an_invented_address(self):
+        self.e.save_settings("boss", "", {"alert_to": "a@example.jp"}, ADMIN_PW)
+        self.e.cli_admin_set("real@example.jp", "real@example.jp", ADMIN_PW)
+        for name, shown in (("call@evil.example", False), ("real@example.jp", True)):
+            self.now += 7200
+            self.mails.clear()
+            for _ in range(20):
+                with self.assertRaises(UserError):
+                    self.e.admin_login(name, "bad", "198.51.100.7")
+            bodies = [m[1] for m in self.mails if "制限しました" in m[1]]
+            self.assertTrue(bodies)
+            self.assertEqual(any(name in b for b in bodies), shown)
+            self.assertEqual(any("(登録のない名前)" in b for b in bodies), not shown)
+
     def test_weak_passwords(self):
         for bad in ("short", "aaaaaaaaaaaaaaaa", "xx-bobby-12345", "パスワードパスワードです"):
             with self.subTest(bad), self.assertRaises(UserError):

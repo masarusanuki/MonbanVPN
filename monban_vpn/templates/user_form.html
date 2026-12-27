@@ -2,7 +2,7 @@
 {% macro confirm(id) %}<label for="{{ id }}">あなたの管理者パスワード</label><input id="{{ id }}" type="password" name="admin_password" autocomplete="current-password" required>{% endmacro %}
 <div class="head"><h1>{{ "ユーザーの追加" if new else user.name }}</h1>{% if not new %}<a class="button secondary" href="{{ url_for('user_logs', name=user.name) }}">ログを見る</a>{% endif %}</div>
 <form method="post" class="panel"><input type="hidden" name="csrf" value="{{ session.csrf }}">
-{% if new %}<label for="name">ユーザー名</label><input id="name" name="name" value="{{ user.name if user }}" required pattern="[a-z0-9][a-z0-9._\-]{0,31}" autocapitalize="none">
+{% if new %}<label for="name">ユーザー名</label><input id="name" name="name" value="{{ user.name if user }}" required pattern="[a-z0-9][a-z0-9._@\-]{0,63}" autocapitalize="none">
 <label for="pw">パスワード</label><input id="pw" type="password" name="password" autocomplete="new-password"><p class="hint">空欄にすると強いパスワードを自動生成します。</p><label class="check"><input type="checkbox" name="legacy"> 既存の VPN と同じパスワードを引き継ぐ</label><p class="hint">短いパスワードも登録できます。利用者の設定を変えずに移行するためのもので、弱くなります。移行後に長いものへ変えることを勧めます。</p>{% endif %}
 <label for="dp">所属</label><input id="dp" name="department" maxlength="100" value="{{ user.department if user }}">
 <label for="email">メールアドレス</label><input id="email" type="email" name="email" value="{{ user.email if user }}" required>

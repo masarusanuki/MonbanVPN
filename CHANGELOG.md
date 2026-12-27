@@ -17,6 +17,8 @@ See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found i
 
 ### 変更 / Changed
 
+- ユーザー名と管理者名に、メールアドレスをそのまま使えるようになりました。64 文字までで、`@` も使えます (これまでは 32 文字まで)。  
+  User and administrator names can now be e-mail addresses. They may be up to 64 characters long (previously 32) and contain `@`.
 - pppd は、`/etc/ppp/` の一般の設定とスクリプトを使わなくなりました。MonbanVPN の動作に要る設定は、全て自分で用意しています。  
   pppd no longer uses the general settings and scripts in `/etc/ppp/`. MonbanVPN supplies every setting it needs.
 
