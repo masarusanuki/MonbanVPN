@@ -28,7 +28,25 @@ The initial commits were split by component after the first version was complete
 **MIT ライセンス / MIT license**
 - 著作権表示を残すことだけを条件とする、広く知られたライセンスだから。  
   It is widely known and only requires keeping the copyright notice.
-@@VERIFY@@
+
+### 検証で見つけた不具合 / Defects found during verification
+
+1〜3 は公開前に直した。4 は 0.4.0 に入っていた。
+Items 1 to 3 were fixed before release. Item 4 shipped in 0.4.0.
+
+1. **Ubuntu で `apt` を使って更新すると、再起動後に VPN が通信できなくなるところだった / Updating with `apt` on Ubuntu would have broken the VPN after a reboot** — `apt` は新しいパッケージを入れる前に、前のパッケージを完全に削除する。IP 転送の設定と ufw の許可が消えたままになった。`dpkg` での試験では起きなかった。引っ越しの最後に作り直すようにした。 / `apt` removes the old package completely before installing the new one, so the IP forwarding settings and ufw permissions stayed deleted. Testing with `dpkg` did not show this. They are now recreated at the end of the migration.
+2. **RPM の更新後に、サービスの自動起動が無効になった / Services were no longer enabled after the RPM update** — 名前の変わったパッケージは新規の導入とみなされ、サービスが初期値の「無効」に戻された。その後で有効にするようにした。 / A renamed package counts as a new installation, which reset the services to disabled. They are now enabled afterwards.
+3. **更新後に、不要な初期設定の案内が出た / A needless setup hint appeared after updating** — 引っ越したときは出さないようにした。 / It is no longer shown after a migration.
+4. **RPM が、自分自身と競合すると宣言していた / The RPM declared a conflict with itself** — 0.4.0 の改名で、0.1.0 との競合の指定まで書き換えていた。前のパッケージを置き換える指定に変えた。 / The rename in 0.4.0 also changed the entry meant for 0.1.0. It is now replaced by entries that supersede the old packages.
+
+### 検証 / Verification
+
+- 公開済みの版を入れて利用者を作り、接続したまま更新した。Ubuntu 24.04 は 0.3.1 から、26.04 は 0.4.0 から (どちらも `apt`)、Rocky Linux 10 は 0.4.0 と 0.1.0 から。利用者、履歴、鍵、共通フレーズ、監査ログ、IP 転送、ファイアウォールの許可、自動起動が引き継がれ、更新後も接続できた。  
+  Published versions were installed, given a user and updated while connected: Ubuntu 24.04 from 0.3.1 and 26.04 from 0.4.0 (both with `apt`), and Rocky Linux 10 from 0.4.0 and 0.1.0. Users, history, keys, the shared phrase, the audit log, IP forwarding, firewall permissions and autostart were carried over, and connecting still worked.
+- 0.3.1 と 0.4.0 で作ったバックアップを復元できた。  
+  Backups made with 0.3.1 and 0.4.0 can be restored.
+- 結合試験 203 件が、3 つの OS で全て通った。26.04 では 1 回目に 1 台が接続できず、関連する 6 件が失敗した。サーバー役と端末役の pppd が同じ VM でほぼ同時に起動し、乱数の種が一致したためで、再実行では通った。  
+  All 203 end-to-end checks pass on the three systems. On 26.04, one device failed to connect in the first run, failing six related checks: the server and client pppd started almost together in the same VM and got the same random seed. They passed when rerun.
 ## 0.4.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
