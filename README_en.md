@@ -36,7 +36,8 @@ Rocky Linux and AlmaLinux:
 sudo dnf upgrade && sudo reboot                 # keep the kernel and its L2TP modules in step
 sudo dnf install epel-release                   # provides strongSwan, xl2tpd and others
 curl -fLO https://github.com/masarusanuki/MonbanVPN/releases/latest/download/monban_vpn-latest.el10.noarch.rpm
-sudo dnf install ./monban_vpn-latest.el10.noarch.rpm
+sudo rpm --import https://raw.githubusercontent.com/masarusanuki/MonbanVPN/main/packaging/RPM-GPG-KEY-MonbanVPN   # public key for checking the signature
+sudo dnf install --setopt=localpkg_gpgcheck=1 ./monban_vpn-latest.el10.noarch.rpm
 sudo monban_vpn_setup --admin ADMIN_NAME --email ADMIN_EMAIL
 ```
 
@@ -174,7 +175,7 @@ A backup cannot be restored without its passphrase. Traffic records and web reco
 
 ### Update and removal
 
-Install the latest package with `sudo dnf install ./monban_vpn-latest.el10.noarch.rpm`, or `sudo apt install ./monban-vpn-latest_all.deb` on Ubuntu. Settings, users and logs are kept. Read the [changelog](CHANGELOG.md) and make a backup first.
+Install the latest package with `sudo dnf install --setopt=localpkg_gpgcheck=1 ./monban_vpn-latest.el10.noarch.rpm`, or `sudo apt install ./monban-vpn-latest_all.deb` on Ubuntu. Settings, users and logs are kept. Read the [changelog](CHANGELOG.md) and make a backup first.
 
 `sudo dnf remove monban_vpn` or `sudo apt remove monban-vpn` leaves settings, users, logs, keys and the opened firewall ports in place.
 

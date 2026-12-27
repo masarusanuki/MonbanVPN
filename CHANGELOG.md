@@ -6,6 +6,15 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [0.9.3] - 2026-12-27
+
+### セキュリティ / Security
+
+- **RPM に署名を付けました。** 公開鍵を登録し、`dnf` に `--setopt=localpkg_gpgcheck=1` を付けて入れると、偽物や書き換えられたものを断ります。手順と鍵の指紋は[手引き](docs/install.md#手順-4-monbanvpn-を入れる)にあります。これまでのコマンドでも更新できますが、その場合、署名の有無は確かめられません。0.9.2 以前の RPM と、Ubuntu 用の deb には署名がありません。  
+  **The RPM is now signed.** Import the public key and install with `dnf --setopt=localpkg_gpgcheck=1`, and forged or altered packages are refused. The steps and the key fingerprint are in the [guide](docs/install.md#手順-4-monbanvpn-を入れる) (in Japanese). The previous command still works but does not check that a signature is present. RPMs up to 0.9.2 and the Ubuntu deb are not signed.
+
+MonbanVPN の動きは 0.9.2 と同じです。 / MonbanVPN itself behaves the same as 0.9.2.
+
 ## [0.9.2] - 2026-12-27
 
 ### セキュリティ / Security
@@ -391,6 +400,7 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
+[0.9.3]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.8.0...v0.9.0

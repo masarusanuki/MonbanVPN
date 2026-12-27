@@ -4,6 +4,7 @@ import base64
 import dataclasses
 import inspect
 import contextlib
+import hashlib
 import io
 import ipaddress
 import json
@@ -1116,6 +1117,22 @@ class Ops(unittest.TestCase):
             if name.endswith(".py") and name not in ("backup.py", "cli.py"):        # この 2 つは root のコマンドで動く
                 with open(os.path.join(folder, name)) as f:
                     self.assertNotRegex(f.read(), r'"(systemctl|swanctl|systemd-run|sh|bash)"', name)
+
+
+class SigningKey(unittest.TestCase):
+    def test_guide_shows_the_fingerprint(self):
+        """説明書の指紋は、同梱の公開鍵のもの。秘密鍵を誤って入れていない。"""
+        root = os.path.join(os.path.dirname(__file__), "..")
+        with open(os.path.join(root, "packaging/RPM-GPG-KEY-MonbanVPN")) as f:
+            text = f.read()
+        self.assertTrue(text.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"))
+        self.assertNotIn("PRIVATE", text)
+        data = base64.b64decode(text.split("\n\n", 1)[1].split("\n=", 1)[0])
+        self.assertEqual(data[0], 0x99)         # 公開鍵のパケット。長さは 2 バイト
+        end = 3 + int.from_bytes(data[1:3], "big")
+        digest = hashlib.sha1(data[:end]).hexdigest().upper()
+        with open(os.path.join(root, "docs/install.md")) as f:
+            self.assertIn(digest, f.read().replace(" ", ""))
 
 
 class Version(unittest.TestCase):

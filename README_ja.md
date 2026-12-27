@@ -36,7 +36,8 @@ Rocky Linux / AlmaLinux:
 sudo dnf upgrade && sudo reboot                 # カーネルと L2TP の部品の版をそろえる
 sudo dnf install epel-release                   # strongSwan、xl2tpd などの配布元
 curl -fLO https://github.com/masarusanuki/MonbanVPN/releases/latest/download/monban_vpn-latest.el10.noarch.rpm
-sudo dnf install ./monban_vpn-latest.el10.noarch.rpm
+sudo rpm --import https://raw.githubusercontent.com/masarusanuki/MonbanVPN/main/packaging/RPM-GPG-KEY-MonbanVPN   # 署名を確かめるための公開鍵
+sudo dnf install --setopt=localpkg_gpgcheck=1 ./monban_vpn-latest.el10.noarch.rpm
 sudo monban_vpn_setup --admin 管理者名 --email 管理者のメールアドレス
 ```
 
@@ -172,7 +173,7 @@ sudo monban_vpn_ctl restore /root/monban_vpn.backup    # 復元 (接続中の利
 1. 変更と一緒に、`CHANGELOG.md` へ書きます。1 つの項目の中に、日本語、英語の順で続けます。
 2. `packaging/monban_vpn.spec` の `Version` と `%changelog`、`monban_vpn/__init__.py` の `__version__` を新しい番号にします。食い違うと単体テストが失敗します。
 3. 単体テストと結合テストを通し、`main` に反映します。
-4. `v0.2.0` のようなタグを付け、GitHub Releases に RPM、deb と変更履歴を載せます。同じものを `monban_vpn-latest.el10.noarch.rpm` と `monban-vpn-latest_all.deb` という名前でも載せます (最新版への固定リンクのため)。
+4. `v0.2.0` のようなタグを付け、`packaging/release.sh` でパッケージを作り、`packaging/sign-rpm.sh` で RPM に署名します。GitHub Releases に RPM、deb と変更履歴を載せます。同じものを `monban_vpn-latest.el10.noarch.rpm` と `monban-vpn-latest_all.deb` という名前でも載せます (最新版への固定リンクのため)。
 
 ## 開発
 

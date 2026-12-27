@@ -1,5 +1,5 @@
 Name:           monban_vpn
-Version:        0.9.2
+Version:        0.9.3
 Release:        1%{?dist}
 Summary:        L2TP/IPsec remote access VPN with e-mail MFA and a web console
 License:        MIT
@@ -110,6 +110,9 @@ fi
 %{_datadir}/selinux/packages/monban_vpn.cil
 
 %changelog
+* Sun Dec 27 2026 MonbanVPN developers <noreply@github.com> - 0.9.3-1
+- RPM に署名を付けた / Sign the RPM
+
 * Sun Dec 27 2026 MonbanVPN developers <noreply@github.com> - 0.9.2-1
 - コードを入力しない接続を繰り返す利用者には、入力前のインターネットも止める / Block the internet before the code too for users who keep connecting without entering it
 

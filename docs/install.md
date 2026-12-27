@@ -151,16 +151,30 @@ MonbanVPN の本体は、`monban_vpn` という名前のパッケージです。
 
 ```bash
 curl -fLO https://github.com/masarusanuki/MonbanVPN/releases/latest/download/monban_vpn-latest.el10.noarch.rpm
-sudo dnf install ./monban_vpn-latest.el10.noarch.rpm
+curl -fLO https://raw.githubusercontent.com/masarusanuki/MonbanVPN/main/packaging/RPM-GPG-KEY-MonbanVPN
+gpg --show-keys --with-fingerprint RPM-GPG-KEY-MonbanVPN
 ```
 
-サーバーがインターネットに出られない場合は、手元のパソコンのブラウザーで上のリンクから保存し、サーバーへコピーしてから、2 行目を実行します。
+RPM には署名があります (0.9.3 から)。表示された指紋が、次と同じか確かめます。
+
+```
+5C76 CEDF 65AD D8C5 1DE7  1B06 CF75 49F9 AD80 B1FF
+```
+
+同じなら、公開鍵を登録して入れます。登録は、サーバーごとに最初の 1 回だけです。
 
 ```bash
-scp monban_vpn-latest.el10.noarch.rpm ユーザー名@サーバーの IP:
+sudo rpm --import RPM-GPG-KEY-MonbanVPN
+sudo dnf install --setopt=localpkg_gpgcheck=1 ./monban_vpn-latest.el10.noarch.rpm
 ```
 
-ダウンロードしたファイルは、`sha256sum` の値がリリースページの SHA-256 と同じか確かめてください。
+**`--setopt=localpkg_gpgcheck=1` を必ず付けてください。** 付けないと、`dnf` は、ファイルを直接指定したときに署名の有無を確かめません。付けると、署名がないもの、書き換えられたもの、別の鍵で署名されたものは入りません。`GPG check FAILED` や `is not signed` と出たら、入れずにダウンロードし直してください。
+
+サーバーがインターネットに出られない場合は、手元のパソコンのブラウザーで上の 2 つのリンクから保存し、サーバーへコピーしてから、指紋の確認から先を実行します。
+
+```bash
+scp monban_vpn-latest.el10.noarch.rpm RPM-GPG-KEY-MonbanVPN ユーザー名@サーバーの IP:
+```
 
 手順 3 が済んでいれば、入るのは MonbanVPN の 1 つだけです。インターネットに出られないサーバーでも、手順 3 まで済んでいれば手順 4 は実行できます。
 
@@ -208,7 +222,7 @@ Ubuntu Server 24.04 LTS と 26.04 LTS で使えます。必要なソフトは全
    sudo apt install ./monban-vpn-latest_all.deb
    ```
 
-   サーバーがインターネットに出られない場合のコピーのしかたと、SHA-256 の確認は、[手順 4](#手順-4-monbanvpn-を入れる) と同じです。入れたあとの版は `dpkg -l monban-vpn` で確かめられます。
+   サーバーがインターネットに出られない場合のコピーのしかたは、[手順 4](#手順-4-monbanvpn-を入れる) と同じです。deb には署名がないので、`sha256sum` の値がリリースページの SHA-256 と同じか確かめてください。入れたあとの版は `dpkg -l monban-vpn` で確かめられます。
 
 IPsec を別の方法 (`strongswan-starter` パッケージの `ipsec.conf`) で使っているサーバーには入れられません。同じポートを取り合うためです。
 
@@ -718,10 +732,10 @@ sudo monban_vpn_ctl restore /root/monban_vpn_20261227.backup
 ### 更新
 
 ```bash
-sudo dnf install ./monban_vpn-latest.el10.noarch.rpm     # Ubuntu: sudo apt install ./monban-vpn-latest_all.deb
+sudo dnf install --setopt=localpkg_gpgcheck=1 ./monban_vpn-latest.el10.noarch.rpm     # Ubuntu: sudo apt install ./monban-vpn-latest_all.deb
 ```
 
-最新版は[手順 4](#手順-4-monbanvpn-を入れる) と同じリンクからダウンロードします。設定、利用者、ログは引き継がれます。先に[変更履歴](../CHANGELOG.md)を読み、バックアップを取ってください。今の版は、管理画面の一番下に表示されます。
+最新版は[手順 4](#手順-4-monbanvpn-を入れる) と同じリンクからダウンロードします。RHEL 系で、公開鍵をまだ登録していないサーバーでは、先に手順 4 のとおり登録します。設定、利用者、ログは引き継がれます。先に[変更履歴](../CHANGELOG.md)を読み、バックアップを取ってください。今の版は、管理画面の一番下に表示されます。
 
 更新では、接続中の利用者を切らないよう、L2TP と strongSwan を再起動しません。変更履歴に再起動が必要と書いてある版では、都合のよいときに `sudo systemctl restart strongswan monban_vpn_l2tp` を実行するか、サーバーを再起動してください。
 

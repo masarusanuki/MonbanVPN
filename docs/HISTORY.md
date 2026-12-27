@@ -6,6 +6,25 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.9.3 (2026-12-27)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 46 | RPM に署名を付ける | Sign the RPM |
+
+### 主な判断 / Key decisions
+
+- 秘密鍵は、合言葉を付けて管理者の手元にだけ置き、GitHub には預けない。預ければ署名を自動にできるが、アカウントを乗っ取られたときに、偽物にも正しい署名が付いてしまう。代わりに、公開のたびに人が署名する。  
+  The private key stays with the maintainer, protected by a passphrase, and is not stored on GitHub. Storing it there would allow automatic signing, but whoever took over the account could then sign forged packages. A person signs each release instead.
+- 署名の道具は通信しないコンテナの中で動かし、署名の後、その公開鍵だけを登録した状態で確かめる。  
+  Signing runs in a container without network access. The result is then checked with only that public key imported.
+- 鍵は RSA 4096 とし、期限を付けない。期限が切れると、公開済みの RPM も確かめられなくなるため。  
+  The key is RSA 4096 and does not expire, because RPMs already published could no longer be checked after expiry.
+- `dnf` は、ファイルを直接指定すると署名の有無を確かめない。手順に、確かめる指定を加えた。  
+  `dnf` does not require a signature when given a file directly, so the steps now include the option that does.
+
 ## 0.9.2 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
