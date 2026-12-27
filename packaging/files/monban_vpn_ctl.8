@@ -343,7 +343,7 @@ sudo monban_vpn_ctl admin\-code boss
 .RE
 .fi
 .SS access\-reset
-set access で決めた接続元の制限を全て消します。失敗が重なってできた接続元ごとの制限も消します。管理画面は、config.toml の admin_networks から開けるようになります。
+set access で決めた制限を全て初期値に戻します。失敗が重なってできた接続元ごとの制限も消します。管理画面は、config.toml の admin_networks から開けるようになります。VPN から管理画面を開ける利用者も「全員」に戻るので、絞っていた場合は set access admin_vpn=... で設定し直してください。
 .PP
 .nf
 .RS 4

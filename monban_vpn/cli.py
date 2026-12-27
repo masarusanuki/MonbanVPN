@@ -302,7 +302,7 @@ def parser() -> argparse.ArgumentParser:
     add("admin-set", "管理者の作成・パスワード再設定", "name", "email")
     add("admin-delete", "管理者の削除", "name")
     add("admin-code", "メール不通時のログインコードを発行 (10 分有効)", "name")
-    add("access-reset", "IP アドレスによるアクセス制限を解除 (管理画面を開けなくなったとき)")
+    add("access-reset", "アクセス制限を初期値に戻す (管理画面を開けなくなったとき)")
     add("backup", "暗号化したバックアップを作る", "file")
     add("restore", "バックアップから戻す (接続中の利用者は切断されます)", "file")
     add("help", "説明の表示").add_argument("command", nargs="?", choices=[*sub.choices, "man"], metavar="コマンド", help="説明を見たいコマンド")
@@ -351,7 +351,8 @@ def run(args: argparse.Namespace) -> None:
         print("削除しました")
     elif cmd == "access-reset":
         rpc.call(sock, "access_reset")
-        print("解除しました。管理画面は config.toml の admin_networks から開けます")
+        print("初期値に戻しました。管理画面は config.toml の admin_networks から開けます",
+              "VPN から管理画面を開ける利用者も「全員」に戻りました。絞るには set access admin_vpn=名前 を実行してください", sep="\n")
     else:
         print(rpc.call(sock, "admin_code", name=args.name)["code"])
 

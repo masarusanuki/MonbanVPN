@@ -46,6 +46,13 @@ The first stable release: a real Windows PC connects, the tests run by themselve
   **A name typed at the sign-in page could appear in the alert e-mail even though it is not registered.**
 - 利用者の一覧で「ロック中」と出る基準が、実際の制限と違っていた点を直しました。 / The "locked" mark in the user list used the wrong threshold.
 
+### 覚えておくこと / Worth knowing
+
+- **`monban_vpn_ctl access-reset` は、接続元の制限だけでなく「VPN から管理画面を開ける利用者」も初期値 (全員) に戻します。** これまでもそうでしたが、どこにも書いていませんでした。実行後は `set access admin_vpn=名前` で設定し直してください。コマンドも、戻したことを画面に出すようにしました。  
+  **`monban_vpn_ctl access-reset` also resets who may open the console over the VPN back to everyone**, not just the source-address limits. That was always true but undocumented; the command now says so, and `set access admin_vpn=NAME` puts it back.
+- RTX などのルーターでは、**UDP 500 と UDP 4500 に加えて ESP の転送も要ります** (自分でグローバル IP を持つ端末が使います)。手引きが 2 つだけと書いていたのを直しました。  
+  Routers must forward **ESP as well as UDP 500 and 4500**; the guide said only the two.
+
 ## [0.9.2] - 2026-12-27
 
 ### セキュリティ / Security

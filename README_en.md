@@ -57,7 +57,7 @@ sudo monban_vpn_setup --admin ADMIN_NAME --email ADMIN_EMAIL
 2. Until mail is configured, sign in with the code from `sudo monban_vpn_ctl admin-code ADMIN_NAME`.
 3. On 「アドレス」 (Addresses), set the server address and the DNS servers. On 「メール」 (Mail), set the outgoing mail server. Then add users on 「ユーザー」 (Users).
    Without a browser, use the commands instead: `sudo monban_vpn_ctl set network server_address=HOST dns1=DNS_SERVER`, then `sudo monban_vpn_ctl user-add NAME EMAIL`. Add `--mfa off` if mail is not configured; the user then connects with only the password.
-4. On 「端末の設定」 (Device setup), download the Windows script and the macOS profile for your users. The shared phrase is shown when you add a user and on 「設定」 (Settings).
+4. On 「端末の設定」 (Device setup), download the Windows setup package (a ZIP: users extract it and double-click `setup.cmd`) and the macOS profile for your users. The shared phrase is shown when you add a user and on 「設定」 (Settings).
 
 If the server is behind a router, forward **UDP 500 and UDP 4500** to it. Do not forward UDP 1701. Enter the router's global IP on 「アドレス」 so that Windows can connect without extra settings.
 

@@ -55,8 +55,10 @@ DETAILS = {
                   "admin-set boss boss@example.jp"),
     "admin-delete": ("管理者を削除します。", "admin-delete boss"),
     "admin-code": ("管理画面のログインで求められる確認コードを発行します。メールが届かないときに使います。10 分間、1 回だけ使えます。", "admin-code boss"),
-    "access-reset": ("set access で決めた接続元の制限を全て消します。失敗が重なってできた接続元ごとの制限も消します。"
-                     "管理画面は、config.toml の admin_networks から開けるようになります。", "access-reset"),
+    "access-reset": ("set access で決めた制限を全て初期値に戻します。失敗が重なってできた接続元ごとの制限も消します。"
+                     "管理画面は、config.toml の admin_networks から開けるようになります。"
+                     "VPN から管理画面を開ける利用者も「全員」に戻るので、絞っていた場合は set access admin_vpn=... で設定し直してください。",
+                     "access-reset"),
     "backup": ("設定、利用者、鍵、証明書、接続履歴、監査ログを、暗号化した 1 つのファイルに保存します。通信記録と Web 記録は含みません。"
                "決めたパスフレーズ (12 文字以上) を忘れると、復元できません。", "backup /root/monban_vpn.backup"),
     "restore": ("バックアップの時点に戻します。今の状態は別の場所に残します。接続中の利用者は切断されます。", "restore /root/monban_vpn.backup"),
