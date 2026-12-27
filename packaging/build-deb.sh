@@ -14,6 +14,7 @@ mv "$T/etc/vpngate_secure/config.toml" "$T/usr/share/vpngate_secure/config.toml"
 DOC=$T/usr/share/doc/vpngate-secure
 mkdir -p "$DOC" "$T/DEBIAN" dist
 cp -r README.md README_ja.md README_en.md CHANGELOG.md docs "$DOC/"
+install -m644 LICENSE "$DOC/copyright"
 install -m644 packaging/debian/conffiles "$T/DEBIAN/"
 install -m755 packaging/debian/{postinst,prerm,postrm} "$T/DEBIAN/"
 sed -i -e '/^@RENAME_POST@$/{r packaging/files/rename-post.sh' -e 'd}' "$T/DEBIAN/postinst"

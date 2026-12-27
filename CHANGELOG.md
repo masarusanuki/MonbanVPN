@@ -6,6 +6,11 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## 未公開 / Unreleased
+
+- ライセンスを MIT に決めました。著作権表示を残せば、自由に使い、改変し、配布できます。  
+  The license is now MIT: use, modify and redistribute it freely, as long as the copyright notice is kept.
+
 ## [0.4.0] - 2026-12-27
 
 ### 変更 / Changed

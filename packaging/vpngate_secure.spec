@@ -2,7 +2,7 @@ Name:           vpngate_secure
 Version:        0.4.0
 Release:        1%{?dist}
 Summary:        L2TP/IPsec remote access VPN with e-mail MFA and a web console
-License:        Proprietary
+License:        MIT
 URL:            https://github.com/masarusanuki/vpngate_secure
 Source0:        %{name}-%{version}.tar.gz
 BuildArch:      noarch
@@ -63,6 +63,7 @@ fi
 [ $1 -gt 0 ] || rm -rf %{_datadir}/vpngate_secure
 
 %files
+%license LICENSE
 %doc README.md README_ja.md README_en.md CHANGELOG.md docs
 %dir %{_sysconfdir}/vpngate_secure
 %dir %{_sysconfdir}/vpngate_secure/tls

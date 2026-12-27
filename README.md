@@ -18,3 +18,5 @@ A remote-access VPN with e-mail code authentication that works with the VPN clie
 | 開発記録 / Development history | [docs/HISTORY.md](docs/HISTORY.md) | [docs/HISTORY.md](docs/HISTORY.md) |
 
 筑波大学の「VPN Gate」とは関係ありません。 / Not related to the University of Tsukuba's "VPN Gate".
+
+ライセンス / License: [MIT](LICENSE) © 2026 masarusanuki

@@ -179,3 +179,7 @@ python3 -m unittest discover -s tests   # unit tests (as root with nft and squid
 `tests/e2e/` makes real IPsec connections inside a throwaway VM, and `tests/e2e/load.py` connects 100 devices at once. They rewrite the network and firewall, so **never run them on a production machine**. See [docs/architecture.md](docs/architecture.md) (Japanese) for the design and [docs/HISTORY.md](docs/HISTORY.md) (Japanese and English) for the history.
 
 Versions follow Semantic Versioning. Published packages are never replaced; fixes always get a new number.
+
+## License
+
+[MIT](LICENSE). Use, modify and redistribute it freely, as long as the copyright notice (© 2026 masarusanuki) is kept. There is no warranty.

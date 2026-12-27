@@ -175,3 +175,7 @@ python3 -m unittest discover -s tests   # 単体テスト (root と nft、squid 
 `tests/e2e/load.py` は、100 台が一斉に接続する負荷試験です。
 
 `tests/e2e/` は、使い捨ての VM の中で実際に IPsec 接続を行う結合テストです。ネットワークとファイアウォールを書き換えるので、**本番機では実行しないでください**。仕組みは [docs/architecture.md](docs/architecture.md) にあります。
+
+## ライセンス
+
+[MIT ライセンス](LICENSE)です。著作権表示 (© 2026 masarusanuki) を残せば、自由に使い、改変し、配布できます。無保証です。
