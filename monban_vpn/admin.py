@@ -85,6 +85,7 @@ KIND_LABELS = {
     "log.pruned": "古いログを削除",
     "log.forward_dropped": "syslog 転送の取りこぼし",
     "firewall.restored": "遮断ルールを復旧",
+    "firewall.routes_changed": "経路が変わり遮断ルールを作り直し",
     "log.base_sealed": "ログの起点を封印 (更新時に 1 回)", "psk.load_failed": "共通フレーズの反映失敗", "proxy.apply_failed": "プロキシへの反映失敗",
     "system.started": "システム起動",
 }
@@ -396,11 +397,7 @@ def create_app(call: Callable[..., Any] | None = None) -> Flask:
     def web() -> ResponseReturnValue:
         filt = log_filter() | {"user": request.args.get("user", "").strip()[:64], "device": wanted_device()}
         csv_out = request.args.get("format") == "csv"
-        try:
-            before = int(request.args.get("before", "") or 0) or None
-        except ValueError:
-            before = None
-        out = api("web_log", before=before, limit=20000 if csv_out else 200, **filt)
+        out = api("web_log", before=number(request.args.get("before")) or None, limit=20000 if csv_out else 200, **filt)
         if csv_out:
             return as_csv("web", ["ts", "user", "device", "ip", "method", "host", "url", "status", "bytes", "up", "ms",
                                   "type", "action", "decrypted"], out["rows"])
@@ -533,10 +530,7 @@ def create_app(call: Callable[..., Any] | None = None) -> Flask:
                                "level": request.args.get("level", "")[:10]}
         if request.args.get("format") == "csv":
             return as_csv("audit", EVENT_FIELDS, api("export_events", **filt))
-        try:
-            before = int(request.args.get("before", "") or 0) or None
-        except ValueError:
-            before = None
+        before = number(request.args.get("before")) or None
         args = {k: v for k, v in request.args.items() if k in ("kind", "level", "text", "from", "to")}
         return render_template("logs.html", events=api("list_events", before=before, **filt), args=args)
 

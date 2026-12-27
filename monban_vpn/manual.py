@@ -45,15 +45,18 @@ DETAILS = {
     "mail-test": ("保存してある設定で、テストメールを送ります。", "mail-test admin@example.jp"),
     "psk-show": ("全員の端末に設定する共通フレーズ (事前共有キー) を表示します。", "psk-show"),
     "psk-set": ("共通フレーズを変えます。変えた後は、全員の端末で設定し直しが必要です。", "psk-set --generate\npsk-set"),
-    "client-file": ("端末に配るファイルを作り、指定した名前で保存します。windows は PowerShell のスクリプト、mac-profile と mac-script は macOS 用、"
-                    "ca は proxy_mode が inspect のときに端末へ入れる証明書です。同じ名前のファイルがあると止まります。",
-                    "client-file windows vpn.ps1\nclient-file mac-profile vpn.mobileconfig"),
+    "client-file": ("端末に配るファイルを作り、指定した名前で保存します。windows-zip は利用者に渡す ZIP (展開して setup.cmd を押すだけ)、"
+                    "windows はその中の PowerShell スクリプトだけ、mac-profile と mac-script は macOS 用、"
+                    "ca は proxy_mode が inspect のときに端末へ入れる証明書です。共通フレーズはどれにも入りません。"
+                    "同じ名前のファイルがあると止まります。",
+                    "client-file windows-zip vpn-windows-setup.zip\nclient-file mac-profile vpn.mobileconfig"),
     "admin-list": ("管理画面にログインできる管理者を表示します。", "admin-list"),
     "admin-set": ("管理者を作ります。同じ名前の管理者がいれば、メールアドレスとパスワードを置き換えます。パスワードは 12 文字以上です。",
                   "admin-set boss boss@example.jp"),
     "admin-delete": ("管理者を削除します。", "admin-delete boss"),
     "admin-code": ("管理画面のログインで求められる確認コードを発行します。メールが届かないときに使います。10 分間、1 回だけ使えます。", "admin-code boss"),
-    "access-reset": ("set access で決めた接続元の制限を全て消します。管理画面は、config.toml の admin_networks から開けるようになります。", "access-reset"),
+    "access-reset": ("set access で決めた接続元の制限を全て消します。失敗が重なってできた接続元ごとの制限も消します。"
+                     "管理画面は、config.toml の admin_networks から開けるようになります。", "access-reset"),
     "backup": ("設定、利用者、鍵、証明書、接続履歴、監査ログを、暗号化した 1 つのファイルに保存します。通信記録と Web 記録は含みません。"
                "決めたパスフレーズ (12 文字以上) を忘れると、復元できません。", "backup /root/monban_vpn.backup"),
     "restore": ("バックアップの時点に戻します。今の状態は別の場所に残します。接続中の利用者は切断されます。", "restore /root/monban_vpn.backup"),

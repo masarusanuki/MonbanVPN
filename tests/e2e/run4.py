@@ -2,7 +2,7 @@
 import re
 import time
 
-from lib import ADMIN, PSK, curl, down, finish, login, ok, post, sh, ui, up
+from lib import A, ADMIN, PSK, curl, down, finish, login, ok, post, sh, ui, up
 
 login()
 base = {"before_code": "internet", "server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
@@ -65,6 +65,9 @@ ok("プロキシで許可外のポートへは出られない", "code=403" in cu
 time.sleep(1); page = ui("/web?user=old"); ok("どちらも Web 記録に残る", "/viapac" in page and "/direct" in page)
 page = ui("/traffic?user=old"); ok("プロキシ経由の宛先 IP も通信記録に残る", re.search(r"192\.168\.50\.10<td>TCP<td[^>]*>443", page) and re.search(r"192\.168\.50\.10<td>TCP<td[^>]*>80 ", page), page[-900:])
 ok("端末用ファイルに自動設定が入る", "wpad.dat" in ui("/clients/windows") and "ProxyAutoConfigURLString" in ui("/clients/mac-profile"))
+r = sh("ip netns exec lan curl -sk -b /tmp/jar -o /tmp/w4.zip -w '%{http_code} %{content_type}' " + A + "/clients/windows-zip; "
+       "python3 -c \"import zipfile; z=zipfile.ZipFile('/tmp/w4.zip'); print(sorted(z.namelist())); print(len(z.read('vpn-windows.ps1')))\"")
+ok("画面から Windows の設定パッケージを保存できる", "200" in r and "setup.cmd" in r and "はじめにお読みください.txt" in r, r[-300:])
 post("/web/settings", P | {"proxy_mode": "off"}); down("c3")
 
 # --- 既存ルーターの内側へ置く: 203.0.113.9 がルーターのグローバル IP、172.16.9.1 がこのサーバー ---

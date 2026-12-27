@@ -38,7 +38,9 @@ def _source_rules(access: Access) -> str:
     log = 'limit rate 5/second burst 20 packets log prefix "monban_vpn_source: " level warn'
     wrong = [f"ip saddr {{ {_elements(access.vpn_deny)} }}"] if access.vpn_deny else []
     if access.vpn_allow:
-        wrong += [f"ip saddr != {{ {_elements(access.vpn_allow)} }}", "meta nfproto ipv6"]
+        wrong.append(f"ip saddr != {{ {_elements(access.vpn_allow)} }}")
+    # L2TP も PPP も IPv4 でだけ動かすので、IPv6 の入口は常に閉じる (接続元の制限が効かなくなるのを防ぐ)
+    wrong.append("meta nfproto ipv6")
     return "\n    ".join(f"{proto} {src} {verdict}" for src in wrong for proto, verdict in (
         ("udp dport { 500, 4500 }", log), ("udp dport { 500, 4500 }", "drop"), ("meta l4proto esp", "drop")))
 
@@ -82,7 +84,8 @@ def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs =
     early = net.before_code == "internet" and routes is not None and not (web and web["mode"] != "off")
     intranet = _elements(net.intranet(routes or ()))
     dns = _elements(d for d in net.dns if not any(d in n for n in net.denied_networks))
-    early_dns = f"ip daddr {{ {dns} }} meta l4proto {{ tcp, udp }} th dport 53 accept" if dns else ""
+    # 記録を残すため accept ではなく forward_allowed へ送る。TCP (ゾーン転送や大量の持ち出し) は通さない
+    early_dns = f"ip daddr {{ {dns} }} udp dport 53 jump forward_allowed" if dns else ""
     early_nat = "iifname . ip saddr @waiting goto captive_early" if early else ""
     early_jump = "iifname . ip saddr != @authorized iifname . ip saddr @waiting jump forward_early" if early else ""
     early_chain = f"""
@@ -102,7 +105,9 @@ def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs =
     inner = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT}, {proxy.EXPLICIT_PORT} }}"
     web_dnat = web_in = quic = web_out = ""
     if web and web["mode"] != "off":
-        skip = [f"ip daddr {{ {_elements(n)} }} return" for n in (web["bypass"], net.denied_networks) if n]
+        # 利用者どうしの通信は、プロキシを通すと出口で捨てられるだけなので回さない
+        skip = [f"ip daddr {net.client_network()} return"]
+        skip += [f"ip daddr {{ {_elements(n)} }} return" for n in (web["bypass"], net.denied_networks) if n]
         web_dnat = "\n    ".join([
             # 到達を許可していない宛先は転送せず、forward チェーンで拒否させる
             *skip, f"ip daddr != {{ {allowed} }} return", "fib daddr type local return",
@@ -299,6 +304,8 @@ table {TABLE} {{
 
 
 class Firewall:
+    routes: Iterable[IPv4Network] | None = ()       # 最後にルールを書いたときの、サーバーの経路
+
     def __init__(self, cfg: Config, net: Network | None = None, web: Mapping[str, Any] | None = None) -> None:
         self.cfg, self.web = cfg, web
         self.net = cast(Network, net)       # 作った後に Engine が必ず入れる
@@ -323,10 +330,19 @@ class Firewall:
                               capture_output=True, check=check, timeout=10)
 
     def apply(self, authorized: Pairs = (), sessions: Pairs = (), console: Pairs = (), waiting: Pairs = ()) -> None:
+        routes = self._routes()
         self._nft(ruleset(self.cfg, self.net, authorized, sessions, self.web, self.squid_uid,
-                          self.access, console, self._routes(), waiting))
+                          self.access, console, routes, waiting))
+        self.routes = routes
         for _, ip in authorized:
             self._arp("replace", ip)
+
+    def routes_changed(self) -> bool:
+        """確認コードの前に社内とみなす範囲は、ルールを書いた時点の経路で決まる。後から経路が増えていないか調べる。"""
+        if self.net.before_code != "internet" or (self.web and self.web["mode"] != "off"):
+            return False
+        now, before = self._routes(), self.routes
+        return (now is None) != (before is None) or (now is not None and before is not None and list(now) != list(before))
 
     def present(self) -> bool:
         return subprocess.run(["nft", "list", "chain", "inet", "monban_vpn", "forward_vpn"],

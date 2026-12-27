@@ -6,12 +6,25 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
-## [0.9.3] - 2026-12-27
+## [1.0.0] - 2026-12-27
+
+最初の正式版です。実機の Windows での接続、3 つの OS での自動試験、パッケージの署名がそろいました。  
+The first stable release: a real Windows PC connects, the tests run by themselves on three operating systems, and the package is signed.
+
+### 追加 / Added
+
+- **Windows の利用者に渡す設定パッケージ (ZIP) を作れるようになりました。** 展開して `setup.cmd` をダブルクリックするだけで、接続の追加、接続後に認証ページを自動で開く設定、使い方の説明までそろいます。PowerShell を開く必要はありません。管理画面の「端末の設定」か、`monban_vpn_ctl client-file windows-zip ファイル名` で作れます。共通フレーズは入っていないので、これまでどおり別に伝えてください。  
+  **A setup package (ZIP) for Windows users.** They extract it and double-click `setup.cmd`: the connection, the automatic sign-in page and the instructions are all set up, with no PowerShell to open. Build it from the console or with `monban_vpn_ctl client-file windows-zip FILE`. It does not contain the shared phrase, so keep telling users that separately.
 
 ### セキュリティ / Security
 
 - **RPM に署名を付けました。** 公開鍵を登録し、`dnf` に `--setopt=localpkg_gpgcheck=1` を付けて入れると、偽物や書き換えられたものを断ります。手順と鍵の指紋は[手引き](docs/install.md#手順-4-monbanvpn-を入れる)にあります。これまでのコマンドでも更新できますが、その場合、署名の有無は確かめられません。0.9.2 以前の RPM と、Ubuntu 用の deb には署名がありません。  
   **The RPM is now signed.** Import the public key and install with `dnf --setopt=localpkg_gpgcheck=1`, and forged or altered packages are refused. The steps and the key fingerprint are in the [guide](docs/install.md#手順-4-monbanvpn-を入れる) (in Japanese). The previous command still works but does not check that a signature is present. RPMs up to 0.9.2 and the Ubuntu deb are not signed.
+
+### 変更 / Changed
+
+- **使い捨ての VM での結合試験を、`tests/vm/vm.sh test` の 1 つのコマンドで動かせるようにしました。** GitHub への変更のたびに、3 つの OS で自動的に動きます。どの試験が何を守っているかは [docs/security.md](docs/security.md) にまとめました。  
+  **The end-to-end suites now run with a single command** and on every change in GitHub, on three operating systems. [docs/security.md](docs/security.md) (Japanese) says which test checks which defence.
 
 ### 修正 / Fixed
 
@@ -412,7 +425,7 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
-[0.9.3]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.2...v0.9.3
+[1.0.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.2...v1.0.0
 [0.9.2]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.8.0...v0.9.0

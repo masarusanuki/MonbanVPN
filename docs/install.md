@@ -155,7 +155,7 @@ curl -fLO https://raw.githubusercontent.com/masarusanuki/MonbanVPN/main/packagin
 gpg --show-keys --with-fingerprint RPM-GPG-KEY-MonbanVPN
 ```
 
-RPM には署名があります (0.9.3 から)。表示された指紋が、次と同じか確かめます。
+RPM には署名があります (1.0.0 から)。表示された指紋が、次と同じか確かめます。
 
 ```
 5C76 CEDF 65AD D8C5 1DE7  1B06 CF75 49F9 AD80 B1FF
@@ -348,7 +348,7 @@ sudo monban_vpn_ctl user-set taro --mfa on      # 作成済みの利用者を切
 | `session-list`、`session-drop` | 接続中の端末の一覧と切断 |
 | `psk-show`、`psk-set` | 共通フレーズの表示と変更 |
 | `show`、`set` | 設定の表示と変更。`network` (アドレス)、`settings` (メール、ログ、時間)、`access` (接続元の制限)、`proxy` (Web 通信の記録) |
-| `client-file` | Windows 用スクリプトと macOS 用のファイルを作る |
+| `client-file` | Windows に渡す設定パッケージ (ZIP) と、macOS 用のファイルを作る |
 | `history`、`log` | 接続履歴と監査ログ |
 
 - **説明**: `monban_vpn_ctl help` で一覧、`monban_vpn_ctl help user-add` のように書くとそのコマンドの説明と例を表示します。`monban_vpn_ctl help set` では、設定項目の意味を確かめられます。全てを続けて読むには `monban_vpn_ctl man` です。
@@ -383,7 +383,7 @@ sudo monban_vpn_ctl user-set taro --mfa on      # 作成済みの利用者を切
 1. サーバーアドレス
 2. 共通フレーズ
 3. ユーザー名とパスワード
-4. 「端末の設定」画面から保存した、Windows 用スクリプトか macOS 用のファイル
+4. 「端末の設定」画面から保存した、Windows 用の設定パッケージ (`vpn-windows-setup.zip`) か macOS 用のファイル。Windows の利用者は、展開して `setup.cmd` をダブルクリックするだけで済みます
 5. 接続の手引き ([connect.md](connect.md))
 
 ## 8. RTX からの切り替え
@@ -630,7 +630,7 @@ pp enable anonymous
 有効にすると、端末へプロキシの自動設定も渡します。
 
 - **DHCP**: 端末がアドレスの割り当て後に送る問い合わせに、プロキシの自動設定の場所 (オプション 252) を返します。macOS の VPN は、この項目を使いません。
-- **端末の設定ファイル**: Windows 用と macOS 用のファイルに、同じ設定が入ります。
+- **端末の設定ファイル**: Windows 用の設定パッケージと macOS 用のファイルに、同じ設定が入ります。
 
 自動設定を受け取らない端末の Web 通信も、必ずプロキシを通ります。
 

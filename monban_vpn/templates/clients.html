@@ -1,7 +1,8 @@
 {% extends "base.html" %}{% block title %}端末の設定{% endblock %}{% block body %}<h1>端末の設定</h1>
 <p>接続先は <strong>{{ info.server or "(未設定)" }}</strong> です。どの方法でも、利用者には共通フレーズ・ユーザー名・パスワードの 3 つを伝えます。</p>
-<h2>Windows 10 / 11</h2><section class="panel"><p><a class="button" href="/clients/windows">設定スクリプトを保存</a></p>
-<p>管理者として開いた PowerShell で実行します。接続の追加と、接続後に認証ページを自動で開く設定をまとめて行います。</p>
+<h2>Windows 10 / 11</h2><section class="panel"><p><a class="button" href="/clients/windows-zip">設定パッケージ (ZIP) を保存</a> <a class="button secondary" href="/clients/windows">スクリプトだけ保存</a></p>
+<p><strong>利用者にはこの ZIP を渡します。</strong>展開して <code>setup.cmd</code> をダブルクリックすると、接続の追加、接続後に認証ページを自動で開く設定、使い方の説明までそろいます。共通フレーズは入っていないので、別に伝えてください。</p>
+<p>スクリプトだけの場合は、管理者として開いた PowerShell で実行します。</p>
 <p>手動の場合は、設定 › ネットワークとインターネット › VPN › VPN を追加 で、種類に「事前共有キーを使った L2TP/IPsec」、サインイン情報に「ユーザー名とパスワード」を選びます。</p></section>
 <h2>macOS</h2><section class="panel"><p><a class="button" href="/clients/mac-profile">接続プロファイルを保存</a> <a class="button secondary" href="/clients/mac-script">自動表示スクリプトを保存</a></p>
 <p>プロファイルを開いて VPN を追加します。スクリプトは <code>sudo bash vpn-mac-autoopen.sh</code> で実行し、接続後に認証ページを自動で開くようにします。</p>

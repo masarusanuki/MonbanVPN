@@ -6,15 +6,24 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
-## 0.9.3 (2026-12-27)
+## 1.0.0 (2026-12-27)
+
+最初の正式版。要件 1〜47 を満たし、実機の Windows で接続できることを確かめ、試験を自動で回せるようにした。  
+The first stable release: requirements 1-47, a real Windows PC connecting, and the tests running by themselves.
 
 ### 要件の追加 / Requirements as they arrived
 
 | # | 日本語 | English |
 |---|---|---|
 | 46 | RPM に署名を付ける | Sign the RPM |
+| 47 | Windows の利用者が、PowerShell を開かずに設定できるようにする | Let Windows users set up without opening PowerShell |
 
 ### 主な判断 / Key decisions
+
+- Windows に渡すものは ZIP にし、中に `setup.cmd`、PowerShell スクリプト、使い方の説明を入れた。`setup.cmd` は自分で管理者として開き直し、実行の許可と「別のパソコンから来たファイル」の印を外してからスクリプトを動かす。バッチファイルの文字コードは環境で変わるので、`setup.cmd` は ASCII だけにし、日本語は説明と PowerShell 側に置いた。  
+  The Windows download is a ZIP holding `setup.cmd`, the PowerShell script and the instructions. `setup.cmd` re-opens itself as administrator and unblocks the script before running it. Batch files are read in whatever code page the machine uses, so `setup.cmd` is ASCII only and the Japanese text lives in the other two files.
+- 署名した実行ファイル (.exe や .msi) にはしなかった。署名用の証明書がなく、署名のないものは Windows が強く警告するため。ZIP と `setup.cmd` なら証明書なしで動く。  
+  No signed .exe or .msi: there is no code-signing certificate, and Windows warns loudly about unsigned ones. A ZIP with a `setup.cmd` needs no certificate.
 
 - 秘密鍵は、合言葉を付けて管理者の手元にだけ置き、GitHub には預けない。預ければ署名を自動にできるが、アカウントを乗っ取られたときに、偽物にも正しい署名が付いてしまう。代わりに、公開のたびに人が署名する。  
   The private key stays with the maintainer, protected by a passphrase, and is not stored on GitHub. Storing it there would allow automatic signing, but whoever took over the account could then sign forged packages. A person signs each release instead.
@@ -24,6 +33,22 @@ The initial commits were split by component after the first version was complete
   The key is RSA 4096 and does not expire, because RPMs already published could no longer be checked after expiry.
 - `dnf` は、ファイルを直接指定すると署名の有無を確かめない。手順に、確かめる指定を加えた。  
   `dnf` does not require a signature when given a file directly, so the steps now include the option that does.
+
+### 外部の点検 / Review
+
+公開の前に、4 つの領域 (遮断ルール、認証とセッション、画面、鍵と権限) を分けて点検した。見つかった問題は 0.9.2 以前にもあり、この版で直した。  
+Before the release, four areas were reviewed separately (the firewall rules, authentication and sessions, the web tier, keys and privileges). The problems found were present in 0.9.2 and earlier and are fixed in this release.
+
+- 失敗の回数を接続元ごとにも数えていたため、名前を変えながら失敗を重ねると、同じ場所の全員が 15 分間入れなくなった。いつもの場所の人は巻き込まないようにし、登録のない管理者名はまとめて数えるようにした。  
+  Failures were also counted per source address, so repeated failures with changing names shut out everyone at that address for 15 minutes. People with a history at that address are no longer affected, and unknown administrator names now share one counter.
+- 1 台だけの利用者が同じ接続元からつなぎ直したときにアドレスを引き継ぐ仕組みが、認証済みの接続も切っていた。切れている接続のアドレスだけを引き継ぐようにした。  
+  The rule that let a single-device user keep their address on reconnect also dropped an authorized session. It now applies only when the old link is already gone.
+- 保持期限で監査ログがすべて消えると、鎖のつなぎ目が食い違い、以後ずっと「改ざんあり」と出た。  
+  When log retention removed every record, the hash chain restarted from the wrong value and the log was reported as falsified from then on.
+- 確認コードの前に通していた DNS が、通信の記録を通らず、記録に残らなかった。TCP の問い合わせも通していた。  
+  DNS allowed before the code skipped the traffic log, and TCP queries were allowed as well.
+- 確認コードの前に社内とみなす範囲は、ルールを書いた時点の経路で決まっていた。後から経路が増えても古いままだったので、1 分ごとに見直すようにした。  
+  The destinations treated as internal before the code were frozen at the time the rules were written; they are now rechecked every minute.
 
 ## 0.9.2 (2026-12-27)
 

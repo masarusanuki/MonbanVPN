@@ -1,6 +1,6 @@
 .\" monban_vpn/manual.py から作ったもの。直接書き換えない
 .ds AD l
-.TH MONBAN_VPN_CTL 8 "" "MonbanVPN 0.9.3" "MonbanVPN"
+.TH MONBAN_VPN_CTL 8 "" "MonbanVPN 1.0.0" "MonbanVPN"
 .SH 名前
 monban_vpn_ctl \- ブラウザーを使わずに MonbanVPN を管理する
 .SH 書式
@@ -280,10 +280,10 @@ sudo monban_vpn_ctl psk\-set \-\-generate
 sudo monban_vpn_ctl psk\-set
 .RE
 .fi
-.SS client\-file windows|mac\-profile|mac\-script|ca file
-端末に配るファイルを作り、指定した名前で保存します。windows は PowerShell のスクリプト、mac\-profile と mac\-script は macOS 用、ca は proxy_mode が inspect のときに端末へ入れる証明書です。同じ名前のファイルがあると止まります。
+.SS client\-file windows\-zip|windows|mac\-profile|mac\-script|ca file
+端末に配るファイルを作り、指定した名前で保存します。windows\-zip は利用者に渡す ZIP (展開して setup.cmd を押すだけ)、windows はその中の PowerShell スクリプトだけ、mac\-profile と mac\-script は macOS 用、ca は proxy_mode が inspect のときに端末へ入れる証明書です。共通フレーズはどれにも入りません。同じ名前のファイルがあると止まります。
 .TP
-.B windows|mac\-profile|mac\-script|ca
+.B windows\-zip|windows|mac\-profile|mac\-script|ca
 ファイルの種類
 .TP
 .B file
@@ -291,7 +291,7 @@ sudo monban_vpn_ctl psk\-set
 .PP
 .nf
 .RS 4
-sudo monban_vpn_ctl client\-file windows vpn.ps1
+sudo monban_vpn_ctl client\-file windows\-zip vpn\-windows\-setup.zip
 sudo monban_vpn_ctl client\-file mac\-profile vpn.mobileconfig
 .RE
 .fi
@@ -343,7 +343,7 @@ sudo monban_vpn_ctl admin\-code boss
 .RE
 .fi
 .SS access\-reset
-set access で決めた接続元の制限を全て消します。管理画面は、config.toml の admin_networks から開けるようになります。
+set access で決めた接続元の制限を全て消します。失敗が重なってできた接続元ごとの制限も消します。管理画面は、config.toml の admin_networks から開けるようになります。
 .PP
 .nf
 .RS 4

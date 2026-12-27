@@ -23,6 +23,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -37,6 +38,10 @@ ADMIN_PW = "Admin-Battery-77"
 
 class FakeFW:
     net = access = None
+    routes_change = False
+
+    def routes_changed(self):
+        return self.routes_change
 
     def __init__(self):
         self.sessions, self.auth, self.console, self.waiting, self.applied = set(), set(), set(), set(), 0
@@ -362,6 +367,19 @@ class Vpn(Base):
         self.now += 3601
         self.e.tick()
         self.assertIn(("ppp5", self.up("alice", "ppp5", 107)), self.fw.waiting, "1 時間で元に戻る")
+
+    def test_new_routes_rewrite_the_rules(self):
+        """経路が増えたら、確認コードの前に通す範囲を作り直す。"""
+        self.up()
+        applied = self.fw.applied
+        self.now += engine.ROUTES_EVERY + 1
+        self.e.tick()
+        self.assertEqual(self.fw.applied, applied, "変わっていなければ書き直さない")
+        self.fw.routes_change = True
+        self.now += engine.ROUTES_EVERY + 1
+        self.e.tick()
+        self.assertEqual(self.fw.applied, applied + 1)
+        self.assertIn("firewall.routes_changed", self.kinds())
 
     def test_restore_keeps_only_authorized(self):
         self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW, mfa=False)
@@ -2203,7 +2221,7 @@ class Web(Base):
         self.e.save_network("boss", "", {"server_address": "vpn.example.jp"}, ADMIN_PW)
         for path in ("/", "/users", "/users/new", "/users/alice", "/users/alice/logs", "/web", "/web?format=csv&user=alice", "/usage", "/usage?format=csv", "/usage?from=x&to=2026-01-31&user=alice", "/traffic", "/traffic?format=csv", "/traffic?proto=TCP&port=443&text=x&before=z&user=alice", "/web/settings", "/network", "/access", "/settings", "/mail", "/mail/admins/boss", "/logs", "/history",
                      "/clients", "/logs?kind=vpn.&level=warning&text=alice&from=2026-01-01&to=bad&before=x",
-                     "/logs?format=csv", "/history?format=csv", "/clients/windows", "/clients/mac-profile",
+                     "/logs?format=csv", "/history?format=csv", "/clients/windows", "/clients/windows-zip", "/clients/mac-profile",
                      "/clients/mac-script"):
             r = self.get(c, path)
             self.assertEqual(r.status_code, 200, path)
@@ -2324,6 +2342,22 @@ class Generated(Base):
         with unittest.mock.patch("subprocess.run", return_value=unittest.mock.Mock(stdout=out)):
             self.assertEqual([str(n) for n in network.host_routes()], ["192.0.2.0/24", "198.51.100.7/32"])
 
+    def test_routes_are_rechecked(self):
+        """確認コードの前の範囲は経路で決まるので、変化を見つけられること。"""
+        def fw(raw=None, web=None):
+            out = firewall.Firewall(self.cfg, network.parse(raw or {}), proxy.parse(web or {}))
+            out.routes = [ipaddress.IPv4Network("192.0.2.0/24")]
+            return out
+
+        with unittest.mock.patch.object(firewall, "host_routes", lambda: [ipaddress.IPv4Network("192.0.2.0/24")]):
+            self.assertFalse(fw().routes_changed())
+            self.assertFalse(fw({"before_code": "none"}).routes_changed(), "通さない設定では関係ない")
+            self.assertFalse(fw(web={"proxy_mode": "log"}).routes_changed(), "記録する設定では関係ない")
+        with unittest.mock.patch.object(firewall, "host_routes", lambda: [ipaddress.IPv4Network("198.51.100.0/24")]):
+            self.assertTrue(fw().routes_changed())
+        with unittest.mock.patch.object(firewall, "host_routes", lambda: (_ for _ in ()).throw(OSError("busy"))):
+            self.assertTrue(fw().routes_changed(), "調べられないときも書き直して、何も通さない側に倒す")
+
     @unittest.skipUnless(os.geteuid() == 0 and shutil.which("nft"), "root と nft が必要")
     def test_ruleset_is_valid(self):
         for raw in ({}, {"denied_networks": "10.0.0.0/8 192.168.9.0/24", "client_to_client": True,
@@ -2389,6 +2423,30 @@ class Generated(Base):
             self.assertNotIn(b"@", clients.build(kind, info)[1].replace(b"@{", b"").replace(b'@"', b"")
                              .replace(b'"@', b"").replace(b"[@Name", b"")
                              .replace(b"@'", b"").replace(b"'@", b""))
+
+    def test_windows_package(self):
+        """利用者に渡す ZIP。展開して setup.cmd を押すだけで済むこと。"""
+        info = {"site": "社内 VPN", "server": "vpn.example.jp", "portal": "http://10.99.0.1/", "gateway": "10.99.0.1"}
+        name, body = clients.build("windows-zip", info)
+        self.assertEqual(name, "vpn-windows-setup.zip")
+        with zipfile.ZipFile(io.BytesIO(body)) as zf:
+            self.assertEqual(zf.namelist(), ["setup.cmd", "vpn-windows.ps1", "はじめにお読みください.txt"])
+            cmd, ps1, readme = (zf.read(n) for n in zf.namelist())
+            self.assertIsNone(zf.testzip())
+        # cmd.exe の文字コードは環境で変わるので、バッチは ASCII だけにする
+        cmd.decode("ascii")
+        self.assertIn(b"-ExecutionPolicy Bypass", cmd)
+        self.assertIn(b"vpn-windows.ps1", cmd)
+        self.assertIn(b"-Verb RunAs", cmd)                      # 管理者として開き直す
+        self.assertTrue(ps1.startswith(b"\xef\xbb\xbf"), "PowerShell 5.1 のために BOM が要る")
+        self.assertTrue(readme.startswith(b"\xef\xbb\xbf"))
+        for part in (cmd, readme):                              # メモ帳で開くので、改行は CRLF
+            self.assertNotIn(b"\n", part.replace(b"\r\n", b""))
+        text = readme.decode("utf-8-sig")
+        self.assertIn("社内 VPN", text)
+        self.assertIn("http://10.99.0.1/", text)
+        self.assertNotIn("@", text)
+        self.assertEqual(body, clients.build("windows-zip", info)[1], "同じ設定なら中身も同じ")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,10 @@
 """端末側の設定ファイルを生成する。共通フレーズは含めず、端末上で入力してもらう。"""
 from __future__ import annotations
 
+import io
 import re
 import uuid
+import zipfile
 from collections.abc import Mapping
 from typing import Any
 from xml.sax.saxutils import escape
@@ -141,6 +143,58 @@ MAC_CA = """<dict>
   </dict>"""
 
 
+# ZIP の中身。利用者が PowerShell を開かなくても済むように、ダブルクリックで始められるようにする。
+# cmd.exe は文字コードが環境で変わるので、この中は ASCII だけにする (日本語の案内は .txt と .ps1 に置く)
+WINDOWS_CMD = r"""@echo off
+rem MonbanVPN: set up the VPN connection (runs vpn-windows.ps1 as administrator)
+net session >nul 2>&1
+if errorlevel 1 (
+  echo Asking for administrator rights...
+  powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  exit /b
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Unblock-File -LiteralPath '%~dp0vpn-windows.ps1'; & '%~dp0vpn-windows.ps1'"
+echo.
+pause
+"""
+
+WINDOWS_README = """@SITE@ につなぐための設定 (Windows 10 / 11)
+
+● 使い方
+
+1. この ZIP ファイルを右クリックして「すべて展開」を選び、展開します。
+   (展開せずに中のファイルを実行すると、うまくいきません)
+2. 出てきた setup.cmd をダブルクリックします。
+3. 「このアプリがデバイスに変更を加えることを許可しますか?」と出たら「はい」を押します。
+4. 「共通フレーズ (事前共有キー)」と聞かれたら、管理者から渡された文字列を入力して Enter を押します。
+5. 「@SITE@ を追加しました」と出たら終わりです。ウィンドウを閉じます。
+   「初回だけ Windows を再起動してください」と出た場合は、再起動します。
+
+● つなぎ方
+
+   設定 > ネットワークとインターネット > VPN に「@SITE@」が増えています。
+   「接続」を押し、管理者から渡されたユーザー名とパスワードを入れます。
+
+● 接続した後
+
+   確認コードを入れるページが自動で開きます。メールで届いた 8 文字のコードを入れると、社内に通信できます。
+   ページが開かないときは、ブラウザーのアドレス欄に次を入れてください。
+
+       @PORTAL@
+
+   コードを入れるまでは、社内には通信できません。インターネットは使えるので、同じパソコンでメールを読めます
+   (管理者の設定によっては、インターネットも使えません)。
+
+● うまくいかないとき
+
+   ・「接続できない」とすぐ出る → 共通フレーズを入れ直します (setup.cmd をもう一度実行します)。
+   ・しばらく待ってから失敗する → Windows を再起動します。それでも駄目なら、別の回線で試します。
+   ・ユーザー名かパスワードが違うと出る → 5 回間違えると 15 分つなげません。時間をおいて試します。
+
+   それでも解決しないときは、管理者に連絡してください。
+"""
+
+
 def build(kind: str, info: Mapping[str, Any]) -> tuple[str, bytes] | None:
     """値は network.py / config.py の検証済み (ホスト名・IP・URL の文字だけ)。"""
     def fill(text: str) -> str:
@@ -154,6 +208,18 @@ def build(kind: str, info: Mapping[str, Any]) -> tuple[str, bytes] | None:
         info = {k: re.sub("(['\u2018-\u201b])", r"\1\1", v) if isinstance(v, str) else v for k, v in info.items()}
         return "vpn-windows.ps1", b"\xef\xbb\xbf" + (
             fill(WINDOWS + (WINDOWS_PAC if info.get("pac") else "")) + (WINDOWS_CA.replace("@CA@", ca) if ca else "")).replace("\n", "\r\n").encode()
+    if kind == "windows-zip":
+        built = build("windows", info)
+        assert built                            # windows は必ず作れる
+        files = [("setup.cmd", WINDOWS_CMD.replace("\n", "\r\n").encode()), built,
+                 ("はじめにお読みください.txt", b"\xef\xbb\xbf" + fill(WINDOWS_README).replace("\n", "\r\n").encode())]
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name, data in files:            # 同じ設定なら中身も同じになるよう、日時は固定する
+                at = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
+                at.compress_type, at.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+                zf.writestr(at, data)
+        return "vpn-windows-setup.zip", out.getvalue()
     if kind == "mac-profile":
         ids = [str(uuid.uuid5(uuid.NAMESPACE_DNS, info["server"] + s)).upper() for s in ("", ".vpn", ".ca")]
         text = MAC_PROFILE

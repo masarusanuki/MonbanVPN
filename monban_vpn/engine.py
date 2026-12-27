@@ -51,6 +51,7 @@ ADMIN_IDLE = 15 * 60
 ADMIN_LIFETIME = 8 * 3600
 MAIL_RETRY = (5, 15, 30, 60, 90)       # 送信サーバーが混雑しているときに再送するまでの秒数
 USAGE_EVERY = 60            # 通信量を DB に書く間隔 (秒)
+ROUTES_EVERY = 60           # サーバーの経路が変わっていないかを見る間隔 (秒)
 
 SETTINGS = {
     "site_name": "VPN",
@@ -87,6 +88,7 @@ ALERTS = {
     "user.password_reset": "ユーザーのパスワードが再設定されました",
     "user.deleted": "ユーザーが削除されました",
     "firewall.restored": "遮断ルールが消えたため復旧しました",
+    "firewall.routes_changed": "サーバーの経路が変わったため、遮断ルールを作り直しました",
 }
 ALERT_INTERVAL = 600        # 外から起こせるものと、続けて行う作業は、同じ種類の通知を 10 分に 1 通まで。残りは件数で知らせる
 THROTTLED = {"vpn.locked", "mfa.early_blocked", "admin.locked", "firewall.restored", "user.created", "user.updated", "user.password_reset", "user.deleted"}
@@ -213,6 +215,7 @@ class Engine:
         self.counters, self.sleep = counters, sleep
         self.meter: dict[str, dict[str, Any]] = {}      # sid -> 最新の通信量と速度
         self.metered: float = 0                         # 最後に DB へ書いた時刻
+        self.routes_at: float = 0                       # 最後に経路を見た時刻
         self.mailer = threading.Semaphore(2)    # 送信サーバーは同時接続数を制限していることが多い
         self._load_network()
         self.access = self.fw.access = access.parse(self._load(access.DEFAULTS), cfg.admin_networks)
@@ -1020,6 +1023,11 @@ class Engine:
                 if not self.net_error:
                     self._apply_firewall()
             self._expire_reservations()
+            if now - self.routes_at >= ROUTES_EVERY:
+                self.routes_at = now
+                if self.fw.routes_changed():    # 新しい経路の先も、コードの前は社内として遮断する
+                    self._apply_firewall()
+                    self.event("firewall.routes_changed", "system")
             for row in self.db.execute("SELECT * FROM sessions").fetchall():
                 try:                    # 1 件の失敗で、残りの時間切れを止めない
                     self._check_session(row, now, conf)

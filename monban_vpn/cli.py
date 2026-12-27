@@ -32,7 +32,7 @@ SECTIONS = {
 }
 TITLES: dict[str, str] = {k: v[0] for k, v in SECTIONS.items()}
 HIDDEN = {"in_use", "interfaces", "error", "l2tp_ready", "capacity", "admin_default", "remote", "gateway", "port"}      # 設定ではなく状態
-CLIENT_FILES = ("windows", "mac-profile", "mac-script", "ca")
+CLIENT_FILES = ("windows-zip", "windows", "mac-profile", "mac-script", "ca")
 
 
 def secret(label: str, again: bool = False) -> str:

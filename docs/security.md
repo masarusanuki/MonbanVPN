@@ -106,14 +106,14 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 | バックアップから鍵や利用者を取る | パスフレーズで暗号化し、改ざんも検査 | 単体 `Backup.test_contents_are_encrypted_and_checked`、結合 6「中身は読めない」「パスフレーズが違えば復元しない」 | パスフレーズが弱いと破られる |
 | 細工したバックアップを復元させる | 設定を検査して作り直す。失敗したら元のまま | 単体 `Backup.test_crafted_settings_are_rebuilt`、`Backup.test_failed_restore_keeps_the_current_state` | — |
 | 鍵ファイルを他人が読める状態にする | 権限が緩いと使わない | 単体 `Crypto.test_vault_rejects_loose_permissions`、`AdminLogin.test_psk_file` | — |
-| 利用者に配るファイルから共通フレーズを得る | 入れない | 単体 `Generated.test_client_files_have_no_psk` | — |
+| 利用者に配るファイルから共通フレーズを得る | 入れない。端末で入力してもらう | 単体 `Generated.test_client_files_have_no_psk`、`Generated.test_windows_package` | 共通フレーズは利用者全員で同じものなので、別の方法で伝える |
 | 保存したパスワードを取り出す | argon2id で保存。平文は残さない | 単体 `Crypto.test_password_check`、`Crypto.test_vault_binds_context` | — |
 
 ## 8. 配布 (パッケージ)
 
 | 想定する攻撃 | 防ぎ方 | 確かめる試験 | 残る危険 |
 |---|---|---|---|
-| 偽の RPM を入れさせる | GPG で署名 (0.9.3 から)。利用者は公開鍵を登録し、`--setopt=localpkg_gpgcheck=1` を付けて入れる | **自動の試験なし** (署名のたびに手で確認) | 指定を付け忘れると、署名の有無は確かめられない |
+| 偽の RPM を入れさせる | GPG で署名 (1.0.0 から)。利用者は公開鍵を登録し、`--setopt=localpkg_gpgcheck=1` を付けて入れる | **自動の試験なし** (署名のたびに手で確認) | 指定を付け忘れると、署名の有無は確かめられない |
 | 偽の deb を入れさせる | **なし** | — | Ubuntu 用の deb には署名がない。SHA-256 で確かめる |
 | 公開の仕組みを乗っ取って署名させる | 秘密鍵は GitHub に置かず、公開のたびに人が署名する | — | 署名する端末が乗っ取られると防げない |
 | 自動検査を書き換える | GitHub Actions の部品を SHA で固定 | — | `main` ブランチの保護は未設定 |
