@@ -6,6 +6,9 @@ on:
   pull_request:
     paths-ignore: ["docs/**", "**.md"]
   workflow_dispatch:
+  schedule:
+    # OS の更新 (strongSwan や squid の修正を含む) で壊れていないかを、毎週月曜に確かめる
+    - cron: "17 20 * * 1"
 permissions:
   contents: read
 concurrency:
@@ -33,4 +36,23 @@ jobs:
           path: |
             .vm/${{ matrix.os }}/results/*.log
             .vm/${{ matrix.os }}/summary.txt
+          include-hidden-files: true
+
+  load:
+    # 重いので、毎週と手動のときだけ
+    if: github.event_name != 'push' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: sudo chmod 666 /dev/kvm; nproc; free -g | sed -n 2p
+      - run: sudo rm -f "$(command -v rpmbuild)"; packaging/build-rpm.sh
+      - run: tests/vm/vm.sh load rocky10
+        env:
+          MONBAN_VM_DIR: ${{ github.workspace }}/.vm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: vm-load
+          path: .vm/rocky10/results/*.log
           include-hidden-files: true

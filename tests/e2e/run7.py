@@ -44,13 +44,29 @@ r = curl("c3", "http://203.0.113.1:8088/"); ok("宛先を変換した公開ポ�
 sh("nft delete table ip pub; systemctl stop wanweb; ip -n c3 route del 192.168.50.0/24; ip -n lan route del 203.0.113.0/24")
 sh("ufw route delete allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else "true")
 
+# すでにルーターとして使われているサーバー向けの設定。VPN 以外の転送も通すようになる
+sh("ip -n c3 route replace 192.168.50.0/24 via 203.0.113.1; ip -n lan route replace 203.0.113.0/24 via 192.168.50.1")
+sh("ufw route allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else "true")    # ufw 自身の転送の許可
+sh("sed -i 's/^route_others = false/route_others = true/' /etc/monban_vpn/config.toml; systemctl restart monban_vpn_core"); time.sleep(4)
+r = curl("c3", "http://192.168.50.10/")
+ok("route_others を true にすると、VPN 以外の転送も通る", "LAN-OK" in r, (r, sh("grep ^route_others /etc/monban_vpn/config.toml")))
+sh("sed -i 's/^route_others = true/route_others = false/' /etc/monban_vpn/config.toml; systemctl restart monban_vpn_core"); time.sleep(4)
+ok("false に戻すと、また遮断される", "LAN-OK" not in curl("c3", "http://192.168.50.10/"))
+ok("戻した後は、公開ポートの例外もまた入る", sh("nft list chain inet monban_vpn forward | grep -c 'ct status dnat accept'") == "1")
+sh("ufw route delete allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else "true")
+sh("ip -n c3 route del 192.168.50.0/24; ip -n lan route del 203.0.113.0/24")
+
 # --- プロキシ専用のユーザー ---
 P = {"proxy_notice": "この VPN の Web 通信は管理者が記録します。", "proxy_retention_days": "90", "password": ADMIN}
 post("/web/settings", P | {"proxy_mode": "inspect"}); time.sleep(6)
 r = sh("ps -o user:32= -C squid | sort -u"); ok("プロキシは専用のユーザーで動く", r == "monban_vpn_proxy", r)
 r = sh(f"runuser -u {'proxy' if DEBIAN else 'squid'} -- cat /etc/monban_vpn/proxy/ca.pem"); ok("標準の squid のユーザーは復号用の鍵を読めない", "PRIVATE" not in r and r, r[:80])
 ip = up("c3", "aud"); curl("c3", "http://10.99.0.1/verify", "-H 'Origin: http://10.99.0.1' -o /dev/null -d consent=on")
-r = [curl("c3", "https://web.example/", "-kv") for _ in range(3) if not time.sleep(1)][-1]
+for _ in range(8):                              # 名前を引けるようになるまで少し待つ
+    r = curl("c3", "https://web.example/", "-kv")
+    if "LAN-OK" in r and "VPN Web Inspection CA" in r:
+        break
+    time.sleep(1)
 ok("HTTPS の復号が動く", "LAN-OK" in r and "VPN Web Inspection CA" in r, r[-300:]); down("c3")
 post("/web/settings", P | {"proxy_mode": "off"})
 

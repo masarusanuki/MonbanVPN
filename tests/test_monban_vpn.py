@@ -1370,7 +1370,37 @@ class Audited(Base):
         self.db.execute("UPDATE users SET max_sessions=1, static_ip='10.99.0.50'")
         self.assertEqual(self.up(), "10.99.0.50")
         self.e.portal_verify("10.99.0.50", self.code())
+        self.e.alive = lambda pid, *a: pid != 100       # 前の接続はもう切れている
         self.assertEqual(self.up(ifname="ppp1", pid=101), "10.99.0.50")
+
+    def test_password_alone_cannot_take_over_a_live_session(self):
+        """同じ接続元からでも、パスワードだけでは、認証済みの接続を切って追い出せない。"""
+        self.db.execute("UPDATE users SET max_sessions=1, static_ip='10.99.0.50'")
+        ip = self.up()
+        self.e.portal_verify(ip, self.code())
+        other = self.up(ifname="ppp1", pid=101)         # 同じ接続元。パスワードは知っている
+        self.assertNotEqual(other, ip)
+        self.assertEqual({r["ip"]: r["state"] for r in self.db.execute("SELECT ip,state FROM sessions")},
+                         {ip: "authorized", other: "pending"})
+        self.assertEqual(self.killed, [])
+        self.assertIn(("ppp0", ip), self.fw.auth)
+
+    def test_one_source_cannot_lock_out_everyone_else(self):
+        """1 つの接続元からの失敗を積み上げても、いつもの場所の利用者は締め出されない。"""
+        self.e.portal_verify(self.up(), self.code())            # alice は、この場所から入った実績がある
+        others = [f"user{i}" for i in range(4)]
+        for n in others:
+            self.e.create_user("boss", "", n, n + "@example.jp", password=PW)
+        with unittest.mock.patch.object(engine, "FAIL_PER_IP", 20):
+            for n in others:                                    # 実在する名前を変えながら、同じ場所から失敗させる
+                for _ in range(engine.FAIL_PER_SOURCE):
+                    self.login(user=n, pw="bad")
+            self.assertGreaterEqual(self.e._fail_count("vpn:ip:203.0.113.5"), 20)
+            self.assertIsNone(self.login(user="user0"), "巻き添えでない本人の制限は残る")
+            self.assertIsNotNone(self.login(), "いつもの場所の本人が締め出された")
+            self.e.unlock_user("boss", "", "user0")
+            self.assertIsNotNone(self.login(user="user0"), "解除しても入れない")
+
 
     def test_one_user_cannot_hold_all_addresses(self):
         for _ in range(300):
@@ -1847,6 +1877,16 @@ class Audit(Base):
         self.assertTrue(self.e.audit.verify()["ok"])
         self.assertIn("log.pruned", self.kinds())
 
+    def test_prune_that_empties_the_log_keeps_the_chain(self):
+        """保持期限で全ての行が消えても鎖は続く。切れたままだと、ずっと「改ざんあり」と出てしまう。"""
+        self.e.event("system.started")
+        self.now += 1
+        self.e.audit.prune(0)
+        self.assertEqual([r["kind"] for r in self.db.execute("SELECT kind FROM events")], ["log.pruned"])
+        self.assertTrue(self.e.audit.verify()["ok"])
+        self.e.event("system.started")
+        self.assertEqual(self.e.audit.verify(), {"ok": True, "count": 2, "bad_id": None})
+
     def test_injection_and_file(self):
         self.login("x\nfake", pw="bad")
         with open(self.tmp.name + "/audit.jsonl") as f:
@@ -1914,6 +1954,33 @@ class AdminLogin(Base):
         self.assertIsNone(self.e.admin_session(t, self.R))
         self.assertTrue(self.e.admin_session(t2, self.R)["complete"])
         self.assertIsNone(self.e.admin_session(t2, "192.168.1.99"), "別の接続元では使えない")
+
+    def test_junk_logins_do_not_lock_the_admin_out(self):
+        """名前を変えながら失敗を重ねても、いつもの場所の管理者は締め出されない。"""
+        self.full()                                             # いつもの場所から、一度ちゃんと入っておく
+        with unittest.mock.patch.object(engine, "FAIL_PER_IP", 20):
+            for i in range(60):
+                with self.assertRaises(UserError):
+                    self.e.admin_login(f"ghost{i}", "bad", self.R)
+            self.assertLess(self.e._fail_count(f"admin:ip:{self.R}"), 20, "知らない名前は 1 つにまとめる")
+            self.assertIsNotNone(self.e.admin_login("boss", ADMIN_PW, self.R))
+            self.e._fail(*[f"admin:ip:{self.R}"] * 20)          # 接続元ごとの合計まで埋めても
+            self.assertIsNotNone(self.e.admin_login("boss", ADMIN_PW, self.R), "いつもの場所が締め出された")
+            self.e.cli_admin_set("eve", "eve@example.jp", ADMIN_PW)
+            with self.assertRaises(UserError):                  # 実績のない管理者には、これまでどおり効く
+                self.e.admin_login("eve", ADMIN_PW, self.R)
+            self.e.cli_access_reset()                           # 締め出されたときの最後の手段で解ける
+            self.assertIsNotNone(self.e.admin_login("eve", ADMIN_PW, self.R))
+
+    def test_alert_mail_never_carries_an_unknown_name(self):
+        self.e.save_settings("boss", "", {"alert_to": "sec@example.jp"}, ADMIN_PW)
+        for _ in range(engine.FAIL_PER_SOURCE + 1):
+            with contextlib.suppress(UserError):
+                self.e.admin_login("vpn-support.call-0120-999-9999.now", "bad", "192.168.1.9")
+        body = "".join(b for to, b in self.mails if to == "sec@example.jp")
+        self.assertIn("管理画面のログイン失敗", body)
+        self.assertNotIn("0120-999-9999", body)
+        self.assertIn("(登録のない名前)", body)
 
     def test_password_only_cannot_call_api(self):
         t = self.e.admin_login("boss", ADMIN_PW, self.R)["token"]

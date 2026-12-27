@@ -13,7 +13,19 @@ See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found i
 - **RPM に署名を付けました。** 公開鍵を登録し、`dnf` に `--setopt=localpkg_gpgcheck=1` を付けて入れると、偽物や書き換えられたものを断ります。手順と鍵の指紋は[手引き](docs/install.md#手順-4-monbanvpn-を入れる)にあります。これまでのコマンドでも更新できますが、その場合、署名の有無は確かめられません。0.9.2 以前の RPM と、Ubuntu 用の deb には署名がありません。  
   **The RPM is now signed.** Import the public key and install with `dnf --setopt=localpkg_gpgcheck=1`, and forged or altered packages are refused. The steps and the key fingerprint are in the [guide](docs/install.md#手順-4-monbanvpn-を入れる) (in Japanese). The previous command still works but does not check that a signature is present. RPMs up to 0.9.2 and the Ubuntu deb are not signed.
 
-MonbanVPN の動きは 0.9.2 と同じです。 / MonbanVPN itself behaves the same as 0.9.2.
+### 修正 / Fixed
+
+点検で見つかった問題を直しました。どれも公開済みの版にもあります。 / Problems found in a review. All of them are in the released versions too.
+
+- **名前を変えながらログインに失敗し続けると、同じ接続元の利用者と管理者が全員、15 分間入れなくなる問題を直しました。** いつもの場所から入れていた人は、ほかの人の失敗では止めません。登録のない管理者名は 1 つにまとめて数えます。`monban_vpn_ctl access-reset` で、接続元ごとの制限も解けるようにしました。  
+  **Repeated failed logins with changing names could shut out every user and administrator at that source address for 15 minutes.** People who have signed in from that place before are no longer stopped by other people's failures, unknown administrator names are counted as one, and `monban_vpn_ctl access-reset` now also clears the per-source limit.
+- **確認コードを使う利用者の接続を、パスワードだけを知る人が、同じ接続元から切れてしまう問題を直しました。** 新しい接続には別のアドレスを渡し、コードが入ったときに古い接続を片付けます。  
+  **Someone with only the password could disconnect an authorized session of a user who needs a code, from the same source address.** The new connection now gets a different address, and the old one is cleared when the code is entered.
+- **保持期限ですべての記録が消えると、その後ずっと「改ざんが見つかりました」と表示される問題を直しました。**  
+  **When log retention removed every record, the log was reported as falsified from then on.**
+- **ログイン画面で試された、登録のない名前が警告メールに載ることがある問題を直しました。**  
+  **A name typed at the sign-in page could appear in the alert e-mail even though it is not registered.**
+- 利用者の一覧で「ロック中」と出る基準が、実際の制限と違っていた点を直しました。 / The "locked" mark in the user list used the wrong threshold.
 
 ## [0.9.2] - 2026-12-27
 

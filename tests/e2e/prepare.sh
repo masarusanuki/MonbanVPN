@@ -16,5 +16,13 @@ systemd-run -q --unit lanhost -p NetworkNamespacePath=/run/netns/lan python3 /ro
 systemctl is-active -q $FW
 case $1 in *.deb) dpkg -i "$1";; *) rpm -U "$1";; esac
 echo 'Admin-Battery-77' | monban_vpn_setup --admin boss --email boss@example.jp --wan wan0 --admin-networks 192.168.50.0/24
+# このサーバーがすでに通信を転送していると、setup は VPN 以外の転送も通す設定にする。
+# 試験は、新しいサーバーに入れたときと同じ既定の設定 (転送しない) で行う。通す設定は run7.py が別に確かめる
+if grep -q '^route_others = true' /etc/monban_vpn/config.toml; then
+    sed -i 's/^route_others = true/route_others = false/' /etc/monban_vpn/config.toml
+    systemctl restart monban_vpn_core; sleep 2
+    echo "route_others を false に戻しました"
+fi
+for i in $(seq 40); do systemctl is-active -q strongswan monban_vpn_core monban_vpn_l2tp monban_vpn_portal && break; sleep 1; done
 systemctl --failed --no-legend
 systemctl is-active strongswan monban_vpn_core monban_vpn_l2tp monban_vpn_portal monban_vpn_admin $FW | xargs

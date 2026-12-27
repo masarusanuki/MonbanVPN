@@ -77,10 +77,12 @@ for _ in range(40):
         break
     time.sleep(.3)
 code = mail("held", t)
+before = curl("c3", "http://10.99.0.1/")        # 混ませる前にも開けることを控えておく
 sh("cat > /tmp/hog.py <<'X'\nimport socket, time\nh = []\nfor port in (80, 53):\n  for _ in range(60):\n    try:\n      s = socket.create_connection(('10.99.0.1', port), 2); s.sendall(b'GET / HTTP/1.1\\r\\n' if port == 80 else b'\\4'); h.append(s)\n"
    "    except OSError: pass\ntime.sleep(20)\nX\nip netns exec c1 python3 /tmp/hog.py > /dev/null 2>&1 & sleep 6")
 page = curl("c3", "http://10.99.0.1/", "-w '\\n%{time_total}'")
-ok("ほかの端末は認証ページを開ける", "確認コード" in page and float(page.rsplit("\n", 1)[1]) < 3, page[-300:])
+ok("ほかの端末は認証ページを開ける", "確認コード" in page and float(page.rsplit("\n", 1)[1]) < 3,
+   (page[-200:], "混む前: " + before[-120:], sh("monban_vpn_ctl session-list | tail -3")))
 ok("コードを入力して使える", verify("c3", code) == "303" and any("LAN-OK" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
 hold = sh("ss -Htn state established '( sport = :570 or sport = :571 )' | wc -l"); ok("1 台が開ける接続の数", int(hold) <= 14, hold)
 down("c1", "c3")

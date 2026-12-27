@@ -25,7 +25,8 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 | 想定する攻撃 | 防ぎ方 | 確かめる試験 | 残る危険 |
 |---|---|---|---|
 | 共通フレーズを知らずに接続する | IPsec が張れない。IPsec を通らない L2TP は捨てる | 結合 1「共通フレーズ違いは拒否」「IPsec なしの L2TP は遮断」 | 共通フレーズは利用者全員で同じものを使う。漏れても、パスワードがなければ入れない |
-| パスワードの総当たり | 5 回間違えると 15 分遮断。接続元ごとと利用者ごとの両方で数える | 単体 `Vpn.test_lockout_per_source_and_expiry`、`Vpn.test_lockout_distributed`、`Audited.test_others_cannot_lock_out_a_known_place` | 正しいパスワードが漏れた場合は防げない。確認コードで補う |
+| パスワードの総当たり | 5 回間違えると 15 分遮断。名前ごと、名前 + 接続元ごと、接続元ごとの 3 つで数える | 単体 `Vpn.test_lockout_per_source_and_expiry`、`Vpn.test_lockout_distributed`、`Audited.test_others_cannot_lock_out_a_known_place` | 正しいパスワードが漏れた場合は防げない。確認コードで補う |
+| 失敗を重ねて、ほかの人を締め出す (妨害) | いつもの場所 (30 日以内に入れた接続元) からの人は、ほかの人の失敗では止めない。登録のない名前は 1 つにまとめて数える | 単体 `Audited.test_one_source_cannot_lock_out_everyone_else`、`AdminLogin.test_junk_logins_do_not_lock_the_admin_out` | その場所から入った実績のない利用者は、15 分待つか、管理者の解除が要る。解除は `monban_vpn_ctl access-reset` と、画面の「ロックを解除」 |
 | 弱い暗号に引き下げさせる | 3DES と DH グループ 2 以下を拒否 | 結合 1「弱い暗号 (3DES/DH2) は拒否」 | 古い Windows のため AES-CBC + SHA1 は許す。AES-GCM を優先する |
 | 許可していない場所から接続する | IPsec の入口 (UDP 500/4500、ESP) で捨て、認証時にもう一度確かめる | 結合 3「許可外は共通フレーズが正しくても IPsec を張れない」「許可外になった接続を切断」 | 初期値は制限なし。管理者が設定する必要がある |
 | 他人の L2TP セッションに割り込む | IPsec の接続ごとに、使った番号の組を記録し、新しい組を試せる回数を抑える | 結合 6「番号を探して他人の L2TP セッションへ割り込むことはできない」 | — |
@@ -45,6 +46,7 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 | メールが止まっている隙に入る | 送信に失敗しても、認証待ちのまま遮断 | 単体 `Vpn.test_mail_failure_stays_blocked`、`Busy.test_permanent_mail_error` | — |
 | コードを待つ間に居座る | 時間切れで切断 (初期値 10 分、最短 2 分) | 単体 `Vpn.test_timeouts`、`Vpn.test_two_minute_timeout` | — |
 | 多要素認証を後から有効にしても、古い接続が残る | 設定を変えたときに、その利用者の接続を切る | 単体 `Vpn.test_enabling_mfa_drops_sessions` | — |
+| パスワードだけで、本人の接続を切って妨害する | 認証済みの接続は、コードが入るまで切らない。新しい接続には別のアドレスを渡す | 単体 `Audited.test_password_alone_cannot_take_over_a_live_session`、`Audited.test_password_alone_cannot_disconnect_authorized_sessions` | すでに切れている接続のアドレスは、同じ接続元からのつなぎ直しで引き継ぐ |
 
 ## 3. 入った後の通信
 
@@ -56,7 +58,7 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 | サーバー自身の管理ポートへ入る | VPN 側からは遮断。許可した利用者だけ、認証後に VPN 側のアドレスで開ける | 結合 1「解放後もサーバー自身の管理ポートは遮断」、結合 8「確認コードの前は、許可した利用者も管理画面を開けない」「ほかの利用者は、VPN から管理画面を開けない」 | — |
 | プロキシを踏み台にして、許可外の宛先へ出る | プロキシから出る通信にも同じ制限をかける | 結合 2「プロキシからサーバー自身へは届かない」「拒否した宛先はプロキシ経由でも遮断」、結合 4「プロキシで許可外のポートへは出られない」 | — |
 | 記録を避けてプロキシを迂回する | 自動設定に従わない通信も回す。HTTP/3 (UDP 443) は遮断 | 結合 2「HTTP/3 (UDP 443) は遮断」「プロキシ停止時は素通しにならない」、結合 4「設定を無視した端末もプロキシを通る」 | [#93](https://github.com/masarusanuki/MonbanVPN/issues/93) プロキシの記録には抜け道がある |
-| WAN 側の隣の機器から、社内へ抜ける | VPN 以外の転送を遮断 (公開ポートと返事を除く) | 結合 7「WAN 側の隣の機器から LAN へ抜けられない」「宛先を変換した公開ポートは通る」 | `route_others` を変えると通る |
+| WAN 側の隣の機器から、社内へ抜ける | VPN 以外の転送を遮断 (公開ポートと返事を除く) | 結合 7「WAN 側の隣の機器から LAN へ抜けられない」「宛先を変換した公開ポートは通る」「route_others を true にすると、VPN 以外の転送も通る」「false に戻すと、また遮断される」 | `route_others = true` にすると通る。すでにルーターとして使っているサーバーでは、`monban_vpn_setup` がこれを自動で有効にし、画面に知らせる |
 | core を落として素通しにする | 既定で遮断。ルールが消えたら作り直す。ルールを変えられなくても接続は切る | 結合 1「core 異常終了後も接続継続」「消えた遮断ルールを自動復旧」、単体 `Audit030.test_session_ends_even_if_the_firewall_fails`、`Audited.test_full_disk_still_disconnects` | — |
 | ディスクを一杯にして、遮断を失敗させる | 記録に失敗しても遮断を先に行う | 単体 `Audited.test_full_disk_still_disconnects`、`Audited.test_traffic_log_survives_write_errors` | — |
 | 1 人で全ての IP を占有する | 同時に使える台数の上限。予約は期限切れで戻す | 単体 `Audited.test_one_user_cannot_hold_all_addresses`、`Vpn.test_max_sessions` | — |
@@ -66,6 +68,8 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 | 想定する攻撃 | 防ぎ方 | 確かめる試験 | 残る危険 |
 |---|---|---|---|
 | 外から管理画面を開く | 許可したネットワークだけ。ログインは 2 段階 (パスワードとメールのコード) | 単体 `Web.test_guards`、`AdminLogin.test_two_steps`、`AdminLogin.test_admin_addresses`、結合 3「許可外からは開けない」 | 証明書はサーバーが自分で作るので、最初は警告が出る。指紋を確かめる手順は書いていない |
+| VPN の利用者が、管理画面のログイン画面を開く | **初期値では、確認を終えた利用者は全員開けます** (締め出されたときの入口として、利用者の希望で初期値にしました)。「VPN から管理画面を開ける利用者」を名前で指定すると、その人だけになります | 結合 8「VPN から管理画面を開ける利用者の設定」「ほかの利用者は、VPN から管理画面を開けない」「確認コードの前は、許可した利用者も管理画面を開けない」 | 初期値のままだと、利用者の誰もがログイン画面まで届く。管理者のパスワードとメールのコードが要るが、名前で絞ることを勧める |
+| 失敗の通知に、偽の連絡先を紛れ込ませる | 警告メールに載せる名前は、登録のある利用者・管理者だけ | 単体 `AdminLogin.test_alert_mail_never_carries_an_unknown_name`、`AdminLogin.test_alert_does_not_carry_an_invented_address` | — |
 | パスワードだけで操作を呼ぶ | ログイン後のトークンが要る。コードは 1 回限り | 単体 `AdminLogin.test_password_only_cannot_call_api`、`AdminLogin.test_console_code_is_single_use` | — |
 | 別のサイトから操作させる (CSRF) | Origin と使い捨ての合い言葉を確かめる | 単体 `Web.test_guards` | — |
 | 画面に script を埋め込む (XSS) | 自動で逃がし、CSP で外部の読み込みを禁じる | 単体 `Web.test_pages` (全ページで CSP を確認)、`Audited.test_quotes_in_the_site_name` | — |
@@ -89,7 +93,7 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 
 | 想定する攻撃 | 防ぎ方 | 確かめる試験 | 残る危険 |
 |---|---|---|---|
-| 記録を書き換えて痕跡を消す | ハッシュの鎖で封印し、検査で見つける | 単体 `Audit.test_chain_detects_tampering`、`Audit.test_prune_keeps_chain_valid`、`Audit030.test_cutting_the_start_of_the_log_as_an_old_version`、結合 1・6「ログの改ざん検査」 | 鎖は改ざんを**見つける**もので、防ぐものではない。外へ転送 (syslog) すると、より確実 |
+| 記録を書き換えて痕跡を消す | ハッシュの鎖で封印し、検査で見つける | 単体 `Audit.test_chain_detects_tampering`、`Audit.test_prune_keeps_chain_valid`、`Audit.test_prune_that_empties_the_log_keeps_the_chain`、`Audit030.test_cutting_the_start_of_the_log_as_an_old_version`、結合 1・6「ログの改ざん検査」 | 鎖は改ざんを**見つける**もので、防ぐものではない。外へ転送 (syslog) すると、より確実 |
 | 記録から秘密を読む | パスワード、共通フレーズ、コードは記録しない | 単体 `Audit.test_no_secrets_in_log`、`AdminLogin.test_smtp_password_not_exfiltrated`、結合 1「ログに秘密情報なし」 | — |
 | 記録を大量に出し、本当の記録を押し流す | 同じ種類はまとめ、認証待ちの接続からは増やさない | 単体 `Audited.test_scans_are_summarized`、`Audited.test_pending_session_cannot_fill_the_log` | — |
 | 端末名に細工して、画面やメールに紛れ込ませる | 端末名は自己申告として扱い、認証には使わない。メールにも入れない | 単体 `Audited.test_code_mail_never_carries_text_from_the_device`、`Devices.test_parse` | — |

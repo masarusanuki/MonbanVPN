@@ -145,8 +145,7 @@ class Audit:
             text = json.dumps({"truncated": text[:4000]}, ensure_ascii=False)
         with self.lock:
             ts = self.clock()
-            row = self.db.execute("SELECT mac FROM events ORDER BY id DESC LIMIT 1").fetchone()
-            mac = self._mac(row["mac"] if row else "", ts, kind, actor, remote, text)
+            mac = self._mac(self._prev_mac(), ts, kind, actor, remote, text)
             self.db.execute("BEGIN")
             try:
                 cur = self.db.execute("INSERT INTO events(ts,kind,actor,remote,detail,mac) VALUES(?,?,?,?,?,?)",
@@ -171,6 +170,14 @@ class Audit:
                     log.error("監査ログファイルに書けません: %s", e)
         log.log(logging.WARNING if record["severity"] == "warning" else logging.INFO, "%s", line)
         self.forwarder.put(record)
+
+    def _prev_mac(self) -> str:
+        """鎖の 1 つ前の MAC。保持期限で全ての行が消えたときは、封印してある値から続ける (verify と同じ見方)。"""
+        row = self.db.execute("SELECT mac FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        if row:
+            return cast(str, row["mac"])
+        base = self.db.execute("SELECT mac FROM audit_base").fetchone()
+        return cast(str, base["mac"]).partition(".")[0] if base else ""
 
     def verify(self) -> dict[str, Any]:
         """鎖をたどり、最初に壊れている行の id を返す (正常なら None)。"""

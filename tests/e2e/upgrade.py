@@ -42,7 +42,8 @@ def confined():
 old = sh(VERSION)
 print("更新前の版:", old)
 pw = add("seven")
-ok("更新前に接続", up("c1", "seven", pw).startswith("10.99.") and lan("c1"))
+ip = up("c1", "seven", pw)
+ok("更新前に接続", ip.startswith("10.99.") and lan("c1"), (ip, sh("systemctl is-active strongswan monban_vpn_core monban_vpn_l2tp | xargs")))
 before, keys, page = counts(), sh(f"cat {KEYS} | sha256sum"), console("c1")
 
 log = sh(f"DEBIAN_FRONTEND=noninteractive apt-get -q install -y --no-install-recommends {NEW} </dev/null" if DEBIAN else f"rpm -U {NEW}", 300)
@@ -78,7 +79,7 @@ if not DEBIAN:
 ok("囲いに拒まれたものはない", denials() == [], denials()[-3:])
 
 log = sh("dpkg -r monban-vpn" if DEBIAN else "rpm -e monban_vpn", 120)
-left = sh("systemctl --failed --no-legend --plain | grep monban; systemctl list-unit-files --no-legend | grep monban")
+left = sh("systemctl --failed --no-legend --plain | grep monban_vpn; systemctl list-unit-files --no-legend | grep monban_vpn")
 ok("削除しても、失敗したサービスや設定の残りがない", left == "", (left, log[-300:]))
 ok("削除しても、データと鍵は残る", counts()[0] == 2 and sh("test -s /etc/monban_vpn/master.key && echo yes") == "yes")
 finish()

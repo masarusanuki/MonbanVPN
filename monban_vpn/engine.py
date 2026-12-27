@@ -248,7 +248,7 @@ class Engine:
 
     def _mailable(self, kind: str, name: str) -> bool:
         """ログイン画面では誰でも好きな名前を試せる。偽の連絡先などを警告メールに載せさせない。"""
-        if not USERNAME.match(name) or "@" not in name or not kind.endswith(".locked"):
+        if not USERNAME.match(name) or not kind.endswith(".locked"):
             return bool(USERNAME.match(name))
         with self.lock:
             return self.db.execute("SELECT 1 FROM admins WHERE name=? UNION SELECT 1 FROM users WHERE name=?", (name, name)).fetchone() is not None
@@ -345,6 +345,15 @@ class Engine:
         return self.db.execute("SELECT count(*) FROM failures WHERE scope=? AND ts>?",
                                (scope, self.clock() - FAIL_WINDOW)).fetchone()[0]
 
+    def _forget_failures(self, kind: str, name: str) -> None:
+        """この名前の失敗を消す。失敗した接続元の、接続元ごとの合計も一緒に消す (ほかの人が巻き込まれたままにしない)。"""
+        prefix = f"{kind}:src:{name}|"
+        rows = self.db.execute("SELECT DISTINCT scope FROM failures WHERE substr(scope,1,?)=?",
+                               (len(prefix), prefix)).fetchall()
+        gone = [f"{kind}:user:{name}", *(f"{kind}:ip:{r['scope'].split('|', 1)[1]}" for r in rows)]
+        self.db.execute(f"DELETE FROM failures WHERE substr(scope,1,?)=? OR scope IN ({','.join('?' * len(gone))})",
+                        (len(prefix), prefix, *gone))
+
     def _scopes(self, kind: str, name: str, remote: str) -> dict[str, int]:
         return {f"{kind}:src:{name}|{remote}": FAIL_PER_SOURCE,
                 f"{kind}:user:{name}": FAIL_PER_USER,
@@ -392,8 +401,9 @@ class Engine:
             limits = dict(scopes)
             if user and self.db.execute("SELECT 1 FROM history WHERE user=? AND remote=? AND authorized>? LIMIT 1",
                                         (name, remote, self.clock() - 30 * 86400)).fetchone():
-                # 他人がよそからわざと失敗しても、いつもの場所にいる本人は締め出さない。接続元ごとの制限は残る
-                del limits[f"vpn:user:{name}"]
+                # 他人がわざと失敗しても、いつもの場所にいる本人は締め出さない。
+                # 同じ拠点の誰かが止められても困るので、接続元ごとの合計も当てはめない。名前 + 接続元の制限は残る
+                del limits[f"vpn:user:{name}"], limits[f"vpn:ip:{remote}"]
             if self._locked(limits):
                 self._locked_event("vpn.locked", name if user else "?", remote, tried=name[:64])
                 return None
@@ -463,8 +473,9 @@ class Engine:
     def _replaced(self, user: sqlite3.Row, remote: str) -> sqlite3.Row | None:
         """新しい接続がアドレスを引き継ぐ、前の接続。
 
-        確認コードを求めるユーザーでは、パスワードだけで認証済みの接続を切れないようにする。ただし 1 台だけの
-        ユーザーが同じ接続元からつなぎ直したときは、前の接続が残っていてもアドレスを変えない。"""
+        確認コードを求めるユーザーでは、パスワードだけで認証済みの接続を切れないようにする。新しい接続は別の
+        アドレスを受け取り、コードが入った時点で _authorize が古い方を片付ける。ただし、1 台だけのユーザーが
+        同じ接続元からつなぎ直したときは、前の接続がもう切れているなら、そのアドレスを引き継ぐ。"""
         rows = self.db.execute("SELECT * FROM sessions WHERE user=? ORDER BY started", (user["name"],)).fetchall()
         limit = user["max_sessions"]
         if not user["mfa"] and not self._needs_consent(user):
@@ -472,7 +483,8 @@ class Engine:
         waiting = [r for r in rows if r["state"] == "pending"]
         if len(waiting) >= limit:
             return waiting[0]
-        return next((r for r in rows if limit == 1 and r["remote"] == remote), None)
+        return next((r for r in rows if limit == 1 and r["remote"] == remote
+                     and not self.alive(r["pid"], r["ifname"], r["ifindex"])), None)
 
     def _allocate_dhcp(self, user: sqlite3.Row, hold: Reservation) -> str:
         name = user["name"]
@@ -1052,11 +1064,13 @@ class Engine:
         scopes = None
         with self.lock:
             row = self.db.execute("SELECT * FROM admins WHERE name=?", (name,)).fetchone()
-            scopes = self._scopes("admin", name, remote)     # 制限のかかり方で、名前の有無を漏らさない
+            # 存在しない名前は 1 つにまとめる。名前を変えながら試して、同じ場所の管理者全員を締め出させない
+            scopes = self._scopes("admin", name if row else "?", remote)
             limits = dict(scopes)
             if row and self.db.execute("SELECT 1 FROM events WHERE actor=? AND kind='admin.login' AND remote=? AND ts>? "
                                        "LIMIT 1", (name, remote, self.clock() - 30 * 86400)).fetchone():
-                del limits[f"admin:user:{name}"]    # VPN と同じ。よそからの失敗で、いつもの場所の管理者を締め出さない
+                # VPN と同じ。よそからの失敗で、いつもの場所の管理者を締め出さない
+                del limits[f"admin:user:{name}"], limits[f"admin:ip:{remote}"]
             if self._locked(limits):
                 self._locked_event("admin.locked", name, remote)
                 raise UserError("ログインに失敗しました")
@@ -1157,7 +1171,7 @@ class Engine:
         with self.lock:
             return [{k: r[k] for k in r.keys() if k != "nthash"} | {
                         "dhcp_mac": dhcp.identity(r["name"]).hex(":"),
-                        "locked": self._fail_count("vpn:user:" + r["name"]) >= FAIL_PER_SOURCE}
+                        "locked": self._fail_count("vpn:user:" + r["name"]) >= FAIL_PER_USER}
                     for r in self.db.execute("SELECT * FROM users ORDER BY name")]
 
     def _user_fields(self, name: str, email: str, mfa: bool, enabled: bool, max_sessions: int, note: str,
@@ -1280,9 +1294,7 @@ class Engine:
     def unlock_user(self, actor: str, remote: str, name: str) -> None:
         with self.lock:
             self._need_user(name)
-            prefix = f"vpn:src:{name}|"
-            self.db.execute("DELETE FROM failures WHERE scope=? OR substr(scope,1,?)=?",
-                            ("vpn:user:" + name, len(prefix), prefix))
+            self._forget_failures("vpn", name)
             self.event("user.unlocked", actor, remote, user=name)
 
     def delete_user(self, actor: str, remote: str, name: str) -> None:
@@ -1550,6 +1562,9 @@ class Engine:
         with self.lock:
             self._store(access.DEFAULTS)
             self._apply_access(access.parse(access.DEFAULTS, self.cfg.admin_networks))
+            # 接続元ごとの失敗の合計は、名前が分からないと解けない。最後の手段なので、ここで全て消す
+            self.db.execute("DELETE FROM failures WHERE scope LIKE 'vpn:ip:%' OR scope LIKE 'admin:ip:%' "
+                            "OR scope LIKE 'confirm:ip:%'")
             self.event("access.reset", "root")
 
     def get_settings(self, actor: str, remote: str) -> dict[str, Any]:
@@ -1747,9 +1762,7 @@ class Engine:
     def _forget_admin_failures(self, name: str) -> None:
         """サーバーの root が操作したら、外からの失敗による制限を解く。"""
         for kind in ("admin", "confirm"):
-            prefix = f"{kind}:src:{name}|"
-            self.db.execute("DELETE FROM failures WHERE scope=? OR substr(scope,1,?)=?",
-                            (f"{kind}:user:{name}", len(prefix), prefix))
+            self._forget_failures(kind, name)
 
     def cli_backup_event(self, kind: str, **detail: Any) -> None:
         if kind not in ("created", "restored"):

@@ -1,0 +1,9 @@
+# GitHub Actions の部品だけを見る。MonbanVPN 自身は OS のパッケージを使い、pip では入れない
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "CI: "
