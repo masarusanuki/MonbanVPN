@@ -12,6 +12,8 @@ ExecStartPre=+/usr/sbin/nft list chain inet vpngate_secure forward_vpn
 ExecStartPre=-+/usr/sbin/sysctl -q -p /etc/sysctl.d/90-vpngate_secure.conf
 # env を挟み、SELinux の追加ポリシーで l2tpd_t に移って /run/vpngate_secure を読めなくなるのを防ぐ
 ExecStart=/usr/bin/env /usr/sbin/xl2tpd -D -c /run/vpngate_secure/l2tp/xl2tpd.conf -p /run/vpngate_secure/l2tp/xl2tpd.pid -C /run/vpngate_secure/l2tp/control
+# xl2tpd は、普通に止めても 1 で終わる
+SuccessExitStatus=1
 Restart=always
 RestartSec=3
 LimitNOFILE=8192

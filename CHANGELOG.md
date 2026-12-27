@@ -12,8 +12,10 @@ See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found i
 
 - 名前を全て `vpngate_secure` に揃えました。「VPN Gate」との読み違いを防ぐためです。更新すると、設定、利用者、ログは新しい場所へ自動で移ります。**更新中は接続中の利用者が切れます。**  
   Everything is now named `vpngate_secure`, so it cannot be mistaken for "VPN Gate". Settings, users and logs move to the new places automatically when you update. **Connected users are disconnected during the update.**
-- 自作のスクリプトや監視で古い名前を使っている場合は、書き換えてください。手引きのとおりに作った `/etc/cron.d/vpngate-backup` は、自動で直します。  
-  Update your own scripts and monitoring if they use the old names. `/etc/cron.d/vpngate-backup`, if created as the guide describes, is fixed automatically.
+- 自作のスクリプトや監視で古い名前を使っている場合は、書き換えてください。手引きのとおりに作った `/etc/cron.d/vpngate-backup` は、自動で `/etc/cron.d/vpngate_secure_backup` に替えます。  
+  Update your own scripts and monitoring if they use the old names. `/etc/cron.d/vpngate-backup`, if created as the guide describes, is changed to `/etc/cron.d/vpngate_secure_backup` automatically.
+- 0.3.1 までに作ったバックアップも、そのまま復元できます。  
+  Backups made with 0.3.1 and earlier can still be restored.
 - strongSwan などの設定ファイルを手で変えていた場合、変更は引き継がれません。元のファイルを `/etc/vpngate_secure/old/` に残すので、必要な分を書き写してください。  
   Manual changes to the strongSwan and similar files are not carried over. The previous files are kept in `/etc/vpngate_secure/old/` for reference.
 - deb の名前は `vpngate-secure` のままです。deb の名前には下線を使えないためです。  

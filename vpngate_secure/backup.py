@@ -24,6 +24,7 @@ from .errors import UserError
 MAGIC = b"VPNGATE-BACKUP-1\n"
 MIN_PASSPHRASE = 12
 DATABASE = "vpngate_secure.db"
+OLD_DATABASE = "vpngate.db"      # 0.3.1 までのバックアップの中での名前
 SERVICES = ["vpngate_secure_l2tp", "vpngate_secure_portal", "vpngate_secure_admin", "vpngate_secure_core"]
 
 
@@ -94,9 +95,11 @@ def read(blob, passphrase, cfg):
         plain = AESGCM(_key(passphrase, body[:16])).decrypt(body[16:28], body[28:], MAGIC)
     except (InvalidTag, ValueError):
         raise UserError("パスフレーズが違うか、ファイルが壊れています") from None
-    names = {"manifest.json", DATABASE, *_files(cfg)}
+    names = {"manifest.json", DATABASE, OLD_DATABASE, *_files(cfg)}
     with tarfile.open(fileobj=io.BytesIO(plain), mode="r:gz") as tar:
         out = {m.name: tar.extractfile(m).read() for m in tar if m.isreg() and m.name in names}
+    if OLD_DATABASE in out:
+        out.setdefault(DATABASE, out.pop(OLD_DATABASE))
     if not {"manifest.json", DATABASE, "master.key", "psk.conf"} <= out.keys():
         raise UserError("バックアップに必要なファイルが入っていません")
     _check_secrets(out)

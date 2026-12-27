@@ -1145,6 +1145,12 @@ class Backup(Base):
         self.addCleanup(con.close)
         self.assertEqual(con.execute("SELECT name FROM users").fetchone()[0], "alice")
 
+    def test_backup_from_before_the_rename(self):
+        with unittest.mock.patch.object(backup, "DATABASE", backup.OLD_DATABASE):
+            blob = self.make()
+        parts = backup.read(blob, self.PHRASE, self.cfg)
+        self.assertIn(b"alice", parts["vpngate_secure.db"])
+        self.assertNotIn("vpngate.db", parts)
 
     def test_crafted_settings_are_rebuilt(self):
         self.make()

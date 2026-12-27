@@ -58,7 +58,7 @@ set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "sudo を付けて実行してください"; exit 1; }
 MARK="# vpngate_secure_autoopen"
 F=/etc/ppp/ip-up
-if [ -e "$F" ] && ! grep -q "$MARK" "$F"; then
+if [ -e "$F" ] && ! grep -qE "$MARK|# vpngate-autoopen" "$F"; then
     echo "$F がすでに存在します。内容を確認し、手動で統合してください"; exit 1
 fi
 mkdir -p /etc/ppp
