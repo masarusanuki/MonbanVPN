@@ -8,7 +8,7 @@ jobs:
     container:
       image: docker.io/library/python:3.12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: pip install -q --disable-pip-version-check --root-user-action=ignore -r tests/requirements-check.txt
       - run: mypy
       - run: ruff check
@@ -22,7 +22,7 @@ jobs:
           dnf -q -y install epel-release
           dnf -q -y --setopt=install_weak_deps=False install python3-flask python3-gunicorn python3-argon2-cffi \
             python3-cryptography nftables iproute squid git rpm-build systemd-rpm-macros
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 -m unittest discover -s tests
       - run: packaging/build-rpm.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -41,7 +41,7 @@ jobs:
       - run: |
           apt-get -q update
           DEBIAN_FRONTEND=noninteractive apt-get -qy install --no-install-recommends git ca-certificates
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: packaging/build-deb.sh
       - run: DEBIAN_FRONTEND=noninteractive apt-get -qy install --no-install-recommends ./dist/*.deb
       - run: python3 -m unittest discover -s tests
