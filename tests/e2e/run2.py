@@ -2,7 +2,7 @@
 import re
 import time
 
-from lib import ADMIN, PW, curl, down, finish, login, mail, ok, post, sh, ui, up
+from lib import ADMIN, PW, curl, down, finish, login, mail, ok, post, sh, ui, up, verify
 
 login()
 base = {"server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
@@ -29,6 +29,19 @@ ok("貸出期限の更新", int(sh(f"journalctl -u dhcpd --no-pager | grep -c 'D
    sh("journalctl -u dhcpd --no-pager | tail"))
 down("c3"); time.sleep(4)
 ok("切断時に返却", v not in sh("cat /tmp/leases") and "DHCPRELEASE" in sh("journalctl -u dhcpd --no-pager"))
+
+# --- DHCP モードでも、確認コードの前は社内に届かない (端末のアドレスが社内と同じ帯にある、いちばん難しい場合) ---
+sh("mkdir -p /root/e2e/inet; echo NET-OK > /root/e2e/inet/index.html; systemctl reset-failed inethost 2>/dev/null; "
+   "systemctl is-active -q inethost || systemd-run -q --unit inethost -p NetworkNamespacePath=/run/netns/nat python3 -m http.server 80 -d /root/e2e/inet; sleep 2")
+t = time.time(); ip2 = up("c1", "dave")
+ok("DHCP モードで接続 (確認コードあり)", ip2.startswith("192.168.50.1"), ip2)
+ok("DHCP モード・コード入力前: 社内に届かない", "LAN-OK" not in curl("c1", "http://192.168.50.10/"))
+ok("DHCP モード・コード入力前: インターネットには届く", "NET-OK" in curl("c1", "http://198.51.100.10/"), curl("c1", "http://198.51.100.10/"))
+code = mail("dave", t)
+ok("DHCP モード・コードを入れると社内に届く",
+   verify("c1", code) == "303" and any("LAN-OK" in curl("c1", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)), code)
+down("c1"); time.sleep(3)
+
 ok("発行モードへ戻す", "HTTP=303" in post("/network", base | {"address_mode": "local"}))
 
 # --- 強制プロキシ: 接続先の記録 ---
