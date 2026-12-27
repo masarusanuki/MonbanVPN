@@ -169,7 +169,8 @@ def restore(cfg: Config, parts: Mapping[str, bytes], service: Callable[..., None
         os.makedirs(keep, mode=0o700)
         for name, (path, _, _) in files.items():
             if os.path.exists(path):
-                shutil.copy2(path, f"{keep}/{name.replace('/', '-')}")
+                # copy2 は SELinux のラベルまで写すので使わない (置き場所に合ったラベルを付ける)
+                shutil.copyfile(path, f"{keep}/{name.replace('/', '-')}")
                 os.chmod(f"{keep}/{name.replace('/', '-')}", 0o600)
         for name, (path, mode, group) in files.items():
             if name not in parts:

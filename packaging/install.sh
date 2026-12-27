@@ -27,6 +27,7 @@ install -Dpm600 strongswan-monban_vpn.conf "$D$SWAN/conf.d/monban_vpn.conf"
 install -Dpm644 charon-monban_vpn.conf "$D$SWAND/monban_vpn.conf"
 for f in ip-up ip-down core ops kernel-settings; do install -Dpm755 $f "$D/usr/libexec/monban_vpn/$f"; done
 for f in monban_vpn_ctl monban_vpn_setup; do install -Dpm755 $f "$D/usr/sbin/$f"; done
+install -Dpm644 monban_vpn_ctl.8 "$D/usr/share/man/man8/monban_vpn_ctl.8"
 for f in gunicorn-admin.py gunicorn-portal.py; do install -Dpm644 $f "$S/$f"; done
 install -Dpm644 monban_vpn.sysusers "$D/usr/lib/sysusers.d/monban_vpn.conf"
 install -Dpm644 monban_vpn.logrotate "$D/etc/logrotate.d/monban_vpn"

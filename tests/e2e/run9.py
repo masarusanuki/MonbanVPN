@@ -3,7 +3,7 @@ import re
 
 from lib import DEBIAN, finish, ok, sh
 
-UNIT, PROBE, OUT = "/run/systemd/system/monban_vpn_probe.service", "/usr/libexec/monban_vpn/probe", "/run/monban_vpn/l2tp/probe.out"
+UNIT, PROBE = "/run/systemd/system/monban_vpn_probe.service", "/usr/libexec/monban_vpn/probe"
 L2TP = "/run/monban_vpn/l2tp"
 EVIL = "/var/lib/monban_vpn/evil.so"        # /run は、OS によっては実行禁止なので使わない
 
@@ -27,12 +27,12 @@ def run_as(service, change):
     with open(f"/usr/lib/systemd/system/{service}.service") as f:
         unit = f.read()
     unit = re.sub(r"(?m)^(Restart|Watchdog|OOMScore|Runtime|Conflicts|ExecStartPre|Type|SuccessExit|After|Wants).*\n", "", unit)
-    unit = change(unit).replace("[Install]", f"Type=oneshot\nTimeoutStartSec=60\nStandardOutput=file:{OUT}\nStandardError=inherit\n[Install]")
+    unit = change(unit).replace("[Install]", "Type=oneshot\nTimeoutStartSec=60\n[Install]")
     with open(UNIT, "w") as f:
         f.write(unit)
-    sh(f"rm -f {OUT}; systemctl daemon-reload; systemctl start monban_vpn_probe", 90)
-    with open(OUT) as f:
-        return f.read()
+    cursor = sh("journalctl -n0 --show-cursor").split("cursor: ")[1].strip()
+    sh("systemctl daemon-reload; systemctl start monban_vpn_probe; journalctl --sync", 90)
+    return sh(f"journalctl --no-pager -o cat --after-cursor='{cursor}' _SYSTEMD_UNIT=monban_vpn_probe.service")
 
 
 def label(service):
@@ -70,10 +70,14 @@ for confined in (False, True):
 
         def change(u, option=option, confined=confined):
             u = re.sub(r"(?m)^ExecStart=.*", f'ExecStart=/usr/sbin/pppd nodetach noauth {option}', u)
-            return u if confined else re.sub(r"(?m)^(SELinuxContext|AppArmorProfile)=.*\n", "", u)
+            if confined:
+                return u
+            # SELinux は、行を消すだけだと OS が用意した pppd の囲いに入るので、囲いのない種類を指定する
+            u = re.sub(r"(?m)^AppArmorProfile=.*\n", "", u).replace("ExecStart=", "ExecStart=/usr/bin/env ")
+            return re.sub(r"(?m)^SELinuxContext=.*", "SELinuxContext=-system_u:system_r:unconfined_service_t:s0", u)
         out = run_as("monban_vpn_l2tp", change)
         done = f"{EVIL} loaded" in out if mark else sh(f"ls {L2TP}/evil.txt").startswith("/run")
         ok(("奪われた core が、pppd の設定で" if confined else "(囲いなしなら成功する) pppd の設定で") + what + ("ことはできない" if confined else ""), done != confined, out[-300:])
-sh(f"rm -f {UNIT} {PROBE} {OUT} {L2TP}/evil.* {EVIL}; systemctl daemon-reload")
+sh(f"rm -f {UNIT} {PROBE} {L2TP}/evil.* {EVIL}; systemctl daemon-reload")
 ok("試した後も core と l2tp は動いている", sh("systemctl is-active monban_vpn_core monban_vpn_l2tp").split() == ["active"] * 2)
 finish()

@@ -315,7 +315,7 @@ sudo monban_vpn_ctl user-set taro --mfa on      # 作成済みの利用者を切
 | `client-file` | Windows 用スクリプトと macOS 用のファイルを作る |
 | `history`、`log` | 接続履歴と監査ログ |
 
-- 使い方は `sudo monban_vpn_ctl user-add --help` のように表示します。
+- **説明**: `monban_vpn_ctl help` で一覧、`monban_vpn_ctl help user-add` のように書くとそのコマンドの説明と例を表示します。`monban_vpn_ctl help set` では、設定項目の意味を確かめられます。全てを続けて読むには `monban_vpn_ctl man` です。
 - 一覧は `--json` を付けると、スクリプトで扱える形になります。
 - パスワードは引数では指定できません。サーバーのほかの利用者から見えるためです。自分で決めるときは `--password` を付けて入力するか、標準入力から渡します。
 - root なら管理者パスワードは求められません。操作は、`root` が行ったものとして監査ログに残ります。

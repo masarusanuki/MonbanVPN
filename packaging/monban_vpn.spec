@@ -102,6 +102,7 @@ fi
 %{_libexecdir}/monban_vpn
 %{_sbindir}/monban_vpn_ctl
 %{_sbindir}/monban_vpn_setup
+%{_mandir}/man8/monban_vpn_ctl.8*
 %{_datadir}/monban_vpn
 %{_sysusersdir}/monban_vpn.conf
 %{_unitdir}/monban_vpn_*.service

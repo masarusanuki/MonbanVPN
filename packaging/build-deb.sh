@@ -11,6 +11,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 chmod 755 "$T"
 bash packaging/install.sh "$T" debian
 mv "$T/etc/monban_vpn/config.toml" "$T/usr/share/monban_vpn/config.toml"
+gzip -9n "$T/usr/share/man/man8/monban_vpn_ctl.8"
 DOC=$T/usr/share/doc/monban-vpn
 mkdir -p "$DOC" "$T/DEBIAN" dist
 cp -r README.md README_ja.md README_en.md CHANGELOG.md docs "$DOC/"

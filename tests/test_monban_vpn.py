@@ -3,6 +3,7 @@ import ast
 import base64
 import dataclasses
 import inspect
+import contextlib
 import io
 import ipaddress
 import json
@@ -24,7 +25,7 @@ import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from monban_vpn import access, admin, audit, backup, captive_dns, cli, clients, config, core, crypto, db, dhcp, engine, firewall, network, ops, origin, portal, ppp_hook, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
+from monban_vpn import __version__, access, admin, audit, backup, captive_dns, cli, clients, config, core, crypto, db, dhcp, engine, firewall, manual, network, ops, origin, portal, ppp_hook, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
 from monban_vpn.errors import UserError  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -914,6 +915,29 @@ class Console(Base):
         with unittest.mock.patch("monban_vpn.ops.request"):
             psk = self.good("psk-set", "--generate").splitlines()[-1]
         self.assertEqual(self.good("psk-show").strip(), psk)
+
+    def test_help_and_manual(self):
+        for args in ((), ("user-add",), ("set",)):
+            with unittest.mock.patch("os.geteuid", return_value=1000):
+                code, out = self.ctl("help", *args)
+            self.assertFalse(code)
+            self.assertIn("例", out)
+        self.assertIn("public_ip", out)
+        self.assertIn("help user-add", self.good("man"))
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.ctl("nothing")[0], 2)
+        self.assertIn("monban_vpn_ctl help", err.getvalue())
+
+    def test_manual_covers_everything(self):
+        p = cli.parser()
+        self.assertEqual(set(manual._commands(p)), set(manual.DETAILS))
+        for name, command in manual._commands(p).items():
+            for head, note in manual._arguments(command):
+                self.assertTrue(note, f"{name} {head}")
+        for section, (_, read, _) in cli.SECTIONS.items():
+            self.assertEqual(set(getattr(self.e, read)("root", "")) - cli.HIDDEN, set(manual.SETTINGS[section]))
+        with open(os.path.join(Ops.FILES, "monban_vpn_ctl.8")) as f:
+            self.assertEqual(f.read(), manual.roff(p, cli.TITLES, __version__), "python3 -m monban_vpn.manual で作り直す")
 
     def test_admin_named_root_is_not_the_console(self):
         """root という名前の管理者が、画面でのパスワードの再確認を省けないこと。"""

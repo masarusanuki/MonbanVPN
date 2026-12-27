@@ -10,14 +10,16 @@ import datetime
 import getpass
 import json
 import os
+import pydoc
 import sqlite3
 import sys
 import tempfile
+import textwrap
 import unicodedata
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, NoReturn
 
-from . import config, rpc
+from . import config, manual, rpc
 from .config import Config
 from .errors import UserError
 
@@ -28,6 +30,7 @@ SECTIONS = {
     "access": ("接続元の IP 制限", "get_access", "save_access"),
     "proxy": ("Web 通信の記録", "get_proxy", "save_proxy"),
 }
+TITLES: dict[str, str] = {k: v[0] for k, v in SECTIONS.items()}
 HIDDEN = {"in_use", "interfaces", "error", "l2tp_ready", "capacity", "admin_default", "remote"}      # 設定ではなく状態
 CLIENT_FILES = ("windows", "mac-profile", "mac-script", "ca")
 
@@ -215,14 +218,33 @@ def client_file(kind: str, path: str) -> None:
     print(f"{path} に保存しました (元の名前は {built[0]})")
 
 
+NOTES = {"name": "名前", "email": "メールアドレス", "sid": "session-list で分かる接続の番号", "to": "宛先のメールアドレス", "file": "ファイル名"}
+
+
+class Parser(argparse.ArgumentParser):
+    """見出しと誤りの案内を日本語にする。"""
+
+    def __init__(self, **options: Any) -> None:
+        super().__init__(**options, add_help=False, formatter_class=argparse.RawDescriptionHelpFormatter)
+        self._positionals.title, self._optionals.title = "引数", "オプション"
+        self.add_argument("-h", "--help", action="help", help="この説明を表示する")
+
+    def error(self, message: str) -> NoReturn:
+        name = self.prog.partition(" ")[2]
+        self.exit(2, f"{message}\n使い方は monban_vpn_ctl {f'help {name}' if name else 'help'} で表示します\n")
+
+
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="monban_vpn_ctl", description="ブラウザーを使わずに MonbanVPN を管理します。")
-    sub = p.add_subparsers(dest="cmd", required=True, metavar="コマンド")
+    p = Parser(prog=manual.PROG, description=manual.INTRO,
+               epilog=f"最初の設定 (ルーターの内側に置く例):\n{textwrap.indent(manual.FIRST, '  ')}\n\n"
+                      f"コマンドごとの説明は {manual.PROG} help コマンド、全ての説明は {manual.PROG} man で表示します。")
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="コマンド", title="コマンド")
 
     def add(name: str, text: str, *positional: str) -> argparse.ArgumentParser:
-        a = sub.add_parser(name, help=text, description=text)
+        a = sub.add_parser(name, help=text, description=manual.DETAILS[name][0],
+                           epilog="例:\n" + "\n".join("  " + line for line in manual.example(name)))
         for arg in positional:
-            a.add_argument(arg)
+            a.add_argument(arg, help=NOTES[arg])
         return a
 
     def listing(name: str, text: str) -> argparse.ArgumentParser:
@@ -233,10 +255,10 @@ def parser() -> argparse.ArgumentParser:
     def fields(a: argparse.ArgumentParser, new: bool) -> None:
         def default(value: Any) -> Any:
             return value if new else None
-        a.add_argument("--department", default=default(""), help="所属")
-        a.add_argument("--note", default=default(""), help="メモ")
-        a.add_argument("--static-ip", default=default(""), help="固定 IP" + ("" if new else " (空にすると解除)"))
-        a.add_argument("--max-sessions", type=int, default=default(5), help="同時に使える端末の数 (1〜10)")
+        a.add_argument("--department", metavar="値", default=default(""), help="所属")
+        a.add_argument("--note", metavar="値", default=default(""), help="メモ")
+        a.add_argument("--static-ip", metavar="値", default=default(""), help="固定 IP" + ("" if new else " (空にすると解除)"))
+        a.add_argument("--max-sessions", metavar="値", type=int, default=default(5), help="同時に使える端末の数 (1〜10)")
         a.add_argument("--mfa", choices=("on", "off"), default=default("on"), help="メールの確認コード")
         a.add_argument("--enabled", choices=("on", "off"), default=default("on"), help="アカウントの有効・無効")
 
@@ -251,21 +273,22 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--notify", choices=("none", "info", "password"), default="none",
                    help="本人へのメール: 送らない / 接続情報だけ / パスワードも")
     a = add("user-set", "利用者の設定変更 (指定した項目だけ)", "name")
-    a.add_argument("--email", help="メールアドレス")
+    a.add_argument("--email", metavar="値", help="メールアドレス")
     fields(a, False)
     password(add("user-password", "利用者のパスワード変更", "name"))
     add("user-unlock", "認証失敗による制限の解除", "name")
     add("user-delete", "利用者の削除", "name").add_argument("--yes", action="store_true", help="確認しない")
     listing("session-list", "接続中の端末")
     add("session-drop", "接続の切断 (sid は session-list で分かる)", "sid")
-    for name, text in (("history", "接続履歴"), ("log", "監査ログ")):
+    for name, text in (("history", "接続履歴"), ("log", "監査ログ (接続できないときの理由も分かる)")):
         a = listing(name, text)
-        a.add_argument("--user", default="", help="利用者で絞り込む")
-        a.add_argument("-n", type=int, default=50, help="件数")
+        a.add_argument("--user", metavar="値", default="", help="利用者で絞り込む")
+        a.add_argument("-n", metavar="件数", type=int, default=50, help="件数")
     names = "、".join(f"{k}: {v[0]}" for k, v in SECTIONS.items())
-    listing("show", f"設定の表示 ({names})").add_argument("section", choices=SECTIONS)
+    listing("show", f"設定の表示 ({names})").add_argument("section", choices=SECTIONS, help="設定の種類")
     a = add("set", "設定の変更。例: set network server_address=vpn.example.jp")
-    a.add_argument("section", choices=SECTIONS)
+    a.epilog = f"{a.epilog}\n\n{manual.settings_text(TITLES)}"
+    a.add_argument("section", choices=SECTIONS, help="設定の種類")
     a.add_argument("pairs", nargs="+", metavar="項目=値", help="smtp_password だけは値を付けない (入力か標準入力から読む)")
     add("mail-test", "テストメールの送信", "to")
     add("psk-show", "共通フレーズの表示")
@@ -273,8 +296,8 @@ def parser() -> argparse.ArgumentParser:
     a.add_argument("--generate", action="store_true", help="自動で作る")
     a.add_argument("--legacy", action="store_true", help="既存の機器から引き継ぐ短いフレーズを許す")
     a = add("client-file", "端末に配る設定ファイルを作る")
-    a.add_argument("kind", choices=CLIENT_FILES)
-    a.add_argument("file")
+    a.add_argument("kind", choices=CLIENT_FILES, help="ファイルの種類")
+    a.add_argument("file", help="保存するファイル名")
     listing("admin-list", "管理者の一覧")
     add("admin-set", "管理者の作成・パスワード再設定", "name", "email")
     add("admin-delete", "管理者の削除", "name")
@@ -282,6 +305,8 @@ def parser() -> argparse.ArgumentParser:
     add("access-reset", "IP アドレスによるアクセス制限を解除 (管理画面を開けなくなったとき)")
     add("backup", "暗号化したバックアップを作る", "file")
     add("restore", "バックアップから戻す (接続中の利用者は切断されます)", "file")
+    add("help", "説明の表示").add_argument("command", nargs="?", choices=[*sub.choices, "man"], metavar="コマンド", help="説明を見たいコマンド")
+    add("man", "全ての説明を続けて表示")
     return p
 
 
@@ -332,7 +357,13 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    args = parser().parse_args()
+    p = parser()
+    args = p.parse_args()
+    if args.cmd == "help":
+        p.parse_args([args.command, "--help"] if args.command else ["--help"])      # 表示して終わる
+    if args.cmd == "man":
+        pydoc.pager(manual.text(p, TITLES))
+        return
     if os.geteuid():
         sys.exit("root で実行してください")
     try:

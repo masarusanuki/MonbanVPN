@@ -1,0 +1,530 @@
+.\" monban_vpn/manual.py から作ったもの。直接書き換えない
+.ds AD l
+.TH MONBAN_VPN_CTL 8 "" "MonbanVPN 0.8.0" "MonbanVPN"
+.SH 名前
+monban_vpn_ctl \- ブラウザーを使わずに MonbanVPN を管理する
+.SH 書式
+.B monban_vpn_ctl
+コマンド [引数]
+.SH 説明
+管理画面と同じ操作を、サーバーのコンソールや SSH から行います。sudo を付けて root で実行します。操作は root が行ったものとして監査ログに残ります。
+.PP
+パスワードと共通フレーズは、ほかの利用者から見えないよう、引数では指定できません。入力を求められたら入力します。スクリプトからは標準入力の 1 行目で渡します。
+.PP
+一覧と設定の表示は、\-\-json を付けるとスクリプトで扱える形になります。
+.SH 最初の設定
+ルーターの内側に置く例です。
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl set network server_address=203.0.113.1 public_ip=203.0.113.1 dns1=192.168.10.1
+sudo monban_vpn_ctl user\-add taro taro@example.jp \-\-mfa off
+.RE
+.fi
+.SH コマンド
+.SS user\-list [オプション]
+登録した利用者を表示します。locked は、認証に続けて失敗したための制限です。
+.TP
+.B \-\-json
+JSON で出力
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl user\-list
+.RE
+.fi
+.SS user\-add name email [オプション]
+利用者を追加し、本人に渡すサーバーアドレス、共通フレーズ、ユーザー名、パスワードを表示します。パスワードは自動で作り、表示は 1 回だけです。
+.PP
+ユーザー名は 64 文字までの英小文字、数字、. _ \- @ です。メールアドレスをそのまま使えます。
+.PP
+確認コードを使う (\-\-mfa on) には、先に set settings でメールを設定します。
+.TP
+.B name
+名前
+.TP
+.B email
+メールアドレス
+.TP
+.B \-\-department 値
+所属
+.TP
+.B \-\-note 値
+メモ
+.TP
+.B \-\-static\-ip 値
+固定 IP
+.TP
+.B \-\-max\-sessions 値
+同時に使える端末の数 (1〜10)
+.TP
+.B \-\-mfa on|off
+メールの確認コード
+.TP
+.B \-\-enabled on|off
+アカウントの有効・無効
+.TP
+.B \-\-password
+パスワードを自分で決める (入力か標準入力から読む)。省くと自動で作る
+.TP
+.B \-\-legacy
+既存の機器から引き継ぐ短いパスワードを許す
+.TP
+.B \-\-notify none|info|password
+本人へのメール: 送らない / 接続情報だけ / パスワードも
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl user\-add taro taro@example.jp \-\-mfa off
+sudo monban_vpn_ctl user\-add hanako@example.jp hanako@example.jp \-\-department 経理 \-\-notify info
+.RE
+.fi
+.SS user\-set name [オプション]
+指定した項目だけを変えます。\-\-enabled off にすると、接続中でもすぐに切れます。
+.TP
+.B name
+名前
+.TP
+.B \-\-email 値
+メールアドレス
+.TP
+.B \-\-department 値
+所属
+.TP
+.B \-\-note 値
+メモ
+.TP
+.B \-\-static\-ip 値
+固定 IP (空にすると解除)
+.TP
+.B \-\-max\-sessions 値
+同時に使える端末の数 (1〜10)
+.TP
+.B \-\-mfa on|off
+メールの確認コード
+.TP
+.B \-\-enabled on|off
+アカウントの有効・無効
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl user\-set taro \-\-mfa on
+sudo monban_vpn_ctl user\-set taro \-\-enabled off
+sudo monban_vpn_ctl user\-set taro \-\-static\-ip 10.99.0.50
+.RE
+.fi
+.SS user\-password name [オプション]
+新しいパスワードを自動で作って表示します。自分で決めるときは \-\-password を付けます。接続中の端末は切断されます。
+.TP
+.B name
+名前
+.TP
+.B \-\-password
+パスワードを自分で決める (入力か標準入力から読む)。省くと自動で作る
+.TP
+.B \-\-legacy
+既存の機器から引き継ぐ短いパスワードを許す
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl user\-password taro
+sudo monban_vpn_ctl user\-password taro \-\-password
+.RE
+.fi
+.SS user\-unlock name
+パスワードや確認コードを続けて間違えて接続できなくなった利用者を、すぐに接続できるようにします。
+.TP
+.B name
+名前
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl user\-unlock taro
+.RE
+.fi
+.SS user\-delete name [オプション]
+利用者を削除します。接続中なら切断されます。接続履歴と監査ログは残ります。
+.TP
+.B name
+名前
+.TP
+.B \-\-yes
+確認しない
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl user\-delete taro
+sudo monban_vpn_ctl user\-delete taro \-\-yes
+.RE
+.fi
+.SS session\-list [オプション]
+今つながっている端末を表示します。state が pending の端末は、確認コードの入力を待っています。
+.TP
+.B \-\-json
+JSON で出力
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl session\-list
+.RE
+.fi
+.SS session\-drop sid
+端末を 1 台切断します。sid は session\-list の左端の値です。再び接続させないときは、user\-set で \-\-enabled off にします。
+.TP
+.B sid
+session\-list で分かる接続の番号
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl session\-drop 65ab597cc059c256
+.RE
+.fi
+.SS history [オプション]
+終わった接続の、開始と終了の時刻、端末名、接続元、切れた理由を新しい順に表示します。
+.TP
+.B \-\-json
+JSON で出力
+.TP
+.B \-\-user 値
+利用者で絞り込む
+.TP
+.B \-n 件数
+件数
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl history \-\-user taro \-n 20
+.RE
+.fi
+.SS log [オプション]
+ログインの成功と失敗、設定の変更などの記録を新しい順に表示します。接続できないときは、まずここで理由を確かめます。
+.TP
+.B \-\-json
+JSON で出力
+.TP
+.B \-\-user 値
+利用者で絞り込む
+.TP
+.B \-n 件数
+件数
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl log \-n 20
+sudo monban_vpn_ctl log \-\-user taro
+.RE
+.fi
+.SS show network|settings|access|proxy [オプション]
+今の設定を「項目 = 値」の形で表示します。項目の意味は help set で表示します。
+.TP
+.B \-\-json
+JSON で出力
+.TP
+.B network|settings|access|proxy
+設定の種類
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl show network
+sudo monban_vpn_ctl show settings \-\-json
+.RE
+.fi
+.SS set network|settings|access|proxy 項目=値 ...
+指定した項目だけを変えます。複数の項目を 1 度に指定できます。値に空白を含むときは、項目ごと引用符で囲みます。「項目=」と書くと空になります。
+.TP
+.B network|settings|access|proxy
+設定の種類
+.TP
+.B 項目=値
+smtp_password だけは値を付けない (入力か標準入力から読む)
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl set network server_address=203.0.113.1 public_ip=203.0.113.1
+sudo monban_vpn_ctl set network 'allowed_networks=192.168.10.0/24 192.168.20.5'
+sudo monban_vpn_ctl set settings smtp_host=mail.example.jp smtp_port=587 smtp_user=vpn smtp_from=vpn@example.jp smtp_password
+.RE
+.fi
+.SS mail\-test to
+保存してある設定で、テストメールを送ります。
+.TP
+.B to
+宛先のメールアドレス
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl mail\-test admin@example.jp
+.RE
+.fi
+.SS psk\-show
+全員の端末に設定する共通フレーズ (事前共有キー) を表示します。
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl psk\-show
+.RE
+.fi
+.SS psk\-set [オプション]
+共通フレーズを変えます。変えた後は、全員の端末で設定し直しが必要です。
+.TP
+.B \-\-generate
+自動で作る
+.TP
+.B \-\-legacy
+既存の機器から引き継ぐ短いフレーズを許す
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl psk\-set \-\-generate
+sudo monban_vpn_ctl psk\-set
+.RE
+.fi
+.SS client\-file windows|mac\-profile|mac\-script|ca file
+端末に配るファイルを作り、指定した名前で保存します。windows は PowerShell のスクリプト、mac\-profile と mac\-script は macOS 用、ca は proxy_mode が inspect のときに端末へ入れる証明書です。同じ名前のファイルがあると止まります。
+.TP
+.B windows|mac\-profile|mac\-script|ca
+ファイルの種類
+.TP
+.B file
+保存するファイル名
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl client\-file windows vpn.ps1
+sudo monban_vpn_ctl client\-file mac\-profile vpn.mobileconfig
+.RE
+.fi
+.SS admin\-list [オプション]
+管理画面にログインできる管理者を表示します。
+.TP
+.B \-\-json
+JSON で出力
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl admin\-list
+.RE
+.fi
+.SS admin\-set name email
+管理者を作ります。同じ名前の管理者がいれば、メールアドレスとパスワードを置き換えます。パスワードは 12 文字以上です。
+.TP
+.B name
+名前
+.TP
+.B email
+メールアドレス
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl admin\-set boss boss@example.jp
+.RE
+.fi
+.SS admin\-delete name
+管理者を削除します。
+.TP
+.B name
+名前
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl admin\-delete boss
+.RE
+.fi
+.SS admin\-code name
+管理画面のログインで求められる確認コードを発行します。メールが届かないときに使います。10 分間、1 回だけ使えます。
+.TP
+.B name
+名前
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl admin\-code boss
+.RE
+.fi
+.SS access\-reset
+set access で決めた接続元の制限を全て消します。管理画面は、config.toml の admin_networks から開けるようになります。
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl access\-reset
+.RE
+.fi
+.SS backup file
+設定、利用者、鍵、証明書、接続履歴、監査ログを、暗号化した 1 つのファイルに保存します。通信記録と Web 記録は含みません。決めたパスフレーズ (12 文字以上) を忘れると、復元できません。
+.TP
+.B file
+ファイル名
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl backup /root/monban_vpn.backup
+.RE
+.fi
+.SS restore file
+バックアップの時点に戻します。今の状態は別の場所に残します。接続中の利用者は切断されます。
+.TP
+.B file
+ファイル名
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl restore /root/monban_vpn.backup
+.RE
+.fi
+.SS help [コマンド]
+コマンドの一覧か、指定したコマンドの説明を表示します。
+.TP
+.B コマンド
+説明を見たいコマンド
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl help
+sudo monban_vpn_ctl help user\-add
+.RE
+.fi
+.SS man
+全てのコマンドと設定項目の説明を、続けて表示します。
+.PP
+.nf
+.RS 4
+sudo monban_vpn_ctl man
+sudo monban_vpn_ctl man | grep \-A3 public_ip
+.RE
+.fi
+.SH 設定項目
+.SS network (アドレスと到達範囲)
+.TP
+.B server_address
+端末が接続する先。ホスト名か IP。ルーターの内側に置く場合は、ルーターのグローバル IP か、それを指すホスト名
+.TP
+.B public_ip
+ルーターの内側に置く場合の、ルーターの固定グローバル IP。空だと、Windows は標準の設定のままでは接続できない。サーバーが直接グローバル IP を持つ場合は空にする。変えると全員が切断される
+.TP
+.B address_mode
+端末のアドレスの決め方。local: このサーバーが発行する、dhcp: LAN の DHCP サーバーから取得する
+.TP
+.B lan_iface
+address_mode が dhcp のときの、LAN 側インターフェース
+.TP
+.B pool
+VPN アドレス帯。社内や自宅で使っているアドレスと重ならないものにする。変えると全員が切断される
+.TP
+.B gateway_ip
+VPN の中でのサーバーの IP。変えると全員が切断される
+.TP
+.B range_start
+端末に割り当てるアドレスの始まり
+.TP
+.B range_end
+端末に割り当てるアドレスの終わり
+.TP
+.B dns1
+端末が使う DNS サーバー
+.TP
+.B dns2
+端末が使う 2 つ目の DNS サーバー
+.TP
+.B allowed_networks
+接続を許可する宛先。空白で区切る。0.0.0.0/0 は、インターネットを含む全て
+.TP
+.B denied_networks
+接続を拒否する宛先。許可より優先する
+.TP
+.B masquerade
+on: VPN からの通信を、サーバーの IP に変換する (NAT)
+.TP
+.B mtu
+1280 から 1400。通信が不安定なときは 1280 に下げる
+.TP
+.B client_to_client
+on: VPN 利用者どうしの通信を許可する
+.TP
+.B log_connections
+on: 利用者の通信先の IP とプロトコルを記録する
+.SS settings (名前、メール、syslog、時間と保存期間)
+.TP
+.B site_name
+VPN の名前。認証ページ、メール、端末の接続名に使う
+.TP
+.B smtp_host
+メールサーバー
+.TP
+.B smtp_port
+メールサーバーのポート
+.TP
+.B smtp_security
+メールの暗号化。starttls (587) か tls (465)
+.TP
+.B smtp_user
+メールサーバーのユーザー
+.TP
+.B smtp_password
+メールサーバーのパスワード。値を付けずに指定し、続けて入力する
+.TP
+.B smtp_from
+差出人のメールアドレス
+.TP
+.B smtp_from_name
+差出人の表示名
+.TP
+.B smtp_reply_to
+返信先のメールアドレス。空なら差出人
+.TP
+.B alert_to
+認証失敗の制限や設定の変更を知らせる先のメールアドレス。空白で区切り、10 件まで
+.TP
+.B syslog_host
+ログを転送する syslog サーバー。空なら転送しない
+.TP
+.B syslog_port
+syslog サーバーのポート
+.TP
+.B syslog_proto
+転送の方式。tls、tcp、udp。tcp と udp は暗号化しない
+.TP
+.B log_retention_days
+監査ログと接続履歴を残す日数。30 から 3650
+.TP
+.B traffic_retention_days
+通信記録を残す日数。7 から 3650
+.TP
+.B code_ttl_min
+確認コードの有効期間 (分)。1 から 15
+.TP
+.B pending_timeout_min
+確認コードの入力を待つ時間 (分)。2 から 30。過ぎると切断する
+.TP
+.B session_max_hours
+続けて接続できる時間。1 から 168
+.SS access (接続元の IP 制限)
+.TP
+.B vpn_allow
+VPN に接続できる接続元のグローバル IP。空白で区切る。空ならどこからでも接続できる
+.TP
+.B vpn_deny
+VPN への接続を拒否する接続元。許可より優先し、該当する接続はすぐ切れる
+.TP
+.B admin_allow
+管理画面を開ける接続元。空なら config.toml の admin_networks
+.SS proxy (Web 通信の記録)
+.TP
+.B proxy_mode
+off: 使わない、log: 接続先のホスト名を記録する (暗号は解かない)、inspect: 暗号を解いて URL まで記録する (端末に証明書が要る)
+.TP
+.B proxy_no_decrypt
+inspect でも暗号を解かないドメイン。空白で区切る。先頭が . ならサブドメインも含む
+.TP
+.B proxy_block
+見せないドメイン
+.TP
+.B proxy_bypass
+プロキシを通さない宛先の IP
+.TP
+.B proxy_retention_days
+Web 記録を残す日数。1 から 3650
+.TP
+.B proxy_notice
+認証ページに出す、記録していることの説明。10 から 2000 文字
+.SH 関連情報
+手引き: https://github.com/masarusanuki/MonbanVPN/blob/main/docs/install.md
