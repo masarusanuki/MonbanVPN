@@ -1209,7 +1209,10 @@ class SigningKey(unittest.TestCase):
         end = 3 + int.from_bytes(data[1:3], "big")
         digest = hashlib.sha1(data[:end]).hexdigest().upper()
         with open(os.path.join(root, "docs/install.md")) as f:
-            self.assertIn(digest, f.read().replace(" ", ""))
+            guide = f.read()
+        self.assertIn(digest, guide.replace(" ", ""))
+        with open(os.path.join(root, "packaging/RPM-GPG-KEY-MonbanVPN"), "rb") as f:
+            self.assertIn(hashlib.sha256(f.read()).hexdigest(), guide, "鍵のファイルの SHA-256 も手引きに載せる")
 
 
 class Version(unittest.TestCase):

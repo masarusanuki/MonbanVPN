@@ -152,10 +152,16 @@ MonbanVPN の本体は、`monban_vpn` という名前のパッケージです。
 ```bash
 curl -fLO https://github.com/masarusanuki/MonbanVPN/releases/latest/download/monban_vpn-latest.el10.noarch.rpm
 curl -fLO https://raw.githubusercontent.com/masarusanuki/MonbanVPN/main/packaging/RPM-GPG-KEY-MonbanVPN
-gpg --show-keys --with-fingerprint RPM-GPG-KEY-MonbanVPN
+sha256sum RPM-GPG-KEY-MonbanVPN
 ```
 
-RPM には署名があります (1.0.0 から)。表示された指紋が、次と同じか確かめます。
+RPM には署名があります (1.0.0 から)。表示された値が、次と同じか確かめます。
+
+```
+a4d6a11452ae80b21b6c2db9718b6669259b082966494333f17ef6ccc7eb881b
+```
+
+`gpg` が入っているサーバーでは、鍵の指紋でも確かめられます (`gpg --show-keys --with-fingerprint RPM-GPG-KEY-MonbanVPN`)。Rocky Linux の最小構成には `gpg` が入っていないため、上の `sha256sum` を使ってください。
 
 ```
 5C76 CEDF 65AD D8C5 1DE7  1B06 CF75 49F9 AD80 B1FF

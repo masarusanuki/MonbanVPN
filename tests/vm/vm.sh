@@ -3,6 +3,7 @@
 #   tests/vm/vm.sh test [OS...]        全ての試験。OS は rocky10 ubuntu24 ubuntu26 (省略すると全部)。失敗があれば終了コード 1
 #   tests/vm/vm.sh suites|upgrade OS   結合試験だけ、または公開中の版からの更新試験だけ
 #   tests/vm/vm.sh load OS [人数]      負荷試験 (既定 100 人。CPU とメモリーを多めに使う)
+#   tests/vm/vm.sh signed OS 署名つきRPM 公開鍵   署名を確かめて入れる手順が、本当に効くかを見る
 #   tests/vm/vm.sh build OS            VM の元になるディスクを作る (なければ test が作る)
 #   tests/vm/vm.sh start|stop OS       まっさらな VM を起動、または停止して捨てる
 #   tests/vm/vm.sh run OS < スクリプト   VM の中で実行
@@ -142,6 +143,31 @@ load() {
     judge "$OUT/load.log"
 }
 
+signed() {   # OS 署名つきの RPM 公開鍵。手引きの手順どおりに動くことを、公開の前に確かめる
+    local os=$1 rpm=$2 key=$3; OUT=$DIR/$os/results; mkdir -p "$OUT"
+    [ -e "$rpm" ] && [ -e "$key" ] || { echo "署名つきの RPM と公開鍵を指定してください"; return 1; }
+    start "$os"
+    put "$os" "$rpm" /root/signed.rpm; put "$os" "$key" /root/KEY
+    put "$os" "$(package "$os")" /root/unsigned.rpm
+    say "$os: 署名の確認を始めます"
+    echo 'echo nameserver 10.0.2.3 > /etc/resolv.conf
+D="dnf install -y --disablerepo=* --setopt=localpkg_gpgcheck=1"
+try() { $D "$1" > /tmp/s.log 2>&1; rc=$?; rpm -e monban_vpn > /dev/null 2>&1
+  grep -qiE "GPG check FAILED" /tmp/s.log && echo "rc=$rc 拒否" || echo "rc=$rc 通過"; }
+echo "鍵なし署名つき: $(try /root/signed.rpm)"
+echo "鍵なし署名なし: $(try /root/unsigned.rpm)"
+rpm --import /root/KEY
+echo "鍵あり署名つき: $(try /root/signed.rpm)"
+echo "鍵あり署名なし: $(try /root/unsigned.rpm)"
+echo "鍵の SHA-256: $(sha256sum /root/KEY | cut -d" " -f1)"' | run "$os" | tee "$OUT/signed.log"
+    [ -n "${KEEP:-}" ] || stop "$os"
+    local want="鍵なし署名つき: rc=1 拒否|鍵なし署名なし: rc=1 拒否|鍵あり署名つき: rc=0 通過|鍵あり署名なし: rc=1 拒否"
+    local bad=0 line
+    while IFS= read -r line; do grep -qF "$line" "$OUT/signed.log" || { echo "期待と違います: $line"; bad=1; }; done <<< "${want//|/$'\n'}"
+    [ $bad = 0 ] && echo "署名の確認: すべて期待どおり" || echo "署名の確認: 失敗"
+    return $bad
+}
+
 test_all() {
     local os pids=() bad=0 rc; for os in "$@"; do kind "$os" >/dev/null; mkdir -p "$DIR/$os"; done
     podman build -q -t localhost/monbanvpn-qemu -f "$HERE/Containerfile.qemu" "$HERE" >/dev/null
@@ -153,6 +179,7 @@ test_all() {
 CMD=${1:-}; shift || true
 case $CMD in
     test) [ $# -gt 0 ] || set -- $ALL; test_all "$@";;
+    signed) [ $# = 3 ] || { echo "使い方: vm.sh signed OS 署名つきRPM 公開鍵"; exit 2; }; signed "$@";;
     build|start|stop|run|put|suites|upgrade|load) [ $# -gt 0 ] || { echo "OS を指定してください: $ALL"; exit 2; }; "$CMD" "$@";;
     *) sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2;;
 esac
