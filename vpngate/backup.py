@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -17,7 +18,7 @@ import time
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import __version__, db, distro
+from . import __version__, config, db, distro
 from .errors import UserError
 
 MAGIC = b"VPNGATE-BACKUP-1\n"
@@ -35,7 +36,7 @@ def _files(cfg):
         "radius/servers": (f"{cfg.etc_dir}/radius/servers", 0o600, None),
         "tls/admin.crt": (f"{cfg.etc_dir}/tls/admin.crt", 0o644, None),
         "tls/admin.key": (f"{cfg.etc_dir}/tls/admin.key", 0o640, "vpngate-admin"),
-        "proxy/ca.pem": (f"{cfg.etc_dir}/proxy/ca.pem", 0o640, distro.SQUID_USER),
+        "proxy/ca.pem": (f"{cfg.etc_dir}/proxy/ca.pem", 0o640, distro.PROXY_USER),
         "psk.conf": (cfg.psk_file, 0o600, None),
     }
 
@@ -45,8 +46,8 @@ def _key(passphrase, salt):
 
 
 def check_passphrase(passphrase):
-    if len(str(passphrase)) < MIN_PASSPHRASE:
-        raise UserError(f"バックアップのパスフレーズは {MIN_PASSPHRASE} 文字以上にしてください")
+    if len(str(passphrase)) < MIN_PASSPHRASE or len(set(str(passphrase))) < 6:
+        raise UserError(f"バックアップのパスフレーズは {MIN_PASSPHRASE} 文字以上で、同じ文字の繰り返しでないものにしてください")
 
 
 def snapshot(source, folder):
@@ -98,6 +99,7 @@ def read(blob, passphrase, cfg):
         out = {m.name: tar.extractfile(m).read() for m in tar if m.isreg() and m.name in names}
     if not {"manifest.json", DATABASE, "master.key", "psk.conf"} <= out.keys():
         raise UserError("バックアップに必要なファイルが入っていません")
+    _check_secrets(out)
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, DATABASE)
         with open(path, "wb") as f:
@@ -115,7 +117,20 @@ def read(blob, passphrase, cfg):
     return out
 
 
-def _write(path, body, mode, group=None):
+def _check_secrets(out):
+    """root の設定として読まれるものは、値だけを取り出して作り直す。細工したファイルから設定や命令を入れさせない。"""
+    psk = config.find_psk(out["psk.conf"].decode("utf-8", "replace"))
+    if not psk or not re.fullmatch(r"(?!0[xs])[!#-\[\]-z|~]{6,128}", psk) or len(out["master.key"]) != 32:
+        raise UserError("バックアップの中の鍵か共通フレーズが不正です")
+    out["psk.conf"] = config.psk_text(psk).encode()
+    secret = out.pop("radius/secret", b"").strip()
+    out.pop("radius/servers", None)
+    if re.fullmatch(rb"[A-Za-z0-9]{32,128}", secret):       # なければ、このサーバーのものを使い続ける
+        out["radius/secret"], out["radius/servers"] = secret, b"127.0.0.1 " + secret + b"\n"
+
+
+def _stage(path, body, mode, group=None):
+    """横に書いておき、名前の付け替えだけで反映できるようにする。"""
     temp = path + ".restore"
     if os.path.lexists(temp):
         os.unlink(temp)
@@ -128,7 +143,7 @@ def _write(path, body, mode, group=None):
         except KeyError:
             mode &= 0o600
     os.chmod(temp, mode)
-    os.replace(temp, path)
+    return temp, path
 
 
 def systemctl(*args):
@@ -139,13 +154,10 @@ def restore(cfg, parts, service=systemctl, now=None):
     """サービスを止め、今の状態を別の場所に残してから書き戻す。戻り値は、残した場所と知らせること。"""
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
     keep = os.path.join(cfg.state_dir, f"before-restore-{stamp}")
-    notes, files = [], _files(cfg)
+    notes, ready, files = [], [], _files(cfg)
     service("stop", *SERVICES)
     try:
         os.makedirs(keep, mode=0o700)
-        for name in (DATABASE, DATABASE + "-wal", DATABASE + "-shm"):
-            if os.path.exists(f"{cfg.state_dir}/{name}"):
-                os.replace(f"{cfg.state_dir}/{name}", f"{keep}/{name}")
         for name, (path, _, _) in files.items():
             if os.path.exists(path):
                 shutil.copy2(path, f"{keep}/{name.replace('/', '-')}")
@@ -156,11 +168,17 @@ def restore(cfg, parts, service=systemctl, now=None):
             if name == "config.toml":       # インターフェース名などはサーバーごとに違うので、上書きしない
                 with open(path, "rb") as f:
                     if f.read() != parts[name]:
-                        _write(path + ".backup", parts[name], mode)
+                        os.replace(*_stage(path + ".backup", parts[name], mode))
                         notes.append(f"config.toml は今のものを使います。バックアップのものは {path}.backup に置きました")
                 continue
-            _write(path, parts[name], mode, group)
-        _write(f"{cfg.state_dir}/{DATABASE}", parts[DATABASE], 0o600)
+            ready.append(_stage(path, parts[name], mode, group))
+        ready.append(_stage(f"{cfg.state_dir}/{DATABASE}", parts[DATABASE], 0o600))
+        # ここまでで失敗したら (ディスク不足など)、元のまま動き続ける
+        for name in (DATABASE, DATABASE + "-wal", DATABASE + "-shm"):
+            if os.path.exists(f"{cfg.state_dir}/{name}"):
+                os.replace(f"{cfg.state_dir}/{name}", f"{keep}/{name}")
+        for temp, path in ready:
+            os.replace(temp, path)
     finally:
         service("restart", "strongswan", "vpngate-core")
         service("restart", "vpngate-l2tp", "vpngate-portal", "vpngate-admin")

@@ -21,15 +21,15 @@ import threading
 import time
 from dataclasses import dataclass
 
-from . import access, backup, crypto, dhcp, mailer, network, origin, proxy, traffic, wpad
+from . import access, backup, config, crypto, dhcp, mailer, network, origin, proxy, traffic, wpad
 from .audit import Audit, severity
 from .errors import UserError
 
 log = logging.getLogger("vpngate.engine")
 
-USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
-EMAIL = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
-PPP_IF = re.compile(r"^ppp[0-9]{1,5}$")
+USERNAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}\Z")
+EMAIL = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\Z")
+PPP_IF = re.compile(r"^ppp[0-9]{1,5}\Z")
 
 FAIL_WINDOW = 15 * 60
 FAIL_PER_SOURCE = 5         # 同一ユーザー名 + 接続元
@@ -67,6 +67,7 @@ ALERTS = {
     "admin.bypass_issued": "非常用ログインコードが発行されました",
     "psk.rotated": "共通フレーズが変更されました",
     "backup.created": "バックアップが作成されました",
+    "backup.restored": "バックアップから復元されました",
     "network.updated": "アドレス設定が変更されました",
     "settings.updated": "設定が変更されました",
     "proxy.updated": "プロキシ設定が変更されました",
@@ -82,7 +83,7 @@ ALERT_INTERVAL = 600        # 外から起こせるものと、続けて行う�
 THROTTLED = {"vpn.locked", "admin.locked", "firewall.restored", "user.created", "user.updated", "user.password_reset", "user.deleted"}
 LOCKED_INTERVAL = 60        # 拒否が続く間は、同じ相手の記録を 1 分に 1 件にまとめる
 AGENTS_LOGGED = 3           # 1 回の接続で記録する User-Agent の数
-HOST = re.compile(r"^(?!\.)(?!.*\.\.)[A-Za-z0-9._:-]{0,253}$")
+HOST = re.compile(r"^(?!\.)(?!.*\.\.)[A-Za-z0-9._:-]{0,253}\Z")
 
 
 @dataclass
@@ -141,7 +142,7 @@ def mail_text(name):
 def valid_password(password, *forbidden, legacy=False):
     """legacy: 既存の機器から同じパスワードを引き継ぐ場合。利用者に変更を求めずに移行できるようにする。"""
     if legacy:
-        if not isinstance(password, str) or not re.match(r"^[!-~]{6,128}$", password):
+        if not isinstance(password, str) or not re.match(r"^[!-~]{6,128}\Z", password):
             raise UserError("引き継ぐパスワードは、空白以外の半角 6〜128 文字にしてください")
         return password
     if not isinstance(password, str) or not 12 <= len(password) <= 128:
@@ -376,13 +377,21 @@ class Engine:
         return crypto.mschapv2_authenticator(nthash, nt_response, peer_challenge,
                                              auth_challenge, plain), ip
 
+    def _recheck(self, user):
+        """認証してからアドレスが決まるまでの間に、パスワードを変えたり止めたりした利用者を通さない。"""
+        now = self._user(user["name"])
+        if not now or not now["enabled"] or now["nthash"] != user["nthash"]:
+            raise dhcp.DhcpError("認証の途中で、パスワードか利用者の状態が変わりました")
+
     def _allocate(self, user, remote, port, ifname):
         if self.net_error:
             raise dhcp.DhcpError(self.net_error)
         hold = Reservation(user["name"], self.clock() + 90, remote, port, ifname)
         if self.net.dhcp:
             return self._allocate_dhcp(user, hold)
-        with self.lock:             # 固定 IP があればそれを、なければ範囲内の空きを割り当てる
+        with self.lock:
+            self._recheck(user)
+            # 固定 IP があればそれを、なければ範囲内の空きを割り当てる
             self._expire_reservations()
             self._limit_reservations(user, ifname)
             ip = user["static_ip"]
@@ -453,6 +462,12 @@ class Engine:
                 held = self.reserved.get(lease["ip"])
                 if other or (held and held.user != name):
                     raise dhcp.DhcpError("DHCP サーバーが使用中のアドレスを返しました")
+                try:                    # 応答を待つ数秒の間に変わることがある
+                    self._recheck(user)
+                except dhcp.DhcpError:
+                    if not held and not self.db.execute("SELECT 1 FROM sessions WHERE ip=?", (lease["ip"],)).fetchone():
+                        self._release(lease["ip"], hold.lease)
+                    raise
                 self.reserved[lease["ip"]] = hold
             return lease["ip"]
         finally:
@@ -522,7 +537,11 @@ class Engine:
     def _drop(self, row, reason, terminate=True, release=True):
         """先に通信を止め、その後 pppd を終了させる。"""
         self._measure(row)
-        self.fw.remove(row["ifname"], row["ip"])
+        try:
+            self.fw.remove(row["ifname"], row["ip"])
+        except Exception:           # 遮断ルールを変えられなくても、pppd は必ず止める。残った許可は、次の接続か定期処理の前に作り直して消す
+            log.exception("遮断ルールから外せません")
+            self.fw_dirty = True
         self.pending.pop(row["sid"], None)
         if terminate:
             self.kill(row)
@@ -542,12 +561,21 @@ class Engine:
         if release and row["lease"]:
             self._release(row["ip"], json.loads(row["lease"]))
 
+    fw_dirty = False
+
+    def _clean_firewall(self):
+        """外し損ねた許可を、DB の内容で作り直して消す。同じ組の新しい接続に、前の許可を引き継がせない。"""
+        if self.fw_dirty:
+            self._apply_firewall()
+            self.fw_dirty = False
+
     def session_up(self, user, ifname, ip, pid, ifindex):
         ip = str(ipaddress.IPv4Address(ip))
         if not PPP_IF.match(ifname):
             raise UserError("不正なセッション情報")
         name = user.rpartition("\\")[2].lower()
         with self.lock:
+            self._clean_firewall()
             for old in self.db.execute("SELECT * FROM sessions WHERE ifname=?", (ifname,)).fetchall():
                 self._drop(old, "replaced", terminate=False, release=old["ip"] != ip)
             hold = self.reserved.get(ip)
@@ -834,6 +862,9 @@ class Engine:
             if not ch or self.clock() > ch.expires:
                 raise UserError("コードの有効期限が切れています。再送してください")
             ch.attempts += 1
+            if ch.attempts > CODE_ATTEMPTS:         # 下の記録に失敗して切断できなかったときも、これ以上は試させない
+                self._drop(row, "mfa_attempts")
+                raise UserError("失敗が続いたため切断しました。15 分ほど待って接続し直してください")
             if not ch.hash.matches(code):
                 self.event("mfa.failed", row["user"], row["remote"], attempt=ch.attempts)
                 # 再接続で試行回数を回復させないよう、パスワード失敗と同じ枠に計上する
@@ -890,6 +921,18 @@ class Engine:
             self.proxy_service("stop" if self.web["mode"] == "off" else "start")
             self.event("system.started", "system", sessions=len(keep))
 
+    def _check_session(self, row, now, conf):
+        self._measure(row)
+        if not self.alive(row["pid"], row["ifname"], row["ifindex"]):
+            self._drop(row, "gone", terminate=False)
+        elif row["state"] == "pending" and now > row["started"] + conf["pending_timeout_min"] * 60:
+            self._drop(row, "mfa_timeout")
+        elif row["state"] == "authorized" and now > row["authorized"] + conf["session_max_hours"] * 3600:
+            self._drop(row, "max_lifetime")
+        elif row["lease"] and now >= json.loads(row["lease"])["renew_at"] and row["sid"] not in self.renewing:
+            self.renewing.add(row["sid"])
+            self.spawn(self._renew, row["sid"])
+
     def check_firewall(self):
         with self.lock:
             if not self.fw.present():
@@ -913,17 +956,11 @@ class Engine:
                     self._apply_firewall()
             self._expire_reservations()
             for row in self.db.execute("SELECT * FROM sessions").fetchall():
-                self._measure(row)
-                if not self.alive(row["pid"], row["ifname"], row["ifindex"]):
-                    self._drop(row, "gone", terminate=False)
-                elif row["state"] == "pending" and now > row["started"] + conf["pending_timeout_min"] * 60:
-                    self._drop(row, "mfa_timeout")
-                elif row["state"] == "authorized" and now > row["authorized"] + conf["session_max_hours"] * 3600:
-                    self._drop(row, "max_lifetime")
-                elif row["lease"] and now >= json.loads(row["lease"])["renew_at"] \
-                        and row["sid"] not in self.renewing:
-                    self.renewing.add(row["sid"])
-                    self.spawn(self._renew, row["sid"])
+                try:                    # 1 件の失敗で、残りの時間切れを止めない
+                    self._check_session(row, now, conf)
+                except Exception:
+                    log.exception("接続の確認に失敗しました")
+            self._clean_firewall()
             # 記録に失敗し得るものは、切断の処理の後で行う
             self._summarize(now)
             lost, self.traffic.lost, self.weblog.lost = self.traffic.lost + self.weblog.lost, 0, 0
@@ -1003,6 +1040,9 @@ class Engine:
                 del self.admin_sessions[self._key(token)]
                 raise UserError("コードの有効期限が切れました。ログインし直してください")
             s.challenge.attempts += 1
+            if s.challenge.attempts > CODE_ATTEMPTS:
+                del self.admin_sessions[self._key(token)]
+                raise UserError("ログインし直してください")
             if not s.challenge.hash.matches(code) and not self._bypass_ok(s.name, code):
                 self._fail(*self._scopes("admin", s.name, remote))
                 self.event("admin.code_failed", s.name, remote)
@@ -1153,6 +1193,9 @@ class Engine:
                 or old["static_ip"] != fields[5]
             if tightened:
                 self._drop_user(name, "user_changed")
+            rows = self.db.execute("SELECT * FROM sessions WHERE user=? ORDER BY started", (name,)).fetchall()
+            for row in rows[fields[3]:]:        # 台数を減らしたら、後からつないだものを切る
+                self._drop(row, "user_changed")
 
     def _drop_user(self, name, reason):
         for row in self.db.execute("SELECT * FROM sessions WHERE user=?", (name,)).fetchall():
@@ -1241,7 +1284,7 @@ class Engine:
     def list_events(self, actor, remote, before=None, limit=100, kind="", text="", level="",
                     since=None, until=None, user=""):
         with self.lock:
-            return self._query_events(before, min(int(limit), 500), kind, text, level, since, until, user)
+            return self._query_events(before, max(1, min(int(limit), 500)), kind, text, level, since, until, user)
 
     def export_events(self, actor, remote, kind="", text="", level="", since=None, until=None,
                       user=""):
@@ -1262,7 +1305,7 @@ class Engine:
                 "FROM history WHERE started>=? AND started<? AND (?='' OR user=? OR ip=? OR remote=?) "
                 "AND (?='' OR user=?) AND (?='' OR device=?) "
                 "ORDER BY started DESC LIMIT ?",
-                (*self._period(since, until), *[str(text)] * 4, *[str(user)] * 2, *[str(device)] * 2, min(int(limit), 5000)))]
+                (*self._period(since, until), *[str(text)] * 4, *[str(user)] * 2, *[str(device)] * 2, max(1, min(int(limit), 5000))))]
 
     # ---- アドレス割り当て --------------------------------------------------------
     def get_network(self, actor, remote):
@@ -1445,7 +1488,7 @@ class Engine:
                 if len(value) > 255 or any(ord(c) < 32 for c in value):
                     raise UserError(f"{key} に使えない文字が含まれています")
             clean[key] = value
-        if "site_name" in clean and not re.match(r"^[^\x00-\x1f'\"\u2018-\u201f<>&$`\\\\{}@]{1,40}$", clean["site_name"]):
+        if "site_name" in clean and not re.match(r"^[^\x00-\x1f'\"\u2018-\u201f<>&$`\\\\{}@]{1,40}\Z", clean["site_name"]):
             raise UserError("VPN の名前は 40 文字以内で、記号 ' \" < > & $ ` { } @ を含めないでください")
         if clean.get("smtp_security", "tls") not in ("starttls", "tls"):
             raise UserError("SMTP の暗号化方式が不正です")
@@ -1543,10 +1586,9 @@ class Engine:
     def _read_psk(self):
         try:
             with open(self.cfg.psk_file) as f:
-                found = re.search(r'^\s*secret = "([^"]+)"', f.read(), re.M)
+                return config.find_psk(f.read())
         except FileNotFoundError:
             return None
-        return found and found[1]
 
     def show_psk(self, actor, remote, password):
         self.confirm(actor, password, remote)
@@ -1554,22 +1596,20 @@ class Engine:
         return {"psk": self._read_psk()}
 
     def write_psk(self, psk):
-        text = ("# vpngate が管理しています。手で編集しないでください\n"
-                f'secrets {{\n  ike-vpngate {{\n    secret = "{psk}"\n  }}\n}}\n')
         tmp = self.cfg.psk_file + ".tmp"
         if os.path.exists(tmp):
             os.unlink(tmp)
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(text)
+            f.write(config.psk_text(psk))
         os.replace(tmp, self.cfg.psk_file)
 
     def rotate_psk(self, actor, remote, password, psk="", legacy=False):
         self.confirm(actor, password, remote)
         psk = psk or crypto.generate_secret(32)
         if legacy:          # 既存の機器と同じフレーズ。設定ファイルの書式を壊す文字だけは使えない
-            if not re.match(r'^(?!0[xs])[!#-\[\]-z|~]{6,128}$', psk):
+            if not re.match(r'^(?!0[xs])[!#-\[\]-z|~]{6,128}\Z', psk):
                 raise UserError('引き継ぐ共通フレーズは半角 6〜128 文字で、空白と " \\ { } を含まず、0x と 0s で始まらないものにしてください')
-        elif not re.match(r"^[A-Za-z0-9._+=@%-]{20,64}$", psk) or len(set(psk)) < 8:
+        elif not re.match(r"^[A-Za-z0-9._+=@%-]{20,64}\Z", psk) or len(set(psk)) < 8:
             raise UserError("共通フレーズは 20〜64 文字の英数字と . _ + = @ % - で、単純すぎないものにしてください")
         self.write_psk(psk)
         self.event("psk.rotated", actor, remote, **({"legacy": True} if legacy else {}))
@@ -1610,10 +1650,23 @@ class Engine:
             raise UserError("メールアドレスの形式が正しくありません")
         hashed = crypto.hash_password(valid_password(password, name))
         with self.lock:
+            self._forget_admin_failures(name)
             self.db.execute("INSERT INTO admins VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET "
                             "email=excluded.email, pwhash=excluded.pwhash",
                             (name, email, hashed, self.clock()))
             self.admin_sessions = {k: s for k, s in self.admin_sessions.items() if s.name != name}
+
+    def _forget_admin_failures(self, name):
+        """サーバーの root が操作したら、外からの失敗による制限を解く。"""
+        for kind in ("admin", "confirm"):
+            prefix = f"{kind}:src:{name}|"
+            self.db.execute("DELETE FROM failures WHERE scope=? OR substr(scope,1,?)=?",
+                            (f"{kind}:user:{name}", len(prefix), prefix))
+
+    def cli_backup_event(self, kind, **detail):
+        if kind not in ("created", "restored"):
+            raise UserError("不明な操作です")
+        self.event("backup." + kind, "root", "", **detail)
 
     def cli_admin_delete(self, name):
         with self.lock:
@@ -1627,6 +1680,7 @@ class Engine:
         with self.lock:
             if not self.db.execute("SELECT 1 FROM admins WHERE name=?", (name,)).fetchone():
                 raise UserError("管理者が見つかりません")
+            self._forget_admin_failures(name)
             code = crypto.new_code()
             self._bypass = (name, Challenge(crypto.CodeHash(code), self.clock() + 600))
             self.event("admin.bypass_issued", "root", "", admin=name)

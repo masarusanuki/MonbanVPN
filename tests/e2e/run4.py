@@ -54,8 +54,8 @@ for _ in range(3):              # 実際の端末と同じく、応答がなけ�
     if "wpad" in out:
         break
 ok("DHCP の応答にプロキシの自動設定が入る", out.endswith("10.99.0.1 http://10.99.0.1/wpad.dat"), out)
-pac = curl("c3", "http://10.99.0.1/wpad.dat"); ok("自動設定ファイルを取得", "PROXY 10.99.0.1:10083; DIRECT" in pac, pac)
-X = "-x http://10.99.0.1:10083 -w ' code=%{http_code}'"
+pac = curl("c3", "http://10.99.0.1/wpad.dat"); ok("自動設定ファイルを取得", "PROXY 10.99.0.1:578; DIRECT" in pac, pac)
+X = "-x http://10.99.0.1:578 -w ' code=%{http_code}'"
 ok("同意前はプロキシを使えない", "code=000" in curl("c3", "http://192.168.50.10/", X), curl("c3", "http://192.168.50.10/", X))
 curl("c3", "http://10.99.0.1/verify", "-H 'Origin: http://10.99.0.1' -o /dev/null -d consent=on")
 ok("設定した端末はプロキシで通信", "LAN-OK" in lan("c3", "http://web.example/viapac", X), lan("c3", "http://web.example/viapac", X))

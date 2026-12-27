@@ -5,8 +5,8 @@ set -euo pipefail
 D=$1 OS=$2
 cd "$(dirname "$0")/.."
 case $OS in
-    rhel)   SWAN=/etc/strongswan/swanctl SWAND=/etc/strongswan/strongswan.d SQUID=squid SQLIB=/usr/lib64/squid;;
-    debian) SWAN=/etc/swanctl SWAND=/etc/strongswan.d SQUID=proxy SQLIB=/usr/lib/squid;;
+    rhel)   SWAN=/etc/strongswan/swanctl SWAND=/etc/strongswan/strongswan.d SQLIB=/usr/lib64/squid;;
+    debian) SWAN=/etc/swanctl SWAND=/etc/strongswan.d SQLIB=/usr/lib/squid;;
     *) echo "OS の種類が不正です: $OS"; exit 1;;
 esac
 
@@ -32,7 +32,7 @@ install -Dpm644 vpngate.sysusers "$D/usr/lib/sysusers.d/vpngate.conf"
 install -Dpm644 vpngate.logrotate "$D/etc/logrotate.d/vpngate"
 install -d "$D/usr/lib/systemd/system"
 for u in core l2tp portal admin proxy; do
-    sed -e "s,@SWANCTL@,$SWAN,g; s,@SQUID_USER@,$SQUID,g; s,@SQUID_LIB@,$SQLIB,g" vpngate-$u.service \
+    sed -e "s,@SWANCTL@,$SWAN,g; s,@SQUID_LIB@,$SQLIB,g" vpngate-$u.service \
         > "$D/usr/lib/systemd/system/vpngate-$u.service"
     chmod 644 "$D/usr/lib/systemd/system/vpngate-$u.service"
 done

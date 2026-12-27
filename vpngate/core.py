@@ -51,10 +51,14 @@ def portal_api(engine):
             "resend": engine.portal_resend, "ca": engine.portal_ca, "pac": engine.portal_pac}
 
 
+def ppp_api(engine):
+    return {"session_up": engine.session_up, "session_down": engine.session_down}
+
+
 def root_api(engine):
-    return {"session_up": engine.session_up, "session_down": engine.session_down,
-            "admin_set": engine.cli_admin_set, "admin_delete": engine.cli_admin_delete,
-            "admin_code": engine.cli_admin_code, "access_reset": engine.cli_access_reset}
+    return {"admin_set": engine.cli_admin_set, "admin_delete": engine.cli_admin_delete,
+            "admin_code": engine.cli_admin_code, "access_reset": engine.cli_access_reset,
+            "backup_event": engine.cli_backup_event}
 
 
 def watch_firewall(engine):
@@ -89,11 +93,14 @@ def main():
     if len(secret) < 32:
         raise SystemExit("radius/secret が短すぎます")
     run = cfg.run_dir
+    os.makedirs(f"{run}/ppp", mode=0o700, exist_ok=True)
     servers = [
         *radius.make_servers(engine, secret),
         *captive_dns.make_servers(lambda: engine.net.gateway_ip, config.CAPTIVE_DNS),
         engine.weblog.server(),
         rpc.serve(f"{run}/root.sock", root_api(engine)),
+        # pppd は共通フレーズだけで届く。乗っ取られても管理者を作れないよう、入口を分ける
+        rpc.serve(f"{run}/ppp/hook.sock", ppp_api(engine)),
         rpc.serve(f"{run}/portal.sock", portal_api(engine), "vpngate-portal", 64),
         rpc.serve(f"{run}/admin.sock", admin_api(engine), "vpngate-admin", 128),
     ]

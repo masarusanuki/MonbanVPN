@@ -34,7 +34,7 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 # gunicorn は起動時に自分自身へ使う。権限がないので、ほかの利用者にはなれない
 SystemCallFilter=setuid setgroups
-TasksMax=128
+TasksMax=256
 MemoryMax=512M
 
 [Install]

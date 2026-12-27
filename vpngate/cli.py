@@ -1,6 +1,7 @@
 """vpngate-ctl: サーバーのコンソールで root が使う管理コマンド。"""
 import argparse
 import getpass
+import json
 import os
 import sqlite3
 import sys
@@ -26,6 +27,9 @@ def backup_or_restore(cfg, cmd, path):
         with open(path, "rb") as f:
             parts = backup.read(f.read(), passphrase(False), cfg)
         keep, notes = backup.restore(cfg, parts)
+        made = json.loads(parts["manifest.json"])
+        rpc.call(cfg.run_dir + "/root.sock", "backup_event", patience=30, kind="restored",
+                 version=str(made.get("version"))[:20], created=made.get("created"))
         print(f"復元しました。それまでの状態は {keep} に残しています", *notes, sep="\n")
         return
     phrase = passphrase(True)
@@ -38,6 +42,10 @@ def backup_or_restore(cfg, cmd, path):
             source.close()
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
         f.write(blob)
+    try:
+        rpc.call(cfg.run_dir + "/root.sock", "backup_event", kind="created")
+    except OSError:                 # core が止まっていてもバックアップは作れる
+        print("注意: core が動いていないため、監査ログには残していません")
     print(f"{path} に保存しました ({len(blob) / 1e6:.1f} MB)")
 
 

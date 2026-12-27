@@ -75,7 +75,7 @@ def parse_nets(value, label):
 def parse(raw, interfaces=None):
     raw = DEFAULTS | raw
     server = str(raw["server_address"]).strip()
-    if server and not re.match(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$", server):
+    if server and not re.match(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z", server):
         raise ValueError("サーバーアドレスは FQDN か IPv4 アドレスで指定してください")
     public = _addr(raw["public_ip"], "ルーターのグローバル IP") if str(raw["public_ip"]).strip() else None
     if public and (public.is_multicast or public.is_loopback or public.is_unspecified or public.is_reserved):
@@ -194,7 +194,9 @@ length bit = yes
     }
     for name, text in files.items():
         tmp = os.path.join(d, name + ".tmp")
-        with open(tmp, "w") as f:
-            os.fchmod(f.fileno(), 0o600)
+        # xl2tpd も書ける場所。先に置かれたリンクをたどって、別のファイルを書き換えない
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
             f.write(text)
         os.replace(tmp, os.path.join(d, name))

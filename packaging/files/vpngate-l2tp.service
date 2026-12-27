@@ -21,7 +21,18 @@ PrivateTmp=yes
 # 共通フレーズだけで届くプログラムなので、不具合を突かれても被害を広げない
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_KILL CAP_SETUID CAP_SETGID
 ProtectSystem=strict
-ReadWritePaths=/run
+# root で動くので、/run をそのまま見せると systemd や D-Bus に頼んで囲いの外で命令を実行できる。
+# 要る場所だけを見せる
+TemporaryFileSystem=/run
+BindPaths=/run/vpngate/l2tp
+BindReadOnlyPaths=/run/vpngate/ppp /run/systemd/journal
+DevicePolicy=closed
+DeviceAllow=/dev/ppp rw
+DeviceAllow=char-pts rw
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+SystemCallFilter=~@mount @debug @module @reboot @swap @raw-io @obsolete @cpu-emulation
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 ProtectClock=yes

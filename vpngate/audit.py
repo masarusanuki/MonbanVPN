@@ -13,6 +13,7 @@ import socket
 import ssl
 import threading
 import time
+import unicodedata
 
 log = logging.getLogger("vpngate.audit")
 
@@ -22,7 +23,7 @@ WARNING = {"vpn.auth_failed", "vpn.locked", "vpn.rejected", "mfa.failed", "mfa.m
            "traffic.lost", "user.mail_failed", "log.base_sealed", "psk.load_failed", "proxy.apply_failed"}
 NOTICE = {"psk.viewed", "psk.rotated", "settings.updated", "network.updated", "user.created",
           "user.deleted", "user.updated", "user.password_reset", "admin.set", "admin.deleted", "admin.updated",
-          "admin.password_changed", "backup.created", "admin.bypass_issued", "admin.bypass_used", "log.exported", "proxy.updated", "vpn.lease_lost",
+          "admin.password_changed", "backup.created", "admin.bypass_issued", "admin.bypass_used", "log.exported", "proxy.updated", "backup.restored", "vpn.lease_lost",
           "access.updated", "access.reset"}
 
 
@@ -87,22 +88,41 @@ class Forwarder:
                     time.sleep(10)
 
 
+def clean(value):
+    """表示の順序を変える文字や制御文字で、ログを読み違えさせない。"""
+    if isinstance(value, str):
+        return "".join("?" if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") else c for c in value)
+    if isinstance(value, dict):
+        return {k: clean(v) for k, v in value.items()}
+    return [clean(v) for v in value] if isinstance(value, (list, tuple)) else value
+
+
 class Audit:
     def __init__(self, db, lock, key, path=None, clock=time.time):
         self.db, self.lock, self.clock, self.path = db, lock, clock, path
         self.key = hmac.digest(key, b"vpngate audit chain", "sha256")
         self.forwarder = Forwarder()
         base = db.execute("SELECT mac FROM audit_base WHERE mac LIKE '%.legacy'").fetchone()
-        if base:
-            self._seal_base(base["mac"].removesuffix(".legacy"))
-            self.write("log.base_sealed", "system")
+        head = db.execute("SELECT * FROM audit_head").fetchone()
+        if head and hmac.compare_digest(head["mac"], self._head_mac(head["last"], self._last_mac(), "head")):
+            # 0.3.0 までの封印。この版の封印に替えるのは一度だけ。先頭を封印していなかった 0.1.0 のログも、
+            # このときだけ受け入れる。以後に「古い版のログ」と偽って先頭を消しても、検査で見つかる
+            if base:
+                self._seal_base(base["mac"].removesuffix(".legacy"))
+            db.execute("UPDATE audit_head SET mac=?", (self._head_mac(head["last"], self._last_mac()),))
+            if base:
+                self.write("log.base_sealed", "system")
 
     def _mac(self, prev, ts, kind, actor, remote, detail):
         text = json.dumps([prev, repr(ts), kind, actor, remote, detail], ensure_ascii=False)
         return hmac.digest(self.key, text.encode(), "sha256").hex()
 
-    def _head_mac(self, last_id, mac):
-        return hmac.digest(self.key, f"head:{last_id}:{mac}".encode(), "sha256").hex()
+    def _last_mac(self):
+        row = self.db.execute("SELECT mac FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        return row["mac"] if row else ""
+
+    def _head_mac(self, last_id, mac, label="head2"):
+        return hmac.digest(self.key, f"{label}:{last_id}:{mac}".encode(), "sha256").hex()
 
     def _base_mac(self, mac):
         return hmac.digest(self.key, f"base:{mac}".encode(), "sha256").hex()
@@ -113,6 +133,7 @@ class Audit:
     def write(self, kind, actor="", remote="", **detail):
         # ログ行の偽造 (改行の挿入など) を防ぐ
         actor, remote = ("".join(c if c.isprintable() else "?" for c in str(v))[:200] for v in (actor, remote))
+        detail = clean(detail)
         text = json.dumps(detail, ensure_ascii=False) if detail else ""
         if len(text) > 8000:                # JSON として壊さずに切り詰める
             text = json.dumps({"truncated": text[:4000]}, ensure_ascii=False)

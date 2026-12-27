@@ -65,8 +65,12 @@ def serve(path, methods, group=None, limit=None, deadline=10):
             except OSError:
                 return
             try:
-                req = json.loads(line)
-                func = methods[req["method"]]
+                try:
+                    req = json.loads(line)
+                    func = methods[req["method"]]
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    log.warning("RPC の要求が不正です")
+                    return
                 out = {"result": func(**req["params"])}
             except UserError as e:
                 out = {"error": str(e)}

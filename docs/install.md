@@ -177,14 +177,14 @@ Ubuntu Server 24.04 LTS と 26.04 LTS で使えます。必要なソフトは全
        python3-flask gunicorn python3-argon2 python3-cryptography
    ```
 
-   Ubuntu では、xl2tpd と squid が入れただけで動き出します。vpngate は自分の設定で別に起動するので、標準のものは `vpngate-setup` が止めます。`/etc/squid/squid.conf` を変えて使っている squid は止めず、注意を表示します。
+   Ubuntu では、xl2tpd と squid が入れただけで動き出します。vpngate は自分の設定で別に起動するので、標準のものは `vpngate-setup` が止めます。`/etc/squid/` の設定を変えて使っている squid は止めず、注意を表示します。
 
 4. vpngate を入れます。ファイル名は `vpngate-secure-latest_all.deb` です (deb の名前には下線を使えないため、`vpngate-secure` としています)。
 
    - **最新版を直接ダウンロード**: <https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb>
 
    ```bash
-   cd /tmp
+   cd "$(mktemp -d)" && chmod 755 .
    curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb
    sudo apt install ./vpngate-secure-latest_all.deb
    ```
@@ -542,6 +542,8 @@ pp enable anonymous
 
 自動設定を受け取らない端末の Web 通信も、必ずプロキシを通ります。
 
+記録には限界があります。プロキシを通るのは TCP 80 番と 443 番だけで、ほかのポートの Web サイトは、通信記録に宛先の IP アドレスとポートだけが残ります。復号しない接続のサイト名は端末の自己申告なので、偽ることができます。実際の宛先は、通信記録の IP アドレスで確かめてください。
+
 
 ### 管理画面の証明書
 
@@ -620,7 +622,7 @@ sudo vpngate-ctl backup /root/vpngate-$(date +%Y%m%d).backup
 sudo install -d -m 700 /root/vpngate-backup
 sudo install -m 600 /dev/null /root/vpngate-backup/phrase
 sudoedit /root/vpngate-backup/phrase       # パスフレーズを 1 行で書く
-echo '30 3 * * * root vpngate-ctl backup /root/vpngate-backup/$(date +\%Y\%m\%d).backup < /root/vpngate-backup/phrase' | sudo tee /etc/cron.d/vpngate-backup
+echo '30 3 * * * root /usr/sbin/vpngate-ctl backup /root/vpngate-backup/$(date +\%Y\%m\%d).backup < /root/vpngate-backup/phrase' | sudo tee /etc/cron.d/vpngate-backup
 ```
 
 古いファイルは自動では消えません。
@@ -642,6 +644,8 @@ sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm     # Ubuntu: sudo apt 
 ```
 
 最新版は[手順 4](#手順-4-vpngate-を入れる) と同じリンクからダウンロードします。設定、利用者、ログは引き継がれます。先に[変更履歴](../CHANGELOG.md)を読み、バックアップを取ってください。今の版は、管理画面の一番下に表示されます。
+
+更新では、接続中の利用者を切らないよう、L2TP と strongSwan を再起動しません。変更履歴に再起動が必要と書いてある版では、都合のよいときに `sudo systemctl restart strongswan vpngate-l2tp` を実行するか、サーバーを再起動してください。
 
 0.1.0 からの更新だけは手順が違います。[変更履歴の「0.1.0 からの更新」](../CHANGELOG.md#010-からの更新--upgrading-from-010)に従ってください。
 

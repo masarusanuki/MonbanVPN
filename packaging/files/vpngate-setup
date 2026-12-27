@@ -47,9 +47,9 @@ grep -qm1 -w aes /proc/cpuinfo || echo "注意: CPU に AES 命令がないた�
 
 C=/etc/vpngate
 vp() { (cd / && PYTHONSAFEPATH=1 PYTHONPATH=/usr/share/vpngate/python python3 "$@"); }
-python3 -I - "$C/config.toml" "$WAN" "$NETS" <<'P'
-import ipaddress, json, re, subprocess, sys
-path, wan, nets = sys.argv[1:]
+python3 -I - "$C/config.toml" "$WAN" "$NETS" "$(sysctl -n net.ipv4.ip_forward)" <<'P'
+import ipaddress, json, os, re, subprocess, sys
+path, wan, nets, forward = sys.argv[1:]
 text = open(path).read()
 if nets:
     nets = [str(ipaddress.IPv4Network(n.strip())) for n in nets.split(",")]
@@ -61,6 +61,11 @@ elif 'wan_iface = "eth0"' in text and 'admin_networks = ["192.168.0.0/16"]' in t
 text = re.sub(r'(?m)^wan_iface = .*$', lambda m: f'wan_iface = "{wan}"', text)
 if nets:
     text = re.sub(r'(?m)^admin_networks = .*$', lambda m: "admin_networks = " + json.dumps(nets), text)
+# すでにルーターとして使われているサーバーの通信は止めない
+if forward == "1" and not os.path.exists("/etc/sysctl.d/90-vpngate.conf"):
+    text = re.sub(r'(?m)^route_others = .*$', "route_others = true", text)
+    print("注意: このサーバーはすでに通信を転送する設定です。VPN 以外の転送もそのまま通します",
+          "  止めるときは /etc/vpngate/config.toml の route_others を false にしてください", sep="\n")
 open(path, "w").write(text)
 P
 chmod 644 $C/config.toml
@@ -136,7 +141,7 @@ if [ $DEBIAN = yes ]; then
     systemctl disable -q --now xl2tpd 2>/dev/null || :
     systemctl reset-failed xl2tpd 2>/dev/null || :
     if systemctl -q is-enabled squid 2>/dev/null; then
-        if [ -z "$(dpkg -V squid-openssl | grep ' /etc/squid/squid.conf$')" ]; then
+        if [ -z "$(dpkg -V squid-openssl | grep ' /etc/squid/')$(ls /etc/squid/conf.d 2>/dev/null | grep -vx debian.conf)" ]; then
             systemctl disable -q --now squid
         else
             echo "注意: 標準の squid は、設定が変えられているので止めませんでした。使っていなければ止めてください"

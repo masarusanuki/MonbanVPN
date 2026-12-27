@@ -6,7 +6,50 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
-## 0.3.0 (2026-12-27〜)
+## 0.3.1 (2026-12-27)
+
+### 0.3.0 の監査 / Audit of 0.3.0
+
+Fable 5.2 の 4 つのエージェントが、Web と認証、通信経路、中核と権限、配布物を分担し、仮想マシンで攻撃を再現しながら調べた。前回の 24 件が本当に塞がっているかも確かめた。指摘は採用する前にコードで確かめ直した。
+Four Fable 5.2 agents covered the web and sign-in, the data path, core and privileges, and distribution, reproducing attacks in virtual machines. They also re-checked the 24 earlier fixes. Every finding was confirmed in the code before it was accepted.
+
+前回の直し漏れが 9 件、新しい問題が 8 件、既知の問題の悪化が 1 件あった。認証前の遮断、送信元の詐称、利用者どうしの分離、core 停止時の遮断には、穴は見つからなかった。
+Nine findings were gaps in earlier fixes, eight were new, and one known issue was worse than described. No holes were found in blocking before MFA, source spoofing, separation between users, or blocking while core is down.
+
+1. **[中] Web 画面から core への接続数の上限が効いていない / [Medium] The connection cap between the web processes and core was never applied** — 0.2.0 で付けたはずの上限は、値を渡しているだけで使っていなかった。Web 画面のプロセスを奪われると、大量の接続で core の応答を遅らせ、新しいサインインを止められた。上限を実際に効かせ、試験を加えた。 / The cap announced in 0.2.0 was passed in but never used. A compromised web process could slow core and stop new sign-ins with a flood of connections. The cap now works and has a test.
+2. **[中] 管理画面へのログインを同時に試すと、core がメモリーを使い過ぎる / [Medium] Parallel console logins could exhaust memory in core** — パスワードの照合は 1 回に 64 MB を使い、同時に走る数に上限がなかった。32 件で約 2 GB になった。同時に 4 件までにした。 / Each password check uses 64 MB and nothing limited how many ran at once; 32 of them took about 2 GB. At most four now run at a time.
+3. **[中] L2TP のサービスを奪われると、サーバー全体の root を取られる / [Medium] Taking over the L2TP service meant full root on the server** — L2TP のサービスは権限を絞っていたが root で動くため、systemd に頼めば制限の外で命令を実行できた。必要なもの以外の /run、デバイス、カーネルの設定を見えなくした。pppd が使う窓口も、管理者を作れる窓口から分けた。 / The service had reduced privileges but ran as root, so it could ask systemd to run commands outside its sandbox. It now sees only the parts of /run, the devices and the kernel settings it needs, and pppd no longer shares a socket with the commands that create administrators.
+4. **[中] サーバーの一般ユーザーが、内部用のポートを先に使える / [Medium] Local users of the server could take the internal ports first** — 既知の問題としていたもの。調べ直すと、認証サーバーのポートも対象で、利用者のパスワードの照合に使う値を受け取れるおそれがあった。内部用のポートを全て、一般ユーザーが開けない 570〜578 に移した。 / This was a known issue. It also covered the authentication port, so a local user could have received the values used to check passwords. All internal ports moved to 570-578, which ordinary users cannot open.
+5. **[軽] わざと失敗を続けて、管理者がログインできないようにできる / [Low] Deliberate failures could keep administrators from signing in** — 管理画面に届く場所から失敗を続けると、管理者のログインが 15 分ずつ止まった。過去 30 日にログインした接続元からは入れるようにし、`vpngate-ctl admin-set` と `admin-code` で制限を解けるようにした。 / Repeated failures from anywhere that can reach the console blocked an administrator's sign-in for 15 minutes at a time. Places used in the last 30 days are now exempt, and `vpngate-ctl admin-set` and `admin-code` lift the block.
+6. **[軽] DHCP の応答を待つ間にパスワードを変えても、古いパスワードの接続が成立する / [Low] A sign-in waiting for DHCP survived a password reset** — LAN の DHCP を使う設定だけの問題。アドレスが決まったあとに、利用者の状態をもう一度確かめるようにした。 / Only with LAN DHCP. The account is now checked again once the address is known.
+7. **[軽] 遮断ルールの変更に失敗すると、利用者を切断できない / [Low] Users were not disconnected if changing the firewall failed** — 先に遮断ルールを変え、失敗するとそこで止まっていた。失敗しても接続を必ず切り、残った許可は次の接続の前に消すようにした。1 件の失敗で、ほかの人の時間切れの処理が止まることもなくした。 / Disconnecting stopped at the first failure. The connection is now always closed, a leftover permission is cleared before the next connection, and one failure no longer blocks timeouts for others.
+8. **[軽] 記録に失敗すると、確認コードを何度でも試せる / [Low] Code attempts were not limited while the log could not be written** — ディスクがいっぱいのときなど、監査ログに書けない間だけ、5 回の上限が効かなかった。記録より先に回数を確かめるようにした。 / The limit of five did not apply while writing the audit log failed, for example on a full disk. The count is now checked first.
+9. **[軽] 監査ログの先頭を消しても、古い版のログと偽れば検査を通る / [Low] Cutting the start of the audit log passed verification if disguised as an old version** — データベースを書き換えられる人が、先頭の印を「0.1.0 のもの」に変えると見逃していた。古い形式を受け入れるのは、この版へ更新したときの 1 回だけにした。バックアップの作成と復元も、監査ログに残す。 / Someone able to edit the database could mark the log as coming from 0.1.0. The old format is now accepted only once, when upgrading to this version. Creating and restoring backups on the command line is also logged.
+10. **[軽] 細工したバックアップを復元すると、IPsec の設定に命令を入れられる / [Low] Restoring a crafted backup could inject commands into the IPsec settings** — パスフレーズを知る人が作り替えたファイルを、root が復元した場合だけの問題。共通フレーズなどの値だけを取り出し、設定ファイルは作り直すようにした。単純なパスフレーズを断り、復元の途中で失敗したときは元の状態に戻るようにした。 / Only if root restores a file altered by someone who knows its passphrase. Only the values are now taken from the backup and the files are rebuilt. Trivial passphrases are refused, and a failed restore leaves the current state in place.
+11. **[軽] 入力の確認の細かな漏れ / [Low] Small gaps in input checks** — 末尾に改行の付いた共通フレーズを保存できた。一覧の件数に負の数を渡すと全件を返した。表示の順序を変える文字が、拒否の記録に残った。 / A shared phrase with a trailing newline could be saved, a negative row limit returned everything, and characters that reorder text reached the log of refused sign-ins.
+12. **[軽] VPN と関係のない通信も、サーバーを通り抜けられる / [Low] Traffic unrelated to the VPN could pass through the server** — VPN のために IP 転送を有効にすると、インターネット側の隣の機器が、サーバーを経由して別の LAN へ入れた。`wan_iface` から来た通信は VPN 以外へ転送しないようにした。ルーターとしても使う場合は、`config.toml` の `route_others` を `true` にする。 / Turning on IP forwarding for the VPN also let a neighbour on the Internet side reach another LAN through the server. Traffic arriving on `wan_iface` is no longer forwarded anywhere but the VPN. Set `route_others = true` in `config.toml` if the server is also a router.
+13. **[軽] LAN の別の機器が使っているアドレスを、端末に渡すことがある / [Low] A device could be given an address already used on the LAN** — LAN の DHCP サーバーの誤りや偽の DHCP サーバーで起きる。その機器あての通信が、VPN の端末へ届くおそれがあった。使う前に、LAN で使われていないかを確かめるようにした。接続にかかる時間が 0.4 秒延びる。 / This can happen with a faulty or rogue DHCP server, and traffic for that machine might have reached the VPN device. The address is now checked on the LAN before use, which adds 0.4 seconds to connecting.
+14. **[軽] プロキシが、標準の Squid と同じユーザーで動く / [Low] The proxy ran as the same user as the system's own Squid** — 同じサーバーで別の Squid を動かすと、そちらから HTTPS 復号用の秘密鍵を読めた。専用のユーザー `vpngate_secure_proxy` で動かすようにした。 / Another Squid on the server could read the private key used for HTTPS inspection. The proxy now has its own user, `vpngate_secure_proxy`.
+15. **[軽] Ubuntu で、初期設定の前に標準の xl2tpd が IPsec なしで待ち受ける / [Low] On Ubuntu the stock xl2tpd listened without IPsec before setup** — パッケージを入れてから `vpngate-setup` を実行するまでの間の問題。入れた時点で止めるようにした。`/etc/squid/conf.d/` に設定を足して使っている Squid を、`vpngate-setup` が止めてしまう問題も直した。 / This applied between installing the package and running `vpngate-setup`. It is now stopped at install time. Setup also no longer stops a Squid configured through `/etc/squid/conf.d/`.
+16. **[軽] LAN から何も送らない接続を溜めると、管理画面が遅くなる / [Low] Idle connections from the LAN slowed the console** — 5 つの IP アドレスから試すと、ログインに 27 秒かかった。同時に処理できる数を 32 から 96 に増やした。完全には防げないので、`admin_networks` は管理者の端末だけに絞ることを勧める。 / From five addresses, signing in took 27 seconds. The console now handles 96 connections at once instead of 32. This does not rule it out entirely, so limit `admin_networks` to administrators' machines.
+17. **[軽] 同時に使える端末の数を減らしても、接続中の端末が残る / [Low] Lowering the device limit left extra devices connected** — 減らした数を超える分を、新しくつないだものから切るようにした。 / Devices over the new limit are now disconnected, newest first.
+18. **[軽] 配布と手引きの改善 / [Low] Distribution and documentation** — CI で使う外部の部品を固定し、公開用のパッケージはタグの中身だけから作るようにした。脆弱性の連絡方法を SECURITY.md に書いた。手引きの定期バックアップの例は、cron からコマンドを見つけられず動かないおそれがあったので直した。`wan_iface` には ppp で始まる名前を全て使えないようにした。 / External CI components are pinned, release packages are built only from the tag, and SECURITY.md explains how to report problems. The scheduled backup example in the guide might not have found its command under cron; it is fixed. `wan_iface` now refuses every name starting with ppp.
+
+### 主な判断 / Key decisions
+
+**内部用のポートは 570〜578 / Internal ports are 570-578**
+- 1024 未満なら一般ユーザーは開けない。600 以上は NFS などが自動で使うことがあり、ブラウザーが拒否する番号もあるので、どちらにも当たらない範囲にした。  
+  Ordinary users cannot open ports below 1024. The range avoids 600 and above, which NFS and others pick automatically, and numbers browsers refuse.
+
+**core は root のまま / Core stays root**
+- ファイアウォールとサービスの起動を扱うため、囲いを厳しくしても systemd 経由で抜けられる。隠さず、既知の問題として書いた。  
+  It manages the firewall and starts services, so a tighter sandbox could still be left through systemd. This is documented as a known issue instead.
+
+**監査ログの形式は鍵つきの印で見分ける / The log format is recognized by a keyed mark**
+- データベースの版番号で見分ける案は、版番号も書き換えられるので採らなかった。  
+  Using the database version was rejected because whoever edits the log can edit that too.
+
+## 0.3.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
 

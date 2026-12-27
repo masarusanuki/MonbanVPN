@@ -622,7 +622,7 @@ class Wpad(Base):
         net = network.parse({})
         self.assertNotIn("PROXY", wpad.pac(proxy.parse({}), net))
         text = wpad.pac(proxy.parse(self.WEB), net)
-        self.assertIn("PROXY 10.99.0.1:10083; DIRECT", text)
+        self.assertIn("PROXY 10.99.0.1:578; DIRECT", text)
         self.assertIn('isInNet(ip, "192.168.5.0", "255.255.255.0")', text)
         self.e.web = proxy.parse(self.WEB)
         api = core.portal_api(self.e)
@@ -652,7 +652,7 @@ class Wpad(Base):
         ip = self.up()
         line = {"ts": self.now, "ip": ip, "method": "CONNECT", "url": "a.example:443", "sni": "a.example", "status": 200,
                 "bytes": 10, "up": 1, "ms": 1000, "type": "-", "action": "TCP_TUNNEL", "bump": "splice", "dst": "192.0.2.8",
-                "dport": "443", "lport": "10083"}
+                "dport": "443", "lport": "578"}
         self.e.weblog.add(json.dumps(line))
         self.e.weblog.add(json.dumps(line | {"lport": "443"}))      # 強制転送の分は nftables が記録済み
         rows = self.e.traffic_log("boss", "")["rows"]
@@ -1103,7 +1103,7 @@ class Backup(Base):
     def make(self):
         os.makedirs(self.cfg.etc_dir + "/tls", exist_ok=True)
         os.makedirs(self.cfg.etc_dir + "/radius", exist_ok=True)
-        for name, text in (("/master.key", "K"), ("/config.toml", "a"), ("/psk.conf", "old"), ("/tls/admin.key", "T")):
+        for name, text in (("/master.key", "K" * 32), ("/config.toml", "a"), ("/psk.conf", config.psk_text("old-phrase")), ("/tls/admin.key", "T")):
             with open(self.cfg.etc_dir + name, "w") as f:
                 f.write(text)
         out = self.e.create_backup("boss", "", ADMIN_PW, self.PHRASE)
@@ -1114,8 +1114,8 @@ class Backup(Base):
         self.assertNotIn(b"alice", blob)
         self.assertIn("backup.created", self.kinds())
         parts = backup.read(blob, self.PHRASE, self.cfg)
-        self.assertEqual((parts["master.key"], parts["psk.conf"]), (b"K", b"old"))
-        for bad, phrase in ((blob, "wrong phrase here"), (blob[:-1] + b"x", self.PHRASE), (blob[:40], self.PHRASE), (b"x", self.PHRASE)):
+        self.assertEqual((parts["master.key"], parts["psk.conf"]), (b"K" * 32, config.psk_text("old-phrase").encode()))
+        for bad, phrase in ((blob, "wrong phrase here"), (blob[:-1] + bytes([blob[-1] ^ 1]), self.PHRASE), (blob[:40], self.PHRASE), (b"x", self.PHRASE)):
             with self.assertRaises(UserError):
                 backup.read(bad, phrase, self.cfg)
         with self.assertRaises(UserError):
@@ -1138,12 +1138,146 @@ class Backup(Base):
         def read(path):
             with open(path) as f:
                 return f.read()
-        self.assertEqual((read(cfg.etc_dir + "/psk.conf"), read(cfg.etc_dir + "/config.toml"), len(notes)), ("old", "new", 1))
+        self.assertEqual((read(cfg.etc_dir + "/psk.conf"), read(cfg.etc_dir + "/config.toml"), len(notes)), (config.psk_text("old-phrase"), "new", 1))
         self.assertEqual((read(keep + "/psk.conf"), read(keep + "/vpngate.db")), ("new", "new"))
         self.assertEqual(os.stat(cfg.etc_dir + "/psk.conf").st_mode & 0o777, 0o600)
         con = db.connect(cfg.state_dir + "/vpngate.db")
         self.addCleanup(con.close)
         self.assertEqual(con.execute("SELECT name FROM users").fetchone()[0], "alice")
+
+
+    def test_crafted_settings_are_rebuilt(self):
+        self.make()
+        os.makedirs(self.cfg.etc_dir + "/radius", exist_ok=True)
+        evil = config.psk_text("old-phrase") + 'connections { evil { children { c { updown = /bin/sh } } } }\n'
+        for name, text in (("/psk.conf", evil), ("/radius/secret", "ab" * 24), ("/radius/servers", "0.0.0.0/0 x\n")):
+            with open(self.cfg.etc_dir + name, "w") as f:
+                f.write(text)
+        blob = base64.b64decode(self.e.create_backup("boss", "", ADMIN_PW, self.PHRASE)["data"])
+        parts = backup.read(blob, self.PHRASE, self.cfg)
+        self.assertEqual(parts["psk.conf"].decode(), config.psk_text("old-phrase"))
+        self.assertEqual(parts["radius/servers"], b"127.0.0.1 " + b"ab" * 24 + b"\n")
+        with self.assertRaises(UserError):
+            backup.check_passphrase("a" * 20)
+
+    def test_failed_restore_keeps_the_current_state(self):
+        blob = self.make()
+        cfg = dataclasses.replace(self.cfg, state_dir=self.cfg.etc_dir)
+        with open(cfg.state_dir + "/vpngate.db", "w") as f:
+            f.write("current")
+        parts, real = backup.read(blob, self.PHRASE, cfg), backup._stage
+
+        def full(path, *a):
+            if path.endswith("admin.key"):
+                raise OSError(28, "No space left on device")
+            return real(path, *a)
+        with unittest.mock.patch.object(backup, "_stage", full), self.assertRaises(OSError):
+            backup.restore(cfg, parts, lambda *a: None)
+        with open(cfg.state_dir + "/vpngate.db") as f:
+            self.assertEqual(f.read(), "current")
+
+
+class Audit030(Base):
+    """0.3.0 の監査で見つかったもの。"""
+
+    def test_session_ends_even_if_the_firewall_fails(self):
+        ip = self.up()
+        self.e.portal_verify(ip, self.code())
+        sid = self.db.execute("SELECT sid FROM sessions").fetchone()[0]
+        with unittest.mock.patch.object(self.fw, "remove", side_effect=OSError("nft")):
+            self.e.disconnect("boss", "", sid)
+        self.assertEqual(self.killed, ["ppp0"])
+        self.assertIn(("ppp0", ip), self.fw.auth, "外し損ねた許可")
+        self.assertEqual(self.up(), ip)
+        self.assertNotIn(("ppp0", ip), self.fw.auth, "次の接続は前の許可を引き継がない")
+        with unittest.mock.patch.object(self.fw, "remove", side_effect=OSError("nft")):
+            self.now += 3600
+            self.e.tick()
+        self.assertEqual((self.fw.auth, self.db.execute("SELECT count(*) FROM sessions").fetchone()[0]), (set(), 0))
+
+    def test_guesses_stop_even_if_the_log_fails(self):
+        ip = self.up()
+        code = self.code()
+        with unittest.mock.patch.object(self.e, "event", side_effect=sqlite3.OperationalError("full")):
+            for _ in range(engine.CODE_ATTEMPTS):
+                with self.assertRaises(sqlite3.OperationalError):
+                    self.e.portal_verify(ip, "WRONG")
+        with self.assertRaises(UserError):
+            self.e.portal_verify(ip, code)
+        self.assertEqual(self.killed, ["ppp0"])
+
+    def test_password_reset_while_waiting_for_dhcp(self):
+        self.e.save_network("boss", "", {"address_mode": "dhcp", "lan_iface": "lan0"}, ADMIN_PW)
+        acquire = self.dhcp.acquire
+
+        def slow(mac):
+            self.e.reset_password("boss", "", "alice", "Brand-New-Pass-5")
+            return acquire(mac)
+        self.dhcp.acquire = slow
+        self.assertIsNone(self.login())
+        self.assertEqual((self.e.reserved, self.dhcp.released), ({}, ["192.168.1.100"]))
+
+    def test_root_can_lift_the_login_lock(self):
+        for i in range(25):
+            with self.assertRaises(UserError):
+                self.e.admin_login("boss", "bad", f"192.168.1.{100 + i // 5}")
+        with self.assertRaises(UserError):
+            self.e.admin_login("boss", ADMIN_PW, "192.168.1.10")
+        self.e.cli_admin_code("boss")
+        self.e.admin_login("boss", ADMIN_PW, "192.168.1.10")
+
+    def test_cutting_the_start_of_the_log_as_an_old_version(self):
+        for i in range(6):
+            self.e.event("x", "a", "", n=i)
+        third = self.db.execute("SELECT id,mac FROM events ORDER BY id LIMIT 1 OFFSET 2").fetchone()
+        self.db.execute("DELETE FROM events WHERE id<=?", (third["id"],))
+        self.db.execute("REPLACE INTO audit_base VALUES(1,?)", (third["mac"] + ".legacy",))
+        log = audit.Audit(self.db, threading.RLock(), b"k" * 32)
+        self.assertFalse(log.verify()["ok"])
+
+    def test_old_seal_is_replaced_once(self):
+        a = self.e.audit
+        last = self.db.execute("SELECT id,mac FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        self.db.execute("UPDATE audit_head SET mac=?", (a._head_mac(last["id"], last["mac"], "head"),))
+        self.assertFalse(a.verify()["ok"])
+        key = self.e.vault.key if hasattr(self.e.vault, "key") else b"k" * 32
+        self.assertTrue(audit.Audit(self.db, threading.RLock(), key).verify()["ok"])
+
+    def test_input_edges(self):
+        with self.assertRaises(UserError):
+            self.e.rotate_psk("boss", "", ADMIN_PW, "abcdefghijklmnopqrstuvwx\n")
+        with self.assertRaises(UserError):
+            self.e.create_user("boss", "", "nl", "nl@example.jp\n", password=PW)
+        for i in range(3):
+            self.up(pid=200 + i)
+        self.assertEqual(len(self.e.list_history("boss", "", limit=-1)), 1)
+        self.e.event("vpn.rejected", "?", "", tried="evil\u202egnp.exe", inner=["a\u2066b"])
+        detail = self.db.execute("SELECT detail FROM events ORDER BY id DESC LIMIT 1").fetchone()[0]
+        self.assertEqual(json.loads(detail), {"tried": "evil?gnp.exe", "inner": ["a?b"]})
+
+    def test_fewer_devices_drops_the_rest(self):
+        self.e.update_user("boss", "", "alice", "alice@example.jp", True, True, 2)
+        for i in range(2):
+            self.e.portal_verify(self.up(ifname=f"ppp{i}", pid=100 + i), self.code())
+            self.now += 1
+        self.e.update_user("boss", "", "alice", "alice@example.jp", True, True, 1)
+        self.assertEqual(self.killed, ["ppp1"])
+
+    def test_config_links_are_not_followed(self):
+        d = self.tmp.name + "/l2tp"
+        os.makedirs(d, exist_ok=True)
+        with open(self.tmp.name + "/victim", "w") as f:
+            f.write("keep")
+        os.symlink(self.tmp.name + "/victim", d + "/xl2tpd.conf.tmp")
+        network.write_l2tp(self.e.net, self.cfg)
+        with open(self.tmp.name + "/victim") as f:
+            self.assertEqual(f.read(), "keep")
+        self.assertFalse(os.path.islink(d + "/xl2tpd.conf"))
+
+    def test_routing_for_others(self):
+        for allowed in (False, True):
+            text = firewall.ruleset(dataclasses.replace(self.cfg, route_others=allowed), self.e.net)
+            self.assertEqual('ct state != { established, related } drop' in text, not allowed)
 
 
 class Busy(Base):

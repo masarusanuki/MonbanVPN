@@ -13,6 +13,7 @@ import threading
 
 log = logging.getLogger("vpngate.radius")
 MICROSOFT = 311
+PORTS = 572, 573            # packaging/files/radiusclient.conf と揃える
 
 
 def parse(packet):
@@ -79,7 +80,7 @@ def handle_acct(packet, secret):
     return build(5, ident, auth, [], secret)
 
 
-def make_servers(engine, secret, host="127.0.0.1", ports=(1812, 1813)):
+def make_servers(engine, secret, host="127.0.0.1", ports=PORTS):
     class Auth(socketserver.BaseRequestHandler):
         cache = collections.OrderedDict()   # 再送を二重に失敗計上しない (None = 処理中)
         lock = threading.Lock()

@@ -218,7 +218,7 @@ class TrafficLog:
                 "SELECT * FROM traffic WHERE id<? AND ts>=? AND ts<? AND (?='' OR user=?) AND (?='' OR dst=? OR ip=?) AND (?='' OR device=?) "
                 "AND (?='' OR proto=?) AND (? IS NULL OR port=?) ORDER BY id DESC LIMIT ?",
                 (int(before) if before else 1 << 62, float(since or 0), float(until or 1e12), user, user,
-                 text, text, text, device, device, proto, proto, port, port, min(int(limit), 20000))).fetchall()
+                 text, text, text, device, device, proto, proto, port, port, max(1, min(int(limit), 20000)))).fetchall()
         return [dict(r) | {"service": SERVICES.get((r["proto"], r["port"]), "")} for r in rows]
 
     def lose(self):

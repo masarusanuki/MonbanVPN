@@ -24,7 +24,7 @@ from . import distro, traffic
 from .network import parse_nets
 
 log = logging.getLogger("vpngate.proxy")
-HTTP_PORT, HTTPS_PORT, LOG_PORT, FORWARD_PORT, EXPLICIT_PORT = 10081, 10444, 10514, 10082, 10083
+HTTP_PORT, HTTPS_PORT, LOG_PORT, FORWARD_PORT, EXPLICIT_PORT = 575, 576, 574, 577, 578
 MODES = ("off", "log", "inspect")
 DEFAULTS = {
     "proxy_mode": "off",
@@ -42,7 +42,7 @@ def domains(text):
     out = []
     for d in re.split(r"[\s,]+", str(text).strip().lower()):
         if d:
-            if len(d) > 253 or not re.match(r"^\.?([a-z0-9_-]+\.)+[a-z0-9-]+$", d):
+            if len(d) > 253 or not re.match(r"^\.?([a-z0-9_-]+\.)+[a-z0-9-]+\Z", d):
                 raise ValueError(f"ドメイン {d[:60]} の形式が正しくありません")
             out.append(d)
     if len(out) > 5000:
@@ -140,7 +140,9 @@ http_access deny all
 def ensure_ca(cfg):
     """HTTPS 復号用の CA。サーバーごとに作り、秘密鍵は Squid だけが読める。"""
     path = os.path.join(cfg.etc_dir, "proxy", "ca.pem")
+    import shutil
     if os.path.exists(path):
+        shutil.chown(path, group=distro.PROXY_USER)     # 0.3.0 までは squid (proxy) グループだった
         return
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "VPN Web Inspection CA")])
@@ -157,8 +159,7 @@ def ensure_ca(cfg):
                                    serialization.NoEncryption())
     with os.fdopen(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
         f.write(data)
-    import shutil
-    shutil.chown(path + ".tmp", group=distro.SQUID_USER)
+    shutil.chown(path + ".tmp", group=distro.PROXY_USER)
     os.chmod(path + ".tmp", 0o640)
     os.replace(path + ".tmp", path)
 
@@ -272,7 +273,7 @@ class WebLog:
                 "SELECT * FROM web WHERE id<? AND ts>=? AND ts<? AND (?='' OR user=?) AND "
                 "(?='' OR instr(url,?) OR ip=?) AND (?='' OR device=?) ORDER BY id DESC LIMIT ?",
                 (int(before) if before else 1 << 62, float(since or 0), float(until or 1e12), user, user,
-                 text, text, text, device, device, min(int(limit), 20000)))]
+                 text, text, text, device, device, max(1, min(int(limit), 20000))))]
 
     def top(self, user="", device="", since=None, until=None):
         self.flush()

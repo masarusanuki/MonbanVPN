@@ -9,7 +9,7 @@ import sys
 
 from . import rpc
 
-SOCKET = "/run/vpngate/root.sock"
+SOCKET = "/run/vpngate/ppp/hook.sock"
 
 
 def main():

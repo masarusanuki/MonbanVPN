@@ -6,6 +6,71 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [0.3.1] - 2026-12-27
+
+セキュリティの修正版です。更新したあと、**`sudo systemctl restart vpngate-l2tp` を実行するか、サーバーを再起動してください**。L2TP のサービスの修正はそこで有効になります。接続中の利用者は切れます。
+This is a security release. After updating, **run `sudo systemctl restart vpngate-l2tp` or reboot**. The L2TP service fix takes effect then, and connected users are disconnected.
+
+### 変更 / Changed
+
+- `wan_iface` から入って VPN 以外へ抜ける通信を、既定で遮断します。サーバーをルーターとしても使っている場合は、更新の前に `/etc/vpngate/config.toml` へ `route_others = true` を書き足してください。コンテナなどの公開ポートと、サーバーや LAN の側から始めた通信には影響しません。  
+  Traffic that enters on `wan_iface` and leaves anywhere but the VPN is now blocked by default. If the server is also a router, add `route_others = true` to `/etc/vpngate/config.toml` before updating. Published container ports and connections started from the server or the LAN are not affected.
+- 内部用のポートを 570〜578 に変えました。端末やルーターの設定を変える必要はありません。  
+  Internal ports moved to 570-578. Nothing changes on devices or routers.
+- `vpngate-ctl` でのバックアップの作成と復元を、監査ログに残し、通知先にもメールで知らせます。  
+  Creating and restoring backups with `vpngate-ctl` is now logged and reported by e-mail.
+
+### セキュリティ / Security
+
+0.3.0 を Fable 5.2 で点検し、見つかった次の問題を直しました。インターネットから誰でも悪用できるものはありませんでした。詳しくは[開発記録](docs/HISTORY.md)と、ラベル `security` の Issue にあります。
+Version 0.3.0 was audited with Fable 5.2, and the problems below are fixed. None could be exploited by just anyone on the Internet. See the [development history](docs/HISTORY.md) and the issues labelled `security` for details.
+
+- [中] Web 画面から core への接続数の上限が効いていない (#57 の直し漏れ)  
+  [Medium] The connection cap between the web processes and core was never applied (incomplete fix of #57)
+- [中] 管理画面へのログインを同時に試すと、core がメモリーを使い過ぎる  
+  [Medium] Parallel console logins could exhaust memory in core
+- [中] L2TP のサービスを奪われると、サーバー全体の root を取られる (#67 の直し漏れ)  
+  [Medium] Taking over the L2TP service meant full root on the server (incomplete fix of #67)
+- [中] サーバーの一般ユーザーが、内部用のポートを先に使える (#69)  
+  [Medium] Local users of the server could take the internal ports first (#69)
+- [軽] わざと失敗を続けて、管理者がログインできないようにできる (#62 の直し漏れ)  
+  [Low] Deliberate failures could keep administrators from signing in (incomplete fix of #62)
+- [軽] DHCP の応答を待つ間にパスワードを変えても、古いパスワードの接続が成立する (#63 の直し漏れ)  
+  [Low] A sign-in waiting for DHCP survived a password reset (incomplete fix of #63)
+- [軽] 遮断ルールの変更に失敗すると、利用者を切断できない (#55 の直し漏れ)  
+  [Low] Users were not disconnected if changing the firewall failed (incomplete fix of #55)
+- [軽] 記録に失敗すると、確認コードを何度でも試せる  
+  [Low] Code attempts were not limited while the log could not be written
+- [軽] 監査ログの先頭を消しても、古い版のログと偽れば検査を通る (#61 の直し漏れ)  
+  [Low] Cutting the start of the audit log passed verification if disguised as an old version (incomplete fix of #61)
+- [軽] 細工したバックアップを復元すると、IPsec の設定に命令を入れられる  
+  [Low] Restoring a crafted backup could inject commands into the IPsec settings
+- [軽] 入力の確認の細かな漏れ (#68 の直し漏れ)  
+  [Low] Small gaps in input checks (incomplete fix of #68)
+- [軽] VPN と関係のない通信も、サーバーを通り抜けられる  
+  [Low] Traffic unrelated to the VPN could pass through the server
+- [軽] LAN の別の機器が使っているアドレスを、端末に渡すことがある  
+  [Low] A device could be given an address already used on the LAN
+- [軽] プロキシが、標準の Squid と同じユーザーで動く  
+  [Low] The proxy ran as the same user as the system's own Squid
+- [軽] Ubuntu で、初期設定の前に標準の xl2tpd が IPsec なしで待ち受ける  
+  [Low] On Ubuntu the stock xl2tpd listened without IPsec before setup
+- [軽] LAN から何も送らない接続を溜めると、管理画面が遅くなる (#45 の直し漏れ)  
+  [Low] Idle connections from the LAN slowed the console (incomplete fix of #45)
+- [軽] 同時に使える端末の数を減らしても、接続中の端末が残る  
+  [Low] Lowering the device limit left extra devices connected
+- [軽] 配布と手引きの改善  
+  [Low] Distribution and documentation
+
+### 既知の問題 / Known issues
+
+- **プロキシの記録には、抜け道がある**: プロキシを通るのは TCP 80 番と 443 番だけです。ほかのポートの Web サイトは、宛先の IP アドレスとポートが通信記録に残りますが、サイト名や URL は残りません。また、復号しない接続のサイト名は端末の自己申告なので、偽ることができます。実際の宛先は、通信記録の IP アドレスで確かめてください。  
+  **Proxy records can be evaded**: Only TCP ports 80 and 443 go through the proxy. For sites on other ports the traffic log has the IP address and port, but no site name or URL. Site names of connections that are not decrypted are reported by the device and can be false. Check the real destination by the IP address in the traffic log.
+- **core は実質的に完全な root で、SELinux と AppArmor による制限もない**: core は systemd にサービスの起動を頼むため、奪われるとサーバー全体の root を取られます。SELinux と AppArmor は有効のまま使えますが、vpngate のプロセスを個別に制限する方針は入っていません。守りは、Web 画面を権限のないユーザーで動かし、core に渡せる操作を絞ることで行っています。  
+  **Core is effectively full root, with no SELinux or AppArmor confinement**: Core asks systemd to start services, so taking it over means root on the server. SELinux and AppArmor can stay on, but no policy confines the vpngate processes. Protection relies on running the web pages as unprivileged users and limiting what they can ask core to do.
+- 署名のないパッケージ (#70) と、確認コードのメールの上限 (#71) は、[0.2.0](#020---2026-12-27) に書いたままです。  
+  Unsigned packages (#70) and the limit on code e-mails (#71) remain as described under [0.2.0](#020---2026-12-27).
+
 ## [0.3.0] - 2026-12-27
 
 ### 追加 / Added
@@ -148,6 +213,8 @@ sudo dnf remove --noautoremove vpngate
 sudo dnf install ./vpngate_secure-0.2.0-1.el10.noarch.rpm
 [ ! -e /etc/vpngate/config.toml.rpmsave ] || sudo mv /etc/vpngate/config.toml.rpmsave /etc/vpngate/config.toml
 sudo vpngate-setup --admin 管理者名 --email 管理者のメールアドレス
+# 鍵と全利用者の情報が入っているので、動作を確かめたら消す / Contains keys: delete it once everything works
+sudo rm /root/vpngate-backup.tar.gz
 ```
 
 最初の設定で `--wan` を指定していた場合は、最後のコマンドにも同じ指定を付けてください。省略すると、インターネット側のインターフェースは自動検出に戻ります。最後のコマンドで、管理者のパスワードを設定し直します。共通フレーズと鍵は、今のものがそのまま使われます。既存のユーザーの端末数の上限は変わらないので、必要なら「ユーザー」画面で増やしてください。
@@ -171,6 +238,7 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
+[0.3.1]: https://github.com/masarusanuki/vpngate_secure/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/masarusanuki/vpngate_secure/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/masarusanuki/vpngate_secure/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/masarusanuki/vpngate_secure/releases/tag/v0.1.0

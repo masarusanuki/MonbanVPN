@@ -81,13 +81,13 @@ sh("cat > /tmp/hog.py <<'X'\nimport socket, time\nh = []\nfor port in (80, 53):\
 page = curl("c3", "http://10.99.0.1/", "-w '\\n%{time_total}'")
 ok("ほかの端末は認証ページを開ける", "確認コード" in page and float(page.rsplit("\n", 1)[1]) < 3, page[-300:])
 ok("コードを入力して使える", verify("c3", code) == "303" and any("LAN-OK" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
-hold = sh("ss -Htn state established '( sport = :10080 or sport = :10053 )' | wc -l"); ok("1 台が開ける接続の数", int(hold) <= 14, hold)
+hold = sh("ss -Htn state established '( sport = :570 or sport = :571 )' | wc -l"); ok("1 台が開ける接続の数", int(hold) <= 14, hold)
 down("c1", "c3")
 
 # --- プロキシの管理用の照会 ---
 r = post("/web/settings", {"proxy_mode": "log", "proxy_notice": "記録します。", "proxy_retention_days": "90", "password": ADMIN}); time.sleep(4)
 up("c3", "victim"); curl("c3", "http://10.99.0.1/verify", "-H 'Origin: http://10.99.0.1' -o /dev/null -d consent=on")
-for host in ("vpngate:10082", "192.168.50.10"):
+for host in ("vpngate:577", "192.168.50.10"):
     out = curl("c3", "http://192.168.50.10/squid-internal-mgr/active_requests", f"-H 'Host: {host}' -w '%{{http_code}}'")
     ok(f"他人の閲覧中の URL は見られない ({host})", "uri http" not in out and ("403" in out or "LAN-OK" in out), out[-200:])
 ok("普通の閲覧はできる", any("LAN-OK" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))

@@ -128,7 +128,7 @@ Neither mode records contents, form input, passwords, cookies or the part of a U
 - A code is valid for 5 minutes, works once, and only for the connection it was issued for.
 - VPN passwords are stored as NT hashes encrypted with AES-256-GCM. The key is `/etc/vpngate/master.key`.
 - The console opens only from permitted networks and needs a password and an e-mail code. Changing users or settings asks for the password again.
-- Only the core process is privileged. The web pages run as separate unprivileged users.
+- The web pages and the proxy run as separate unprivileged users and can ask core only for specific operations.
 - Audit log entries are chained, so changes and deletions can be detected. Forward them to a syslog server as well, in case someone gains root.
 
 ### Limits of this design
@@ -137,7 +137,7 @@ The shared phrase cannot differ per user. With the built-in clients, the server 
 
 Because everyone shares the phrase, anyone who knows it could set up a fake server and then try to crack MS-CHAPv2 passwords offline. Use long passwords, and change the phrase when someone leaves. IKEv2 with certificates is stronger but cannot be used with a shared phrase.
 
-Local users of the server could open the internal ports of the sign-in page and the proxy while those services are down. Do not create accounts for anyone but administrators on this server.
+Core is effectively full root. SELinux and AppArmor can stay on, but they do not confine the vpngate processes. Keep the server dedicated to the VPN, with no accounts for anyone but administrators.
 
 IPv6 does not go through the VPN. If a device has IPv6, that traffic leaves directly, outside the VPN.
 

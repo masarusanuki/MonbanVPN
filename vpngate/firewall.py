@@ -9,7 +9,7 @@ import socket
 import struct
 import subprocess
 
-from . import distro, origin, proxy, traffic, wpad
+from . import distro, origin, proxy, radius, traffic, wpad
 from .config import CAPTIVE_DNS, PORTAL_HTTP
 
 TABLE = "inet vpngate"
@@ -56,6 +56,11 @@ def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, acce
     # サーバーへ届く IKE が「返事」とみなされ、送った端末へ転送されてしまう
     out = f'{vpn_in} oifname != "ppp*" {same_lan}'
     masq = f"{out} meta l4proto {{ tcp, udp }} masquerade to :16384-65535\n    {out} masquerade" if net.masquerade else ""
+    # VPN のために有効にした転送で、WAN 側の隣の機器から別の LAN への通り道を作らない。
+    # サーバーから始めた通信の返事と、コンテナなどの公開ポート (宛先の変換) は通す
+    others = "" if cfg.route_others else (
+        f'iifname "{cfg.wan_iface}" oifname != "ppp*" ct status dnat accept\n    '
+        f'iifname "{cfg.wan_iface}" oifname != "ppp*" ct state != {{ established, related }} drop')
     allowed = _elements(net.allowed_networks)
     ports = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT} }}"
     inner = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT}, {proxy.EXPLICIT_PORT} }}"
@@ -147,8 +152,11 @@ table {TABLE} {{
     type filter hook output priority filter; policy accept;
     # IPsec で保護されない L2TP は絶対に送らない
     udp sport 1701 oifname != "lo" rt ipsec missing drop
+    # xl2tpd が止まっている間に、サーバーの一般ユーザーが L2TP のサーバーになりすますのを防ぐ。
+    # 対象は制御メッセージだけ。カーネルが包んだ通信は、中身を送ったプロセス (認証ページなど) の持ち主のまま届く
+    udp sport 1701 @th,64,1 1 meta skuid != 0 drop
     # 認証サーバーと話せるのは pppd (root) だけ
-    oifname "lo" udp dport {{ 1812, 1813 }} meta skuid != 0 drop
+    oifname "lo" udp dport {{ {", ".join(map(str, radius.PORTS))} }} meta skuid != 0 drop
   }}
 
   chain captive {{
@@ -204,6 +212,7 @@ table {TABLE} {{
     type filter hook forward priority filter - 5; policy accept;
     {vpn_in} jump forward_vpn
     {vpn_out} jump forward_to_vpn
+    {others}
   }}
   chain forward_vpn {{
     ct state invalid drop
@@ -244,7 +253,7 @@ class Firewall:
     def __init__(self, cfg, net=None, web=None):
         self.cfg, self.net, self.web, self.access = cfg, net, web, None
         try:
-            self.squid_uid = pwd.getpwnam(distro.SQUID_USER).pw_uid
+            self.squid_uid = pwd.getpwnam(distro.PROXY_USER).pw_uid
         except KeyError:
             self.squid_uid = None
 
