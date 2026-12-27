@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import captive_dns, config, crypto, db, network, origin, radius, rpc, traffic, wpad
-from .engine import Engine
+from .engine import ROOT, Engine
 from .errors import UserError
 from .firewall import Firewall
 
@@ -59,10 +59,25 @@ def ppp_api(engine: Engine) -> dict[str, Callable[..., Any]]:
     return {"session_up": engine.session_up, "session_down": engine.session_down}
 
 
+# root の CLI から使える操作。画面と同じ処理を通り、同じように検査され、記録される
+CONSOLE_METHODS = ("list_users", "create_user", "update_user", "reset_password", "unlock_user", "delete_user", "list_sessions",
+                   "disconnect", "list_events", "list_history", "get_settings", "save_settings", "test_mail", "show_psk",
+                   "rotate_psk", "client_info", "get_network", "save_network", "get_access", "save_access", "get_proxy",
+                   "save_proxy", "list_admins")
+
+
+def console(engine: Engine) -> Callable[..., Any]:
+    def run(operation: str, params: dict[str, Any]) -> Any:
+        if operation not in CONSOLE_METHODS or {"actor", "remote"} & params.keys():
+            raise UserError("不正な要求です")
+        return getattr(engine, operation)(ROOT, "", **params)
+    return run
+
+
 def root_api(engine: Engine) -> dict[str, Callable[..., Any]]:
     return {"admin_set": engine.cli_admin_set, "admin_delete": engine.cli_admin_delete,
             "admin_code": engine.cli_admin_code, "access_reset": engine.cli_access_reset,
-            "backup_event": engine.cli_backup_event}
+            "backup_event": engine.cli_backup_event, "manage": console(engine)}
 
 
 def watch_firewall(engine: Engine) -> None:

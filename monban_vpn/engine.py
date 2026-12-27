@@ -134,6 +134,13 @@ class AdminSession:
     challenge: Challenge | None     # None ならログイン完了
 
 
+class Console(str):
+    """サーバーの root が CLI から行う操作の actor。同じ名前の管理者がいても区別できるよう、文字列の中身でなく型で見分ける。"""
+
+
+ROOT = Console("root")
+
+
 def mask_email(addr: str) -> str:
     local, _, domain = addr.partition("@")
     return local[:2] + "***@" + domain
@@ -1107,7 +1114,9 @@ class Engine:
             self.admin_sessions.pop(self._key(token), None)
 
     def confirm(self, actor: str, password: str, remote: str) -> None:
-        """重要操作の前にパスワードを再確認する。"""
+        """重要操作の前にパスワードを再確認する。root は管理者のパスワードも変えられるので、求めない。"""
+        if isinstance(actor, Console):
+            return
         with self.lock:
             # ログインの失敗とは別に数える。外からの失敗で、作業中の管理者を止めさせない
             scopes = self._scopes("confirm", actor, remote)
@@ -1178,7 +1187,10 @@ class Engine:
             self.db.execute("INSERT INTO users(email,mfa,enabled,max_sessions,note,static_ip,department,"
                             "name,nthash,created) VALUES(?,?,?,?,?,?,?,?,?,?)", (*fields, name, blob, self.clock()))
             self.event("user.created", actor, remote, user=name, mfa=bool(mfa), **({"legacy": True} if legacy else {}))
-        out = {"password": generated, "email": email, "mail": "none"}
+        # 作った人がそのまま本人に渡せるよう、接続に要るものをまとめて返す
+        out = {"password": generated, "email": email, "mail": "none", "server": self.net.server_address, "psk": self._read_psk() or "",
+               "needs_mail": bool(mfa) and not self.settings()["smtp_host"]}
+        self.event("psk.viewed", actor, remote)
         if notify != "none":
             out |= self._welcome(actor, remote, name, email, bool(mfa), password or generated if notify == "password" else "")
         return out
@@ -1474,7 +1486,7 @@ class Engine:
                 new = access.parse(self._load(access.DEFAULTS) | values, self.cfg.admin_networks)
             except ValueError as e:
                 raise UserError(str(e)) from None
-            if not access.contains(new.admin, remote):
+            if not isinstance(actor, Console) and not access.contains(new.admin, remote):
                 raise UserError(f"管理画面を開ける接続元に、あなたの今の接続元 {remote} を含めてください")
             self._store(values)
             self.event("access.updated", actor, remote, **{k: values[k] for k in sorted(values)})

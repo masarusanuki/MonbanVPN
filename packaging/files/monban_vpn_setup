@@ -147,4 +147,10 @@ cat <<M
   メール設定前の最初のログインコードは、次のコマンドで発行します:
     monban_vpn_ctl admin-code $ADMIN
   ログイン後、「アドレス」でサーバーアドレス、「メール」で送信サーバーを設定してください。
+
+ブラウザーを使わない場合は、次のコマンドで利用者を作れば VPN を使えます:
+    monban_vpn_ctl set network server_address=ホスト名かIP dns1=社内のDNS
+    monban_vpn_ctl user-add ユーザー名 メールアドレス --mfa off
+  確認コードも使うには、メールを設定して --mfa off を外します。全てのコマンドは monban_vpn_ctl --help で見られます。
+  共通フレーズ (事前共有キー) は monban_vpn_ctl psk-show で表示します。
 M

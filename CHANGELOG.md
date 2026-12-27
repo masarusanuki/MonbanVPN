@@ -8,6 +8,13 @@ See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found i
 
 ## 未公開 / Unreleased
 
+### 追加 / Added
+
+- ブラウザーがなくても、`monban_vpn_ctl` で利用者の追加や変更、設定、共通フレーズの表示と変更、接続の確認と切断、端末用ファイルの作成ができるようになりました。  
+  `monban_vpn_ctl` can now add and change users, change settings, show and change the shared phrase, list and drop connections, and create device files, so no browser is needed.
+- 利用者を追加すると、本人に渡すサーバーアドレス、共通フレーズ、ユーザー名、パスワードをまとめて表示します (画面とコマンド)。メールが未設定で確認コードを送れないときは、その場で知らせます。  
+  Adding a user now shows everything to hand over: server address, shared phrase, user name and password (console and command). It also warns you if verification codes cannot be sent because mail is not configured.
+
 ### 修正 / Fixed
 
 - ディスク不足などで切断の記録に失敗し、削除した利用者の接続だけが残っていると、プロキシ設定の保存が途中で止まることがありました。その場合も、残りの利用者の切断とプロキシへの反映を最後まで行います。  

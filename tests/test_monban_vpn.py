@@ -3,6 +3,7 @@ import ast
 import base64
 import dataclasses
 import inspect
+import io
 import ipaddress
 import json
 import logging
@@ -816,6 +817,7 @@ class Calls(Base):
         self.check(admin, "call", {k: v for k, v in core.admin_api(self.e).items() if k not in core.ADMIN_METHODS})
         self.check(portal, "call", core.portal_api(self.e))
         self.check(cli, "call", core.root_api(self.e))
+        self.check(cli, "manage", {n: getattr(self.e, n) for n in core.CONSOLE_METHODS}, ("actor", "remote"))
         self.check(ppp_hook, "call", core.ppp_api(self.e))
 
     def test_hook_stays_light(self):
@@ -824,6 +826,102 @@ class Calls(Base):
         out = subprocess.run([sys.executable, "-S", "-c", code], cwd=os.path.join(os.path.dirname(__file__), ".."),
                              capture_output=True, text=True, check=True).stdout
         self.assertEqual(out.strip(), "[]")
+
+
+class Console(Base):
+    """ブラウザーを使わない管理。実際の UNIX ソケットを通す。"""
+
+    def setUp(self):
+        super().setUp()
+        server = rpc.serve(self.cfg.run_dir + "/root.sock", core.root_api(self.e))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+    def ctl(self, *args, stdin=""):
+        """(終了時の文, 出力)"""
+        out, code = io.StringIO(), None
+        with unittest.mock.patch.multiple("sys", argv=["ctl", *args], stdin=io.StringIO(stdin), stdout=out), \
+                unittest.mock.patch("os.geteuid", return_value=0), \
+                unittest.mock.patch("monban_vpn.config.load", return_value=self.cfg):
+            try:
+                cli.main()
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def good(self, *args, stdin=""):
+        code, out = self.ctl(*args, stdin=stdin)
+        self.assertIsNone(code)
+        return out
+
+    def test_user_life(self):
+        out = self.good("user-add", "bob", "bob@example.jp", "--department", "経理", "--mfa", "off")
+        pw = re.search(r"パスワード: +(\S+)", out)[1]
+        self.assertIn("server_address", out)
+        self.assertNotIn("smtp_host", out)
+        self.assertIn("smtp_host", self.good("user-add", "Eve", "eve@example.jp"), "確認コードを送れないことを知らせる")
+        self.e.write_psk("shared-Phrase-0123456789")
+        self.assertIn("shared-Phrase-0123456789", self.good("user-add", "dan", "dan@example.jp"))
+        self.assertTrue(self.login("bob", pw))
+        self.assertIn("経理", self.good("user-list"))
+        self.good("user-set", "bob", "--max-sessions", "2")
+        user = next(u for u in json.loads(self.good("user-list", "--json")) if u["name"] == "bob")
+        self.assertEqual((user["max_sessions"], user["department"], user["mfa"], user["enabled"], user["email"]),
+                         (2, "経理", 0, 1, "bob@example.jp"), "指定しない項目は変えない")
+        self.assertNotIn("nthash", user)
+        self.good("user-password", "bob", "--password", stdin="Another-Horse-7\n")
+        self.assertTrue(self.login("bob", "Another-Horse-7"))
+        self.assertEqual(self.ctl("user-add", "bob", "bob@example.jp")[0], "同じ名前のユーザーがすでに存在します")
+        self.assertIn("--yes", self.ctl("user-delete", "bob")[0])
+        self.good("user-delete", "bob", "--yes")
+        row = self.db.execute("SELECT actor,remote FROM events WHERE kind='user.deleted'").fetchone()
+        self.assertEqual(tuple(row), ("root", ""))
+
+    def test_empty_password_is_not_replaced_by_a_generated_one(self):
+        for args in (("user-add", "bob", "bob@example.jp"), ("user-password", "alice")):
+            self.assertIn("空", self.ctl(*args, "--password", stdin="\n")[0])
+        self.assertIn("空", self.ctl("psk-set", stdin="")[0])
+        self.assertTrue(self.login())
+
+    def test_settings(self):
+        self.good("set", "settings", "smtp_host=mail.example.jp", "smtp_from=vpn@example.jp", "smtp_password", stdin="s3cret\n")
+        self.assertEqual(self.e.settings()["smtp_password"], "s3cret")
+        self.assertNotIn("s3cret", self.good("show", "settings") + self.good("show", "settings", "--json"))
+        self.assertIn("値を付けず", self.ctl("set", "settings", "smtp_password=x")[0])
+        self.assertIn("不明", self.ctl("set", "network", "nothing=1")[0])
+        with unittest.mock.patch("monban_vpn.network.write_l2tp"), unittest.mock.patch.object(self.e, "_apply_proxy"):
+            self.good("set", "network", "server_address=vpn.example.jp", "masquerade=off")
+        self.assertIs(self.e.net.masquerade, False)
+        self.assertIn("on か off", self.ctl("set", "network", "masquerade=no")[0])
+        self.assertIn("masquerade = off", self.good("show", "network"))
+        self.good("set", "access", "admin_allow=192.168.1.0/24")
+        path = self.tmp.name + "/w.ps1"
+        self.good("client-file", "windows", path)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertIn("同じ名前", self.ctl("client-file", "windows", path)[0])
+
+    def test_sessions_and_logs(self):
+        self.up()
+        self.assertIn("alice", self.good("session-list"))
+        sid = json.loads(self.good("session-list", "--json"))[0]["sid"]
+        self.good("session-drop", sid)
+        self.assertIn("by_admin", self.good("history", "--user", "alice"))
+        self.assertIn("admin.disconnect", self.good("log", "-n", "5"))
+
+    def test_psk(self):
+        with unittest.mock.patch("subprocess.run"):
+            psk = self.good("psk-set", "--generate").splitlines()[-1]
+        self.assertEqual(self.good("psk-show").strip(), psk)
+
+    def test_admin_named_root_is_not_the_console(self):
+        """root という名前の管理者が、画面でのパスワードの再確認を省けないこと。"""
+        self.e.cli_admin_set("root", "root@example.jp", ADMIN_PW)
+        with self.assertRaisesRegex(UserError, "パスワードが違います"):
+            self.e.show_psk("root", "192.168.1.5", "")
+        for bad in ({"operation": "session_up", "params": {}}, {"operation": "list_users", "params": {"actor": "x"}}):
+            with self.assertRaisesRegex(UserError, "不正"):
+                core.root_api(self.e)["manage"](**bad)
 
 
 class Version(unittest.TestCase):

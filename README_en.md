@@ -49,7 +49,8 @@ sudo monban_vpn_setup --admin ADMIN_NAME --email ADMIN_EMAIL
 1. Open the URL that the command prints (`https://server:8443/`). The browser warns you at first because the server created its own certificate.
 2. Until mail is configured, sign in with the code from `sudo monban_vpn_ctl admin-code ADMIN_NAME`.
 3. On 「アドレス」 (Addresses), set the server address and the DNS servers. On 「メール」 (Mail), set the outgoing mail server. Then add users on 「ユーザー」 (Users).
-4. On 「端末の設定」 (Device setup), download the Windows script and the macOS profile for your users. The shared phrase is shown on 「設定」 (Settings).
+   Without a browser, use the commands instead: `sudo monban_vpn_ctl set network server_address=HOST dns1=DNS_SERVER`, then `sudo monban_vpn_ctl user-add NAME EMAIL`. Add `--mfa off` if mail is not configured; the user then connects with only the password.
+4. On 「端末の設定」 (Device setup), download the Windows script and the macOS profile for your users. The shared phrase is shown when you add a user and on 「設定」 (Settings).
 
 If the server is behind a router, forward **UDP 500 and UDP 4500** to it. Do not forward UDP 1701. Enter the router's global IP on 「アドレス」 so that Windows can connect without extra settings.
 
@@ -147,6 +148,9 @@ IPv6 does not go through the VPN. If a device has IPv6, that traffic leaves dire
 sudo monban_vpn_ctl admin-set NAME EMAIL        # add an administrator or reset a password
 sudo monban_vpn_ctl admin-code NAME             # sign-in code when mail is down
 sudo monban_vpn_ctl access-reset                # clear the IP address restrictions
+sudo monban_vpn_ctl user-add NAME EMAIL         # add a user and print what to hand over, including the shared phrase
+sudo monban_vpn_ctl psk-show                    # show the shared phrase
+sudo monban_vpn_ctl --help                      # all commands (help is in Japanese)
 sudo journalctl -u 'monban_vpn_*' -u strongswan # service logs
 sudo journalctl -k -g monban_vpn_               # blocked traffic
 ```

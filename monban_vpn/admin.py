@@ -295,7 +295,7 @@ def create_app(call: Callable[..., Any] | None = None) -> Flask:
                           notify=request.form.get("notify", "none"), **form)
                 return render_template("secret.html", title="ユーザーを作成しました", mail=out["mail"], email=out["email"],
                                        label=f"{form['name']} のパスワード", value=out["password"],
-                                       back=url_for("users"))
+                                       user=form["name"], out=out, back=url_for("users"))
             except UserError as e:
                 error = str(e)
         return render_template("user_form.html", user=form, new=True, error=error, notify=notify), 400 if error else 200

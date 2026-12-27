@@ -8,6 +8,13 @@ The initial commits were split by component after the first version was complete
 
 ## 未公開 / Unreleased
 
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 37 | ブラウザーを使わず、CLI で利用者などを発行できる | Issue users and manage the server from the command line, without a browser |
+| 38 | 共通フレーズを見える場所に置き、利用者を作れば VPN を使えるようにする | Show the shared phrase where it is easy to find, so that creating a user is enough to connect |
+
 ### 主な判断 / Key decisions
 
 **Rust に書き直す前に、型検査を入れた理由 / Why type checks came before any rewrite in Rust**
@@ -17,6 +24,12 @@ The initial commits were split by component after the first version was complete
   The web pages, commands and pppd hook call core operations by name, which type checks cannot follow. A unit test compares those names and arguments with the real definitions. Annotations do not guarantee what core receives at run time, so core still validates the values itself.
 - 接続のたびに起動する pppd のフックには、型のためのモジュールを読み込ませない。  
   The pppd hook starts on every connection, so it does not load modules needed only for typing.
+
+**CLI の権限と共通フレーズの表示 / CLI authority and showing the phrase**
+- CLI は root だけが開ける `root.sock` を使い、画面と同じ core の処理を通る。root は管理者のパスワードを変えられるので、パスワードの再確認は求めない。`root` という名前の管理者が画面で再確認を省けないよう、名前ではなくプログラム内の型で見分ける。  
+  The CLI uses `root.sock`, which only root can open, and runs the same core operations as the web console. Root can already reset administrator passwords, so it is not asked for one. The console is recognized by an internal type, not by name, so an administrator called `root` cannot skip the password check on the web.
+- 共通フレーズは、管理者パスワードを確かめた後の画面と、root のコマンドにだけ表示する。ログインだけで見える画面には置かず、メールにも書かない。  
+  The shared phrase appears only on pages that follow an administrator password check, and in root's commands. It is not on pages that need only a login, and it is never put in mail.
 
 ### 検証で見つけた不具合 / Defects found
 

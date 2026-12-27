@@ -47,7 +47,8 @@ sudo monban_vpn_setup --admin 管理者名 --email 管理者のメールアド�
 1. 表示された URL (`https://サーバー:8443/`) を開きます。証明書はサーバーが作ったものなので、最初は警告が出ます。
 2. メール設定が済むまでは、`sudo monban_vpn_ctl admin-code 管理者名` で出るコードを使ってログインします。
 3. 「アドレス」でサーバーアドレスと DNS、「メール」で送信サーバーを設定し、「ユーザー」で利用者を追加します。
-4. 「端末の設定」から Windows 用スクリプトと macOS 用プロファイルを配布します。共通フレーズは「設定」で確認できます。
+   ブラウザーが使えないサーバーでは、同じ設定を [コマンドだけ](docs/install.md#ブラウザーを使わずに設定する)で行えます。
+4. 「端末の設定」から Windows 用スクリプトと macOS 用プロファイルを配布します。共通フレーズは、利用者を追加した画面と「設定」で確認できます。
 
 ルーターの内側に置く場合は、**UDP 500 と UDP 4500** をこのサーバーへ転送します。UDP 1701 は転送しないでください。使用するプロトコルの一覧は [手引き](docs/install.md#使用するプロトコル) にあります。
 
@@ -140,6 +141,9 @@ IPv6 は VPN を通りません。端末側に IPv6 があると、その通信�
 sudo monban_vpn_ctl admin-set 名前 アドレス     # 管理者の追加・パスワード再設定
 sudo monban_vpn_ctl admin-code 名前             # メール不通時のログインコード
 sudo monban_vpn_ctl access-reset                # 接続元の IP 制限を解除
+sudo monban_vpn_ctl user-add 名前 アドレス      # 利用者の追加。共通フレーズなど、本人に渡すものを表示
+sudo monban_vpn_ctl psk-show                    # 共通フレーズの表示
+sudo monban_vpn_ctl --help                      # 全てのコマンド
 sudo journalctl -u 'monban_vpn_*' -u strongswan # 動作ログ
 sudo journalctl -k -g monban_vpn_               # 遮断した通信
 ```
