@@ -148,7 +148,8 @@ signed() {   # OS 署名つきの RPM 公開鍵。手引きの手順どおりに
     [ -e "$rpm" ] && [ -e "$key" ] || { echo "署名つきの RPM と公開鍵を指定してください"; return 1; }
     start "$os"
     put "$os" "$rpm" /root/signed.rpm; put "$os" "$key" /root/KEY
-    put "$os" "$(package "$os")" /root/unsigned.rpm
+    # 署名は同じファイルに付くので、比較用の署名なしは別に渡せるようにする (UNSIGNED)
+    put "$os" "${UNSIGNED:-$(package "$os")}" /root/unsigned.rpm
     say "$os: 署名の確認を始めます"
     echo 'echo nameserver 10.0.2.3 > /etc/resolv.conf
 D="dnf install -y --disablerepo=* --setopt=localpkg_gpgcheck=1"
