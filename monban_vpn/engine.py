@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from . import access, backup, config, crypto, db as database, dhcp, mailer, network, origin, proxy, traffic, wpad
+from . import access, backup, config, crypto, db as database, dhcp, mailer, network, ops, origin, proxy, traffic, wpad
 from .audit import Audit, severity
 from .errors import UserError
 from .config import Config
@@ -276,8 +276,7 @@ class Engine:
 
     @staticmethod
     def _restart_l2tp() -> None:
-        subprocess.run(["systemctl", "--no-block", "restart", "monban_vpn_l2tp.service"],
-                       check=True, capture_output=True, timeout=15)
+        ops.request("l2tp-restart")
 
     def _configure_syslog(self) -> None:
         conf = self.settings()
@@ -1661,8 +1660,8 @@ class Engine:
         self.write_psk(psk)
         self.event("psk.rotated", actor, remote, **({"legacy": True} if legacy else {}))
         try:
-            subprocess.run(["swanctl", "--load-creds", "--clear", "--noprompt"], check=True, capture_output=True, timeout=15)
-        except (OSError, subprocess.SubprocessError):
+            ops.request("psk-load")
+        except OSError:
             self.event("psk.load_failed", actor, remote)
             raise UserError("保存しましたが strongSwan への反映に失敗しました。strongswan を再起動してください") from None
         return {"psk": psk}

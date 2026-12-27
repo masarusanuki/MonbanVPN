@@ -13,7 +13,6 @@ import os
 import re
 import socketserver
 import sqlite3
-import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -24,7 +23,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from . import distro, traffic
+from . import distro, ops, traffic
 from .network import parse_nets
 from .config import Config
 from .network import Network
@@ -190,8 +189,7 @@ def write(p: Mapping[str, Any], net: Network, cfg: Config) -> None:
 
 
 def service(action: str) -> None:
-    subprocess.run(["systemctl", "--no-block", action, "monban_vpn_proxy.service"], check=True,
-                   capture_output=True, timeout=15)
+    ops.request("proxy-" + action)
 
 
 class WebLog:

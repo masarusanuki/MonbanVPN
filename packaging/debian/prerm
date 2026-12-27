@@ -2,7 +2,7 @@
 set -e
 [ "$1" = remove ] || exit 0
 if [ -d /run/systemd/system ]; then
-    systemctl disable -q --now monban_vpn_proxy monban_vpn_l2tp monban_vpn_admin monban_vpn_portal monban_vpn_core || :
+    systemctl disable -q --now monban_vpn_proxy monban_vpn_l2tp monban_vpn_admin monban_vpn_portal monban_vpn_core monban_vpn_ops.socket || :
 fi
 # 実行時に Python が作ったキャッシュを残さない
 find /usr/share/monban_vpn -name __pycache__ -prune -exec rm -r {} +

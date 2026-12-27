@@ -1,0 +1,11 @@
+#!/bin/sh
+# core の代わりに、決まった操作だけを行う。接続ごとに monban_vpn_ops.socket から起動される。
+# core が奪われても、systemd や strongSwan に好きなことを頼めないようにするため、操作の名前のほかは受け取らない。
+IFS= read -r op
+case "$op" in
+    l2tp-restart) systemctl --no-block restart monban_vpn_l2tp.service;;
+    proxy-start | proxy-stop | proxy-restart) systemctl --no-block "${op#proxy-}" monban_vpn_proxy.service;;
+    psk-load) swanctl --load-creds --clear --noprompt >/dev/null;;
+    sas) swanctl --list-sas --raw;;
+    *) echo "不明な操作です" >&2; false;;
+esac && printf '\nok\n' || printf '\nfailed\n'

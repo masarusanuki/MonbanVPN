@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Generic, TypeVar, cast
 
-from . import distro
+from . import distro, ops
 
 T = TypeVar("T")
 
@@ -166,7 +166,7 @@ def find_peer(text: str, tunnel: int) -> tuple[str, int] | None:
 
 
 tunnels = Shared(lambda: (_read("/proc/net/pppol2tp"), _run("ip", "l2tp", "show", "tunnel")))
-associations = Shared(lambda: (_flows(), _run("swanctl", "--list-sas", "--raw")), gather=3)
+associations = Shared(lambda: (_flows(), ops.request("sas")), gather=3)
 
 
 def peer(ifname: str) -> tuple[str, int] | None:
@@ -180,7 +180,7 @@ def peer(ifname: str) -> tuple[str, int] | None:
 
 
 def parse_sas(text: str, remote: str, mark: int | None = None) -> dict[str, Any]:
-    """`swanctl --list-sas --raw` から該当する IKE SA を選ぶ。
+    """`swanctl --list-sas --raw` の出力から該当する IKE SA を選ぶ。
 
     mark が分かれば SA を一意に特定できる。なければ接続元 IP が一致する最新のもの。
     """

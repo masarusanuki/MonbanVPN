@@ -25,7 +25,7 @@ install -pm600 radius-dictionary "$D/etc/monban_vpn/radius/dictionary"
 install -m600 /dev/null "$D/etc/monban_vpn/radius/port-id-map"
 install -Dpm600 strongswan-monban_vpn.conf "$D$SWAN/conf.d/monban_vpn.conf"
 install -Dpm644 charon-monban_vpn.conf "$D$SWAND/monban_vpn.conf"
-for f in ip-up ip-down core kernel-settings; do install -Dpm755 $f "$D/usr/libexec/monban_vpn/$f"; done
+for f in ip-up ip-down core ops kernel-settings; do install -Dpm755 $f "$D/usr/libexec/monban_vpn/$f"; done
 for f in monban_vpn_ctl monban_vpn_setup; do install -Dpm755 $f "$D/usr/sbin/$f"; done
 for f in gunicorn-admin.py gunicorn-portal.py; do install -Dpm644 $f "$S/$f"; done
 install -Dpm644 monban_vpn.sysusers "$D/usr/lib/sysusers.d/monban_vpn.conf"
@@ -36,3 +36,4 @@ for u in core l2tp portal admin proxy; do
         > "$D/usr/lib/systemd/system/monban_vpn_$u.service"
     chmod 644 "$D/usr/lib/systemd/system/monban_vpn_$u.service"
 done
+install -pm644 monban_vpn_ops.socket monban_vpn_ops@.service "$D/usr/lib/systemd/system/"

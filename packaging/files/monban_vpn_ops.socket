@@ -1,0 +1,9 @@
+[Unit]
+Description=MonbanVPN fixed operations for core
+
+[Socket]
+ListenStream=/run/monban_vpn_ops.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=32
+RemoveOnStop=yes

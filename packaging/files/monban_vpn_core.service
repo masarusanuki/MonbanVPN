@@ -1,7 +1,8 @@
 [Unit]
 Description=MonbanVPN core (VPN authentication, sessions, firewall)
-After=network-online.target firewalld.service ufw.service nftables.service
+After=monban_vpn_ops.socket network-online.target firewalld.service ufw.service nftables.service
 Wants=network-online.target
+Requires=monban_vpn_ops.socket
 
 [Service]
 Type=notify
@@ -21,11 +22,18 @@ LogsDirectoryMode=0700
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_KILL CAP_CHOWN CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
+# systemd、D-Bus、strongSwan の口を見せない。奪われたときに、囲いの外で命令を実行させないため。
+# 要る操作だけを monban_vpn_ops に頼む
+TemporaryFileSystem=/run:mode=0755
+BindPaths=/run/monban_vpn
+BindReadOnlyPaths=/run/systemd/notify /run/monban_vpn_ops.sock -/run/systemd/resolve -/run/resolvconf -/run/NetworkManager/resolv.conf
 ReadWritePaths=@SWANCTL@/conf.d /etc/monban_vpn/proxy
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 ProtectClock=yes

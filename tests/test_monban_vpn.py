@@ -24,7 +24,7 @@ import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from monban_vpn import access, admin, audit, backup, captive_dns, cli, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, ppp_hook, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
+from monban_vpn import access, admin, audit, backup, captive_dns, cli, clients, config, core, crypto, db, dhcp, engine, firewall, network, ops, origin, portal, ppp_hook, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
 from monban_vpn.errors import UserError  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -589,7 +589,7 @@ class Migration(Base):
             self.e.create_user("boss", "", "old", "o@example.jp", password="short1")
         self.e.create_user("boss", "", "old", "o@example.jp", password="short1", mfa=False, legacy=True)
         self.assertTrue(self.login("old", "short1"))
-        with unittest.mock.patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0)):
+        with unittest.mock.patch("monban_vpn.ops.request"):
             with self.assertRaises(UserError):
                 self.e.rotate_psk("boss", "", ADMIN_PW, "rtx-psk")
             self.e.rotate_psk("boss", "", ADMIN_PW, "rtx-psk", legacy=True)
@@ -910,7 +910,7 @@ class Console(Base):
         self.assertIn("admin.disconnect", self.good("log", "-n", "5"))
 
     def test_psk(self):
-        with unittest.mock.patch("subprocess.run"):
+        with unittest.mock.patch("monban_vpn.ops.request"):
             psk = self.good("psk-set", "--generate").splitlines()[-1]
         self.assertEqual(self.good("psk-show").strip(), psk)
 
@@ -922,6 +922,72 @@ class Console(Base):
         for bad in ({"operation": "session_up", "params": {}}, {"operation": "list_users", "params": {"actor": "x"}}):
             with self.assertRaisesRegex(UserError, "不正"):
                 core.root_api(self.e)["manage"](**bad)
+
+
+class Ops(unittest.TestCase):
+    """core に代わって systemd と strongSwan に頼む、決まった操作だけの入口。"""
+    FILES = os.path.join(os.path.dirname(__file__), "..", "packaging", "files")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        for name in ("systemctl", "swanctl"):
+            with open(f"{self.dir}/{name}", "w") as f:
+                f.write(f'#!/bin/sh\necho "{name} $*" >> "{self.dir}/log"\n[ "$2" = --raw ] && echo "list-sa event"\n[ ! -e "{self.dir}/broken" ]\n')
+            os.chmod(f"{self.dir}/{name}", 0o755)
+        server = socket.create_server(self.dir + "/s", family=socket.AF_UNIX)
+        self.addCleanup(server.close)
+
+        def serve():
+            while True:
+                try:
+                    conn = server.accept()[0]
+                except OSError:
+                    return
+                with conn:
+                    subprocess.run(["/bin/sh", self.FILES + "/ops"], stdin=conn, stdout=conn, stderr=subprocess.DEVNULL,
+                                   env={"PATH": self.dir + ":" + os.environ["PATH"]})
+        threading.Thread(target=serve, daemon=True).start()
+
+    def log(self):
+        try:
+            with open(self.dir + "/log") as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def test_every_operation(self):
+        for name in ops.NAMES:
+            out = ops.request(name, self.dir + "/s")
+            self.assertEqual(out.strip(), "list-sa event" if name == "sas" else "")
+        self.assertEqual(self.log(), [
+            "systemctl --no-block restart monban_vpn_l2tp.service",
+            *[f"systemctl --no-block {a} monban_vpn_proxy.service" for a in ("start", "stop", "restart")],
+            "swanctl --load-creds --clear --noprompt", "swanctl --list-sas --raw"])
+
+    def test_failure_is_reported(self):
+        open(self.dir + "/broken", "w").close()
+        with self.assertRaises(OSError):
+            ops.request("psk-load", self.dir + "/s")
+        with self.assertRaises(OSError):
+            ops.request("psk-load", self.dir + "/none")
+
+    def test_anything_else_is_refused(self):
+        for evil in ("proxy-start sshd", "proxy-$(id)", "proxy-mask", "l2tp-restart;id", "-H x", "", "sas\0x"):
+            with self.subTest(evil), socket.socket(socket.AF_UNIX) as s:
+                s.connect(self.dir + "/s")
+                s.sendall(evil.encode() + b"\n")
+                s.shutdown(socket.SHUT_WR)
+                self.assertTrue(s.makefile("rb").read().endswith((b"failed\n",) if "\0" not in evil else (b"failed\n", b"ok\n")))
+        self.assertLessEqual(set(self.log()), {"swanctl --list-sas --raw"})
+
+    def test_core_runs_nothing_privileged_itself(self):
+        folder = os.path.dirname(core.__file__)
+        for name in os.listdir(folder):
+            if name.endswith(".py") and name not in ("backup.py", "cli.py"):        # この 2 つは root のコマンドで動く
+                with open(os.path.join(folder, name)) as f:
+                    self.assertNotRegex(f.read(), r'"(systemctl|swanctl|systemd-run|sh|bash)"', name)
 
 
 class Version(unittest.TestCase):

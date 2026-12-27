@@ -49,7 +49,7 @@ sed -i 's/127\.0\.0\.1:1812$/127.0.0.1:572/; s/127\.0\.0\.1:1813$/127.0.0.1:573/
 [ $1 -gt 1 ] || [ -n "$RENAMED" ] || echo "続けて monban_vpn_setup --admin 名前 --email アドレス を実行してください"
 
 %preun
-%systemd_preun monban_vpn_proxy.service monban_vpn_l2tp.service monban_vpn_admin.service monban_vpn_portal.service monban_vpn_core.service
+%systemd_preun monban_vpn_proxy.service monban_vpn_l2tp.service monban_vpn_admin.service monban_vpn_portal.service monban_vpn_core.service monban_vpn_ops.socket
 
 %postun
 %systemd_postun_with_restart monban_vpn_core.service monban_vpn_portal.service monban_vpn_admin.service monban_vpn_proxy.service
@@ -83,6 +83,7 @@ fi
 %{_datadir}/monban_vpn
 %{_sysusersdir}/monban_vpn.conf
 %{_unitdir}/monban_vpn_*.service
+%{_unitdir}/monban_vpn_ops.socket
 
 %changelog
 * Sun Dec 27 2026 MonbanVPN developers <noreply@github.com> - 0.7.0-1
