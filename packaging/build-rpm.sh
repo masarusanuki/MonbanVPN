@@ -6,12 +6,12 @@ if ! command -v rpmbuild >/dev/null; then
     exec podman run --rm -v "$PWD:/src:Z" docker.io/rockylinux/rockylinux:10 \
         bash -c 'dnf -q -y install rpm-build systemd-rpm-macros >/dev/null && /src/packaging/build-rpm.sh'
 fi
-V=$(sed -n 's/^Version: *//p' packaging/vpngate_secure.spec)
+V=$(sed -n 's/^Version: *//p' packaging/secure_gate.spec)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/SOURCES" dist
-tar czf "$T/SOURCES/vpngate_secure-$V.tar.gz" --exclude=__pycache__ --transform "s,^,vpngate_secure-$V/," vpngate_secure packaging LICENSE README.md README_ja.md README_en.md CHANGELOG.md docs
+tar czf "$T/SOURCES/secure_gate-$V.tar.gz" --exclude=__pycache__ --transform "s,^,secure_gate-$V/," secure_gate packaging LICENSE README.md README_ja.md README_en.md CHANGELOG.md docs
 sed -e '/^@RENAME_PRE@$/{r packaging/files/rename-pre.sh' -e 'd}' -e '/^@RENAME_POST@$/{r packaging/files/rename-post.sh' -e 'd}' \
-    packaging/vpngate_secure.spec > "$T/vpngate_secure.spec"
-rpmbuild --quiet -bb --define "_topdir $T" "$T/vpngate_secure.spec"
+    packaging/secure_gate.spec > "$T/secure_gate.spec"
+rpmbuild --quiet -bb --define "_topdir $T" "$T/secure_gate.spec"
 find "$T/RPMS" -name '*.rpm' -exec cp {} dist/ \;
 ls -l dist/*.rpm

@@ -13,31 +13,31 @@ ok("ユーザー作成", "HTTP=200" in r, r[-300:])
 
 # --- L2TP サービスの囲い: 中の root から、外の root に命令できない ---
 ip = up("c3", "aud"); ok("囲いの中の pppd で接続", ip.startswith("10.99."), ip)
-IN = "nsenter -m -t $(systemctl show -P MainPID vpngate_secure_l2tp) "
-ok("systemd と D-Bus の口が見えない", sh(IN + "ls /run/systemd /run") == sh("printf '/run:\\nsystemd\\nvpngate_secure\\n\\n/run/systemd:\\njournal'")
+IN = "nsenter -m -t $(systemctl show -P MainPID secure_gate_l2tp) "
+ok("systemd と D-Bus の口が見えない", sh(IN + "ls /run/systemd /run") == sh("printf '/run:\\nsystemd\\nsecure_gate\\n\\n/run/systemd:\\njournal'")
    or "private" not in sh(IN + "ls /run/systemd /run"), sh(IN + "ls /run/systemd /run"))
 r = sh(IN + "systemd-run --wait touch /run/escaped"); ok("systemd に頼んで外で実行できない", "ailed to connect" in r and not sh("ls /run/escaped 2>/dev/null"), r)
-ok("管理者を作れる口は見えない", "l2tp" in sh(IN + "ls /run/vpngate_secure") and "root.sock" not in sh(IN + "ls /run/vpngate_secure"), sh(IN + "ls /run/vpngate_secure"))
+ok("管理者を作れる口は見えない", "l2tp" in sh(IN + "ls /run/secure_gate") and "root.sock" not in sh(IN + "ls /run/secure_gate"), sh(IN + "ls /run/secure_gate"))
 ok("カーネルの設定を書き換えられない", "ead-only" in sh(IN + "sh -c 'echo x > /proc/sys/kernel/core_pattern'"))
-r = sh("systemctl show -P DevicePolicy vpngate_secure_l2tp"); ok("ディスクなどのデバイスを開けない", r == "closed", r)
-sh("systemctl restart vpngate_secure_core"); time.sleep(4); login()
+r = sh("systemctl show -P DevicePolicy secure_gate_l2tp"); ok("ディスクなどのデバイスを開けない", r == "closed", r)
+sh("systemctl restart secure_gate_core"); time.sleep(4); login()
 down("c3"); time.sleep(2); ok("core の再起動後も切断が伝わる", "aud" not in ui("/").split("<tbody")[-1] or "接続中の利用者はいません" in ui("/"), ui("/")[-600:])
 ip = up("c3", "aud"); ok("core の再起動後も接続できる", ip.startswith("10.99."), ip); down("c3")
 
-sh("systemctl stop vpngate_secure_l2tp")
+sh("systemctl stop secure_gate_l2tp")
 r = sh("""runuser -u nobody -- python3 -c '
 import socket
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("0.0.0.0", 1701))
 try: s.sendto(b"\\xc8\\x02" + bytes(10), ("127.0.0.1", 9)); print("sent")
 except PermissionError: print("refused")'"""); ok("一般ユーザーは L2TP のサーバーになりすませない", r == "refused", r)
-sh("systemctl start vpngate_secure_l2tp"); time.sleep(3)
+sh("systemctl start secure_gate_l2tp"); time.sleep(3)
 
 # --- VPN 以外の転送 ---
 sh("ip -n c3 route replace 192.168.50.0/24 via 203.0.113.1; ip -n lan route replace 203.0.113.0/24 via 192.168.50.1")
 ok("WAN 側の隣の機器から LAN へ抜けられない", "LAN-OK" not in curl("c3", "http://192.168.50.10/"))
 sh("systemd-run -q --unit wanweb -p NetworkNamespacePath=/run/netns/c3 python3 -m http.server 8000 -d /var/empty 2>/dev/null; mkdir -p /var/empty; sleep 1")
-if sh("nft list chain inet vpngate_secure forward | grep -c 'ct status dnat accept'") != "1":
-    ok("公開ポートの例外がある", False, sh("nft list chain inet vpngate_secure forward"))
+if sh("nft list chain inet secure_gate forward | grep -c 'ct status dnat accept'") != "1":
+    ok("公開ポートの例外がある", False, sh("nft list chain inet secure_gate forward"))
 sh("nft 'table ip pub { chain d { type nat hook prerouting priority -100; iifname \"wan0\" tcp dport 8088 dnat to 192.168.50.10:80; }; }'")
 sh("ufw route allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else "true")
 r = curl("c3", "http://203.0.113.1:8088/"); ok("宛先を変換した公開ポートは通る", "LAN-OK" in r, r)
@@ -47,8 +47,8 @@ sh("ufw route delete allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEB
 # --- プロキシ専用のユーザー ---
 P = {"proxy_notice": "この VPN の Web 通信は管理者が記録します。", "proxy_retention_days": "90", "password": ADMIN}
 post("/web/settings", P | {"proxy_mode": "inspect"}); time.sleep(6)
-r = sh("ps -o user:32= -C squid | sort -u"); ok("プロキシは専用のユーザーで動く", r == "vpngate_secure_proxy", r)
-r = sh(f"runuser -u {'proxy' if DEBIAN else 'squid'} -- cat /etc/vpngate_secure/proxy/ca.pem"); ok("標準の squid のユーザーは復号用の鍵を読めない", "PRIVATE" not in r and r, r[:80])
+r = sh("ps -o user:32= -C squid | sort -u"); ok("プロキシは専用のユーザーで動く", r == "secure_gate_proxy", r)
+r = sh(f"runuser -u {'proxy' if DEBIAN else 'squid'} -- cat /etc/secure_gate/proxy/ca.pem"); ok("標準の squid のユーザーは復号用の鍵を読めない", "PRIVATE" not in r and r, r[:80])
 ip = up("c3", "aud"); curl("c3", "http://10.99.0.1/verify", "-H 'Origin: http://10.99.0.1' -o /dev/null -d consent=on")
 r = [curl("c3", "https://web.example/", "-kv") for _ in range(3) if not time.sleep(1)][-1]
 ok("HTTPS の復号が動く", "LAN-OK" in r and "VPN Web Inspection CA" in r, r[-300:]); down("c3")

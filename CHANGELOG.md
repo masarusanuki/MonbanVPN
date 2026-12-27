@@ -6,10 +6,34 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
-## 未公開 / Unreleased
+## [0.5.0] - 2026-12-27
 
+### 変更 / Changed
+
+- 名前を `vpngate_secure` から `secure_gate` に変えました。リポジトリ、パッケージ、コマンド、サービス、設定の場所が全て変わります。更新すると、設定、利用者、ログは自動で移ります。**更新中は接続中の利用者が切れます。**  
+  The project is now called `secure_gate` instead of `vpngate_secure`. The repository, packages, commands, services and paths all change. Settings, users and logs move automatically when you update. **Connected users are disconnected during the update.**
+- 前のパッケージは、新しいパッケージを入れると自動で入れ替わります。0.1.0 からも、同じ手順で更新できるようになりました。  
+  Installing the new package replaces the old one automatically. This now works from 0.1.0 as well.
+- 自作のスクリプトや監視、ダウンロードの自動化で古い名前を使っている場合は、書き換えてください。手引きのとおりに作った定期バックアップは、自動で `/etc/cron.d/secure_gate_backup` に替えます。  
+  Update your own scripts, monitoring and automated downloads if they use the old names. The scheduled backup described in the guide is changed to `/etc/cron.d/secure_gate_backup` automatically.
+- strongSwan などの設定ファイルを手で変えていた場合、変更は引き継がれません。元のファイルを `/etc/secure_gate/old/` に残すので、必要な分を書き写してください。  
+  Manual changes to the strongSwan and similar files are not carried over. The previous files are kept in `/etc/secure_gate/old/` for reference.
+- 前の名前で作ったバックアップも、そのまま復元できます。  
+  Backups made under the previous names can still be restored.
+- RHEL 系で更新すると、`remove failed` や `Unit ... not found` のような警告が出ます。古い名前のファイルがすでに移っているためで、問題はありません。  
+  On RHEL-family systems the update prints warnings such as `remove failed` and `Unit ... not found`. They only mean the old files have already moved, and are harmless.
 - ライセンスを MIT に決めました。著作権表示を残せば、自由に使い、改変し、配布できます。  
   The license is now MIT: use, modify and redistribute it freely, as long as the copyright notice is kept.
+
+| 種類 / Kind | 0.3.1 まで / Up to 0.3.1 | 0.4.0 | 0.5.0 から / From 0.5.0 |
+|---|---|---|---|
+| RPM / deb | `vpngate_secure` / `vpngate-secure` | `vpngate_secure` / `vpngate-secure` | `secure_gate` / `secure-gate` |
+| コマンド / Commands | `vpngate-ctl`、`vpngate-setup` | `vpngate_secure_ctl`、`vpngate_secure_setup` | `secure_gate_ctl`、`secure_gate_setup` |
+| サービスと専用ユーザー / Services and system users | `vpngate-○○` | `vpngate_secure_○○` | `secure_gate_○○` |
+| 設定、データ、ログ / Settings, data, logs | `/etc/vpngate` など / and so on | `/etc/vpngate_secure` など / and so on | `/etc/secure_gate`、`/var/lib/secure_gate`、`/var/log/secure_gate` |
+
+これより下の説明に出てくる名前は、当時のものです。
+The entries below use the names of their time.
 
 ## [0.4.0] - 2026-12-27
 
@@ -244,21 +268,8 @@ Problems found in a review before this release are fixed. If you run 0.1.0, plea
 
 ### 0.1.0 からの更新 / Upgrading from 0.1.0
 
-設定、利用者、ログは残ります。作業中は VPN が切れます。
-Settings, users and logs are kept. The VPN is down during the upgrade.
-
-```bash
-sudo tar czpf /root/vpn-backup.tar.gz /etc/vpngate /var/lib/vpngate /etc/strongswan/swanctl/conf.d
-sudo dnf remove --noautoremove vpngate
-sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
-[ ! -e /etc/vpngate_secure/config.toml.rpmsave ] || sudo mv /etc/vpngate_secure/config.toml.rpmsave /etc/vpngate_secure/config.toml
-sudo vpngate_secure_setup --admin 管理者名 --email 管理者のメールアドレス
-# 鍵と全利用者の情報が入っているので、動作を確かめたら消す / Contains keys: delete it once everything works
-sudo rm /root/vpn-backup.tar.gz
-```
-
-最初の設定で `--wan` を指定していた場合は、最後のコマンドにも同じ指定を付けてください。省略すると、インターネット側のインターフェースは自動検出に戻ります。最後のコマンドで、管理者のパスワードを設定し直します。共通フレーズと鍵は、今のものがそのまま使われます。既存のユーザーの端末数の上限は変わらないので、必要なら「ユーザー」画面で増やしてください。
-If you passed `--wan` during the first setup, pass it again in the last command; otherwise the Internet-side interface goes back to automatic detection. The last command asks for the administrator's password again. The shared phrase and keys are kept. Existing users keep their current device limit; raise it on the user page if needed.
+0.5.0 からは、特別な手順は要りません。最新のパッケージを入れるだけで、設定、利用者、ログが移ります。既存のユーザーの端末数の上限は 1 台のままなので、必要なら「ユーザー」画面で増やしてください。
+From 0.5.0 on, no special steps are needed: install the latest package and settings, users and logs are carried over. Existing users keep their limit of one device; raise it on the user page if needed.
 
 ## [0.1.0] - 2026-12-26
 
@@ -278,8 +289,8 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
-[0.4.0]: https://github.com/masarusanuki/vpngate_secure/compare/v0.3.1...v0.4.0
-[0.3.1]: https://github.com/masarusanuki/vpngate_secure/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/masarusanuki/vpngate_secure/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/masarusanuki/vpngate_secure/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/masarusanuki/vpngate_secure/releases/tag/v0.1.0
+[0.4.0]: https://github.com/masarusanuki/secure_gate/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/masarusanuki/secure_gate/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/masarusanuki/secure_gate/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/masarusanuki/secure_gate/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/masarusanuki/secure_gate/releases/tag/v0.1.0

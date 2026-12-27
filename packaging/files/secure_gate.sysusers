@@ -1,0 +1,3 @@
+u secure_gate_portal - "secure_gate sign-in page" - -
+u secure_gate_admin - "secure_gate admin console" - -
+u secure_gate_proxy - "secure_gate web proxy" - -

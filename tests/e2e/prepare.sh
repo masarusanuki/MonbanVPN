@@ -1,5 +1,5 @@
 #!/bin/bash
-# パッケージの導入 → vpngate_secure_setup。引数: RPM か deb のパス
+# パッケージの導入 → secure_gate_setup。引数: RPM か deb のパス
 set -e; cd /root/e2e
 bash net.sh
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 -subj /CN=192.168.50.10 -addext subjectAltName=IP:192.168.50.10,DNS:web.example,DNS:bank.go.jp,DNS:bad.example -keyout smtp.key -out smtp.crt 2>/dev/null
@@ -15,6 +15,6 @@ fi
 systemd-run -q --unit lanhost -p NetworkNamespacePath=/run/netns/lan python3 /root/e2e/lanhost.py /root/e2e/smtp.crt /root/e2e/smtp.key
 systemctl is-active -q $FW
 case $1 in *.deb) dpkg -i "$1";; *) rpm -U "$1";; esac
-echo 'Admin-Battery-77' | vpngate_secure_setup --admin boss --email boss@example.jp --wan wan0 --admin-networks 192.168.50.0/24
+echo 'Admin-Battery-77' | secure_gate_setup --admin boss --email boss@example.jp --wan wan0 --admin-networks 192.168.50.0/24
 systemctl --failed --no-legend
-systemctl is-active strongswan vpngate_secure_core vpngate_secure_l2tp vpngate_secure_portal vpngate_secure_admin $FW | xargs
+systemctl is-active strongswan secure_gate_core secure_gate_l2tp secure_gate_portal secure_gate_admin $FW | xargs

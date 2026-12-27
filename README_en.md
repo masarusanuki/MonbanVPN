@@ -1,4 +1,4 @@
-# vpngate_secure
+# secure_gate
 
 [日本語](README_ja.md)
 
@@ -19,20 +19,20 @@ Multi-factor authentication is hard to do with an RTX alone, so **an ordinary Li
 - [How to connect](docs/connect.md) (Japanese, for users)
 - [Changelog](CHANGELOG.md) (Japanese and English)
 
-This project is not related to the University of Tsukuba's "VPN Gate". The package is called `vpngate_secure` to avoid confusion; services and commands start with `vpngate_secure_`.
+Formerly `vpngate_secure`. This project is not related to the University of Tsukuba's "VPN Gate". Services and commands start with `secure_gate_`.
 
 ## Installation
 
-Download the [latest RPM](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm), or the [latest deb](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb) for Ubuntu.
+Download the [latest RPM](https://github.com/masarusanuki/secure_gate/releases/latest/download/secure_gate-latest.el10.noarch.rpm), or the [latest deb](https://github.com/masarusanuki/secure_gate/releases/latest/download/secure-gate-latest_all.deb) for Ubuntu.
 
 Rocky Linux and AlmaLinux:
 
 ```bash
 sudo dnf upgrade && sudo reboot                 # keep the kernel and its L2TP modules in step
 sudo dnf install epel-release                   # provides strongSwan, xl2tpd and others
-curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm
-sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
-sudo vpngate_secure_setup --admin ADMIN_NAME --email ADMIN_EMAIL
+curl -fLO https://github.com/masarusanuki/secure_gate/releases/latest/download/secure_gate-latest.el10.noarch.rpm
+sudo dnf install ./secure_gate-latest.el10.noarch.rpm
+sudo secure_gate_setup --admin ADMIN_NAME --email ADMIN_EMAIL
 ```
 
 On RHEL itself, `epel-release` is not in the standard repositories; follow the [EPEL instructions](https://docs.fedoraproject.org/en-US/epel/getting-started/).
@@ -41,19 +41,19 @@ Ubuntu:
 
 ```bash
 sudo apt update && sudo apt upgrade && sudo reboot
-curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb
-sudo apt install ./vpngate-secure-latest_all.deb
-sudo vpngate_secure_setup --admin ADMIN_NAME --email ADMIN_EMAIL
+curl -fLO https://github.com/masarusanuki/secure_gate/releases/latest/download/secure-gate-latest_all.deb
+sudo apt install ./secure-gate-latest_all.deb
+sudo secure_gate_setup --admin ADMIN_NAME --email ADMIN_EMAIL
 ```
 
 1. Open the URL that the command prints (`https://server:8443/`). The browser warns you at first because the server created its own certificate.
-2. Until mail is configured, sign in with the code from `sudo vpngate_secure_ctl admin-code ADMIN_NAME`.
+2. Until mail is configured, sign in with the code from `sudo secure_gate_ctl admin-code ADMIN_NAME`.
 3. On 「アドレス」 (Addresses), set the server address and the DNS servers. On 「メール」 (Mail), set the outgoing mail server. Then add users on 「ユーザー」 (Users).
 4. On 「端末の設定」 (Device setup), download the Windows script and the macOS profile for your users. The shared phrase is shown on 「設定」 (Settings).
 
 If the server is behind a router, forward **UDP 500 and UDP 4500** to it. Do not forward UDP 1701. Enter the router's global IP on 「アドレス」 so that Windows can connect without extra settings.
 
-The kernel's L2TP modules are required. On EL10, `kernel-modules-extra` must match the running kernel. On Ubuntu, use the standard kernel (`linux-image-generic`); the small cloud kernels may lack the modules. `vpngate_secure_setup` checks this.
+The kernel's L2TP modules are required. On EL10, `kernel-modules-extra` must match the running kernel. On Ubuntu, use the standard kernel (`linux-image-generic`); the small cloud kernels may lack the modules. `secure_gate_setup` checks this.
 
 ## Connecting from a device
 
@@ -99,7 +99,7 @@ Two kinds of origin can be limited on 「アクセス制限」.
 - **VPN connections**: lists of allowed and denied addresses. Denials take priority and apply before the shared phrase is checked.
 - **The console**: a list of allowed addresses. If it is empty, `admin_networks` in `config.toml` applies.
 
-The console refuses a restriction that would shut out the address you are using. If your address changes and you can no longer open the console, run `sudo vpngate_secure_ctl access-reset` on the server. This clears both restrictions.
+The console refuses a restriction that would shut out the address you are using. If your address changes and you can no longer open the console, run `sudo secure_gate_ctl access-reset` on the server. This clears both restrictions.
 
 ### Addresses from DHCP
 
@@ -126,7 +126,7 @@ Neither mode records contents, form input, passwords, cookies or the part of a U
 - L2TP that did not come through IPsec is blocked, as are spoofed source addresses and traffic between users.
 - Five wrong passwords from one address lock that user out from there for 15 minutes. Wrong codes count too.
 - A code is valid for 5 minutes, works once, and only for the connection it was issued for.
-- VPN passwords are stored as NT hashes encrypted with AES-256-GCM. The key is `/etc/vpngate_secure/master.key`.
+- VPN passwords are stored as NT hashes encrypted with AES-256-GCM. The key is `/etc/secure_gate/master.key`.
 - The console opens only from permitted networks and needs a password and an e-mail code. Changing users or settings asks for the password again.
 - The web pages and the proxy run as separate unprivileged users and can ask core only for specific operations.
 - Audit log entries are chained, so changes and deletions can be detected. Forward them to a syslog server as well, in case someone gains root.
@@ -137,36 +137,36 @@ The shared phrase cannot differ per user. With the built-in clients, the server 
 
 Because everyone shares the phrase, anyone who knows it could set up a fake server and then try to crack MS-CHAPv2 passwords offline. Use long passwords, and change the phrase when someone leaves. IKEv2 with certificates is stronger but cannot be used with a shared phrase.
 
-Core is effectively full root. SELinux and AppArmor can stay on, but they do not confine the vpngate_secure processes. Keep the server dedicated to the VPN, with no accounts for anyone but administrators.
+Core is effectively full root. SELinux and AppArmor can stay on, but they do not confine the secure_gate processes. Keep the server dedicated to the VPN, with no accounts for anyone but administrators.
 
 IPv6 does not go through the VPN. If a device has IPv6, that traffic leaves directly, outside the VPN.
 
 ## Operation
 
 ```bash
-sudo vpngate_secure_ctl admin-set NAME EMAIL        # add an administrator or reset a password
-sudo vpngate_secure_ctl admin-code NAME             # sign-in code when mail is down
-sudo vpngate_secure_ctl access-reset                # clear the IP address restrictions
-sudo journalctl -u 'vpngate_secure_*' -u strongswan # service logs
-sudo journalctl -k -g vpngate_secure_               # blocked traffic
+sudo secure_gate_ctl admin-set NAME EMAIL        # add an administrator or reset a password
+sudo secure_gate_ctl admin-code NAME             # sign-in code when mail is down
+sudo secure_gate_ctl access-reset                # clear the IP address restrictions
+sudo journalctl -u 'secure_gate_*' -u strongswan # service logs
+sudo journalctl -k -g secure_gate_               # blocked traffic
 ```
 
 ### Backup
 
-Settings, users, logs and keys can be saved to one file encrypted with a passphrase, either on 「設定」 or with these commands. This also works for moving to another server: install the package and run `vpngate_secure_setup` there first, then restore. You can move between EL10 and Ubuntu.
+Settings, users, logs and keys can be saved to one file encrypted with a passphrase, either on 「設定」 or with these commands. This also works for moving to another server: install the package and run `secure_gate_setup` there first, then restore. You can move between EL10 and Ubuntu.
 
 ```bash
-sudo vpngate_secure_ctl backup /root/vpngate_secure.backup
-sudo vpngate_secure_ctl restore /root/vpngate_secure.backup    # disconnects connected users
+sudo secure_gate_ctl backup /root/secure_gate.backup
+sudo secure_gate_ctl restore /root/secure_gate.backup    # disconnects connected users
 ```
 
 A backup cannot be restored without its passphrase. Traffic records and web records are not included.
 
 ### Update and removal
 
-Install the latest package with `sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm`, or `sudo apt install ./vpngate-secure-latest_all.deb` on Ubuntu. Settings, users and logs are kept. Read the [changelog](CHANGELOG.md) and make a backup first. **Version 0.1.0 needs a [different procedure](CHANGELOG.md#010-からの更新--upgrading-from-010).**
+Install the latest package with `sudo dnf install ./secure_gate-latest.el10.noarch.rpm`, or `sudo apt install ./secure-gate-latest_all.deb` on Ubuntu. Settings, users and logs are kept. Read the [changelog](CHANGELOG.md) and make a backup first.
 
-`sudo dnf remove vpngate_secure` or `sudo apt remove vpngate-secure` leaves settings, users, logs, keys and the opened firewall ports in place.
+`sudo dnf remove secure_gate` or `sudo apt remove secure-gate` leaves settings, users, logs, keys and the opened firewall ports in place.
 
 ## Development
 

@@ -11,28 +11,28 @@ case $OS in
 esac
 
 # Python のバージョンが違っても同じパッケージを使えるよう、共通の場所に置く
-S=$D/usr/share/vpngate_secure
+S=$D/usr/share/secure_gate
 install -d "$S/python"
-cp -r vpngate_secure "$S/python/"
+cp -r secure_gate "$S/python/"
 find "$S" -name __pycache__ -prune -exec rm -r {} +
 cd packaging/files
-install -d -m755 "$D/etc/vpngate_secure/tls"
-install -d -m700 "$D/etc/vpngate_secure/radius"
-install -d -m750 "$D/etc/vpngate_secure/proxy"
-install -pm644 config.toml "$D/etc/vpngate_secure/config.toml"
-install -pm600 radiusclient.conf "$D/etc/vpngate_secure/radius/radiusclient.conf"
-install -pm600 radius-dictionary "$D/etc/vpngate_secure/radius/dictionary"
-install -m600 /dev/null "$D/etc/vpngate_secure/radius/port-id-map"
-install -Dpm600 strongswan-vpngate_secure.conf "$D$SWAN/conf.d/vpngate_secure.conf"
-install -Dpm644 charon-vpngate_secure.conf "$D$SWAND/vpngate_secure.conf"
-for f in ip-up ip-down core; do install -Dpm755 $f "$D/usr/libexec/vpngate_secure/$f"; done
-for f in vpngate_secure_ctl vpngate_secure_setup; do install -Dpm755 $f "$D/usr/sbin/$f"; done
+install -d -m755 "$D/etc/secure_gate/tls"
+install -d -m700 "$D/etc/secure_gate/radius"
+install -d -m750 "$D/etc/secure_gate/proxy"
+install -pm644 config.toml "$D/etc/secure_gate/config.toml"
+install -pm600 radiusclient.conf "$D/etc/secure_gate/radius/radiusclient.conf"
+install -pm600 radius-dictionary "$D/etc/secure_gate/radius/dictionary"
+install -m600 /dev/null "$D/etc/secure_gate/radius/port-id-map"
+install -Dpm600 strongswan-secure_gate.conf "$D$SWAN/conf.d/secure_gate.conf"
+install -Dpm644 charon-secure_gate.conf "$D$SWAND/secure_gate.conf"
+for f in ip-up ip-down core kernel-settings; do install -Dpm755 $f "$D/usr/libexec/secure_gate/$f"; done
+for f in secure_gate_ctl secure_gate_setup; do install -Dpm755 $f "$D/usr/sbin/$f"; done
 for f in gunicorn-admin.py gunicorn-portal.py; do install -Dpm644 $f "$S/$f"; done
-install -Dpm644 vpngate_secure.sysusers "$D/usr/lib/sysusers.d/vpngate_secure.conf"
-install -Dpm644 vpngate_secure.logrotate "$D/etc/logrotate.d/vpngate_secure"
+install -Dpm644 secure_gate.sysusers "$D/usr/lib/sysusers.d/secure_gate.conf"
+install -Dpm644 secure_gate.logrotate "$D/etc/logrotate.d/secure_gate"
 install -d "$D/usr/lib/systemd/system"
 for u in core l2tp portal admin proxy; do
-    sed -e "s,@SWANCTL@,$SWAN,g; s,@SQUID_LIB@,$SQLIB,g" vpngate_secure_$u.service \
-        > "$D/usr/lib/systemd/system/vpngate_secure_$u.service"
-    chmod 644 "$D/usr/lib/systemd/system/vpngate_secure_$u.service"
+    sed -e "s,@SWANCTL@,$SWAN,g; s,@SQUID_LIB@,$SQLIB,g" secure_gate_$u.service \
+        > "$D/usr/lib/systemd/system/secure_gate_$u.service"
+    chmod 644 "$D/usr/lib/systemd/system/secure_gate_$u.service"
 done

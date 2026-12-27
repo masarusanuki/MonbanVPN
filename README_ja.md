@@ -1,4 +1,4 @@
-# vpngate_secure
+# secure_gate
 
 [English](README_en.md)
 
@@ -19,39 +19,39 @@ RTX の標準機能だけでは手間のかかる多要素認証を、**RTX の�
 - [VPN の接続方法](docs/connect.md) (利用者向け)
 - [変更履歴](CHANGELOG.md) (日本語・英語)
 
-筑波大学の「VPN Gate」とは関係ありません。まぎらわしいので、パッケージ名は `vpngate_secure` にしています。サービス名とコマンド名は `vpngate_secure_` で始まります。
+前の名前は `vpngate_secure` です。筑波大学の「VPN Gate」とは関係ありません。コマンドとサービスの名前は `secure_gate_` で始まります。
 
 ## インストール
 
-RPM は [最新版のダウンロード](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm) で配布しています。**先に入れておくソフトの一覧と、1 つずつの手順は [導入と設定の手引き](docs/install.md#3-インストール) にあります。** 要点だけを示すと、次のとおりです。
+RPM は [最新版のダウンロード](https://github.com/masarusanuki/secure_gate/releases/latest/download/secure_gate-latest.el10.noarch.rpm) で配布しています。**先に入れておくソフトの一覧と、1 つずつの手順は [導入と設定の手引き](docs/install.md#3-インストール) にあります。** 要点だけを示すと、次のとおりです。
 
 Rocky Linux / AlmaLinux:
 
 ```bash
 sudo dnf upgrade && sudo reboot                 # カーネルと L2TP の部品の版をそろえる
 sudo dnf install epel-release                   # strongSwan、xl2tpd などの配布元
-curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm
-sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
-sudo vpngate_secure_setup --admin 管理者名 --email 管理者のメールアドレス
+curl -fLO https://github.com/masarusanuki/secure_gate/releases/latest/download/secure_gate-latest.el10.noarch.rpm
+sudo dnf install ./secure_gate-latest.el10.noarch.rpm
+sudo secure_gate_setup --admin 管理者名 --email 管理者のメールアドレス
 ```
 
-Ubuntu ([最新版の deb](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb)):
+Ubuntu ([最新版の deb](https://github.com/masarusanuki/secure_gate/releases/latest/download/secure-gate-latest_all.deb)):
 
 ```bash
 sudo apt update && sudo apt upgrade && sudo reboot
-curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb
-sudo apt install ./vpngate-secure-latest_all.deb
-sudo vpngate_secure_setup --admin 管理者名 --email 管理者のメールアドレス
+curl -fLO https://github.com/masarusanuki/secure_gate/releases/latest/download/secure-gate-latest_all.deb
+sudo apt install ./secure-gate-latest_all.deb
+sudo secure_gate_setup --admin 管理者名 --email 管理者のメールアドレス
 ```
 
 1. 表示された URL (`https://サーバー:8443/`) を開きます。証明書はサーバーが作ったものなので、最初は警告が出ます。
-2. メール設定が済むまでは、`sudo vpngate_secure_ctl admin-code 管理者名` で出るコードを使ってログインします。
+2. メール設定が済むまでは、`sudo secure_gate_ctl admin-code 管理者名` で出るコードを使ってログインします。
 3. 「アドレス」でサーバーアドレスと DNS、「メール」で送信サーバーを設定し、「ユーザー」で利用者を追加します。
 4. 「端末の設定」から Windows 用スクリプトと macOS 用プロファイルを配布します。共通フレーズは「設定」で確認できます。
 
 ルーターの内側に置く場合は、**UDP 500 と UDP 4500** をこのサーバーへ転送します。UDP 1701 は転送しないでください。使用するプロトコルの一覧は [手引き](docs/install.md#使用するプロトコル) にあります。
 
-カーネルの L2TP の部品が必要です。RHEL 系では `kernel-modules-extra` を動作中のカーネルと同じ版で入れ、Ubuntu では標準のカーネル (`linux-image-generic`) を使います。`vpngate_secure_setup` が確認します。
+カーネルの L2TP の部品が必要です。RHEL 系では `kernel-modules-extra` を動作中のカーネルと同じ版で入れ、Ubuntu では標準のカーネル (`linux-image-generic`) を使います。`secure_gate_setup` が確認します。
 
 ## 接続の流れ
 
@@ -88,7 +88,7 @@ sudo vpngate_secure_setup --admin 管理者名 --email 管理者のメールア�
 - **VPN 接続**: 許可と拒否を指定します。拒否が優先で、共通フレーズの確認より前に遮断します。
 - **管理画面**: 許可を指定します。空欄なら `config.toml` の `admin_networks` に従います。
 
-自分の今の接続元を含まない管理画面の制限は保存できません。IP アドレスが変わって開けなくなったときは、サーバーで `sudo vpngate_secure_ctl access-reset` を実行すると、VPN と管理画面の接続元の制限を解除できます。
+自分の今の接続元を含まない管理画面の制限は保存できません。IP アドレスが変わって開けなくなったときは、サーバーで `sudo secure_gate_ctl access-reset` を実行すると、VPN と管理画面の接続元の制限を解除できます。
 
 VPN 接続の制限には、利用者側のグローバル IP を指定します。IPv6 アドレスは指定できません。
 
@@ -100,7 +100,7 @@ VPN 接続の制限には、利用者側のグローバル IP を指定します
 
 VPN を通って許可された通信を、宛先の IP アドレス、プロトコル、ポートごとに記録します。初期状態で有効です。通信の開始時だけ記録するので、速度には影響しません。保存期間は「設定」で決めます (初期値 90 日)。
 
-本文は記録しません。遮断した通信はここには入らず、サーバーの動作ログに残ります。`vpngate_secure_core` が止まっている数秒間に始まった通信は、記録されません。利用者には、認証ページで記録していることを表示します。
+本文は記録しません。遮断した通信はここには入らず、サーバーの動作ログに残ります。`secure_gate_core` が止まっている数秒間に始まった通信は、記録されません。利用者には、認証ページで記録していることを表示します。
 
 ### Web プロキシ
 
@@ -119,7 +119,7 @@ VPN を通って許可された通信を、宛先の IP アドレス、プロト
 - IPsec を通らない L2TP は遮断します。送信元 IP の詐称と、利用者どうしの通信も遮断します。
 - パスワードの失敗は、接続元ごとに 5 回で 15 分間ロックします。コードの失敗も同じ枠で数えます。
 - コードは 5 分間・1 回限りで、その接続でしか使えません。
-- VPN パスワードは NT ハッシュを AES-256-GCM で暗号化して保存します。鍵は `/etc/vpngate_secure/master.key` です。
+- VPN パスワードは NT ハッシュを AES-256-GCM で暗号化して保存します。鍵は `/etc/secure_gate/master.key` です。
 - 管理画面は許可したネットワークからだけ開け、パスワードとメールのコードが必要です。利用者や設定の変更では、パスワードをもう一度確かめます。
 - 特権を持つのは中核プロセスだけです。Web 画面は権限のない別ユーザーで動きます。
 - 監査ログは各行が前の行とつながっていて、書き換えや削除を検出できます。root を奪われた場合に備え、syslog 転送の併用を勧めます。
@@ -130,18 +130,18 @@ VPN を通って許可された通信を、宛先の IP アドレス、プロト
 
 共通フレーズは全員で共有するため、知っている人は偽サーバーを立てられます。その場合、MS-CHAPv2 のパスワードは総当たりで解読され得ます。長いパスワードを使い、退職者が出たら共通フレーズを変更してください。より強い方式は IKEv2 と証明書ですが、共通フレーズでの接続はできなくなります。
 
-core は実質的に完全な root で動きます。SELinux と AppArmor は有効のまま使えますが、vpngate_secure のプロセスを個別には制限しません。このサーバーは VPN 専用にし、管理者以外のアカウントを作らないことを勧めます。
+core は実質的に完全な root で動きます。SELinux と AppArmor は有効のまま使えますが、secure_gate のプロセスを個別には制限しません。このサーバーは VPN 専用にし、管理者以外のアカウントを作らないことを勧めます。
 
 IPv6 は VPN を通りません。端末側に IPv6 があると、その通信は VPN の外へ直接出ます。
 
 ## 運用
 
 ```bash
-sudo vpngate_secure_ctl admin-set 名前 アドレス     # 管理者の追加・パスワード再設定
-sudo vpngate_secure_ctl admin-code 名前             # メール不通時のログインコード
-sudo vpngate_secure_ctl access-reset                # 接続元の IP 制限を解除
-sudo journalctl -u 'vpngate_secure_*' -u strongswan # 動作ログ
-sudo journalctl -k -g vpngate_secure_               # 遮断した通信
+sudo secure_gate_ctl admin-set 名前 アドレス     # 管理者の追加・パスワード再設定
+sudo secure_gate_ctl admin-code 名前             # メール不通時のログインコード
+sudo secure_gate_ctl access-reset                # 接続元の IP 制限を解除
+sudo journalctl -u 'secure_gate_*' -u strongswan # 動作ログ
+sudo journalctl -k -g secure_gate_               # 遮断した通信
 ```
 
 ### バックアップ
@@ -149,8 +149,8 @@ sudo journalctl -k -g vpngate_secure_               # 遮断した通信
 設定、利用者、ログ、鍵を、パスフレーズで暗号化した 1 つのファイルに保存できます。管理画面の「設定」か、次のコマンドで作ります。別のサーバーへの引っ越しにも使えます。
 
 ```bash
-sudo vpngate_secure_ctl backup /root/vpngate_secure.backup     # 保存
-sudo vpngate_secure_ctl restore /root/vpngate_secure.backup    # 復元 (接続中の利用者は切断されます)
+sudo secure_gate_ctl backup /root/secure_gate.backup     # 保存
+sudo secure_gate_ctl restore /root/secure_gate.backup    # 復元 (接続中の利用者は切断されます)
 ```
 
 パスフレーズを忘れると復元できません。通信記録と Web 記録は含みません。詳しくは[手引き](docs/install.md#バックアップ)にあります。
@@ -160,9 +160,9 @@ sudo vpngate_secure_ctl restore /root/vpngate_secure.backup    # 復元 (接続�
 版の番号は `主.副.修正` (セマンティックバージョニング) です。1.0.0 より前は、互換性のない変更か機能の追加で「副」を、不具合の修正だけなら「修正」を上げます。公開した版のパッケージは差し替えません。直すときは、必ず新しい番号で出します。
 
 1. 変更と一緒に、`CHANGELOG.md` へ書きます。1 つの項目の中に、日本語、英語の順で続けます。
-2. `packaging/vpngate_secure.spec` の `Version` と `%changelog`、`vpngate_secure/__init__.py` の `__version__` を新しい番号にします。食い違うと単体テストが失敗します。
+2. `packaging/secure_gate.spec` の `Version` と `%changelog`、`secure_gate/__init__.py` の `__version__` を新しい番号にします。食い違うと単体テストが失敗します。
 3. 単体テストと結合テストを通し、`main` に反映します。
-4. `v0.2.0` のようなタグを付け、GitHub Releases に RPM、deb と変更履歴を載せます。同じものを `vpngate_secure-latest.el10.noarch.rpm` と `vpngate-secure-latest_all.deb` という名前でも載せます (最新版への固定リンクのため)。
+4. `v0.2.0` のようなタグを付け、GitHub Releases に RPM、deb と変更履歴を載せます。同じものを `secure_gate-latest.el10.noarch.rpm` と `secure-gate-latest_all.deb` という名前でも載せます (最新版への固定リンクのため)。
 
 ## 開発
 

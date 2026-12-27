@@ -6,6 +6,29 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.5.0 (2026-12-27)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 34 | ライセンスは帰属の表示だけを条件にし、改変は自由にする | License it so that only attribution is required and modification is free |
+| 35 | 名前を secure_gate に変える | Rename the project to secure_gate |
+
+### 主な判断 / Key decisions
+
+**名前の重なりを調べた / Checking for clashes**
+- GitHub、PyPI、Debian のパッケージ、Web 検索で探し、同じ名前の VPN 製品やパッケージは見つからなかった。小さな認証用の OSS に「SecureGate」という名前のものはある。商標は調べていない。  
+  GitHub, PyPI, Debian packages and a web search turned up no VPN product or package with this name. A few small authentication projects are called "SecureGate". Trademarks were not checked.
+
+**パッケージ名の変更も、更新だけで済ませる / The package name changes with an ordinary update**
+- 前のパッケージは、新しいものを入れると OS が削除する。その削除の処理は、サービスを無効にし、IP 転送の設定とファイアウォールの許可を消す。引っ越しの最後に、どれも元の状態へ戻す。  
+  The OS removes the old package when the new one is installed, and its removal scripts disable services and delete the IP forwarding settings and firewall permissions. The migration puts all of them back at the end.
+
+**MIT ライセンス / MIT license**
+- 著作権表示を残すことだけを条件とする、広く知られたライセンスだから。  
+  It is widely known and only requires keeping the copyright notice.
+@@VERIFY@@
 ## 0.4.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived

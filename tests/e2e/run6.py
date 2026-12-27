@@ -87,7 +87,7 @@ down("c1", "c3")
 # --- プロキシの管理用の照会 ---
 r = post("/web/settings", {"proxy_mode": "log", "proxy_notice": "記録します。", "proxy_retention_days": "90", "password": ADMIN}); time.sleep(4)
 up("c3", "victim"); curl("c3", "http://10.99.0.1/verify", "-H 'Origin: http://10.99.0.1' -o /dev/null -d consent=on")
-for host in ("vpngate_secure:577", "192.168.50.10"):
+for host in ("secure_gate:577", "192.168.50.10"):
     out = curl("c3", "http://192.168.50.10/squid-internal-mgr/active_requests", f"-H 'Host: {host}' -w '%{{http_code}}'")
     ok(f"他人の閲覧中の URL は見られない ({host})", "uri http" not in out and ("403" in out or "LAN-OK" in out), out[-200:])
 ok("普通の閲覧はできる", any("LAN-OK" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
@@ -96,16 +96,16 @@ down("c3")
 
 # --- バックアップと復元 ---
 sh("rm -f /root/b6.backup /root/b6w.backup")
-r = sh("echo 'long backup phrase' | vpngate_secure_ctl backup /root/b6.backup"); ok("コマンドでバックアップ", "保存しました" in r and sh("stat -c %a /root/b6.backup") == "600", r)
+r = sh("echo 'long backup phrase' | secure_gate_ctl backup /root/b6.backup"); ok("コマンドでバックアップ", "保存しました" in r and sh("stat -c %a /root/b6.backup") == "600", r)
 csrf = re.search(r'name="csrf" value="([^"]+)"', ui("/settings"))[1]
 sh("ip netns exec lan curl -sk -b /tmp/jar -H 'Origin: https://192.168.50.1:8443' -o /root/b6w.backup --data-urlencode 'csrf=" + csrf + "' --data-urlencode "
    f"'password={ADMIN}' --data-urlencode 'passphrase=long backup phrase' --data-urlencode 'passphrase2=long backup phrase' https://192.168.50.1:8443/settings/backup")
 ok("画面からバックアップ", open("/root/b6w.backup", "rb").read(16).startswith(b"VPNGATE-BACKUP-1"))
 ok("中身は読めない", "victim" not in sh("strings /root/b6w.backup"))
 post("/users/victim/delete", {"confirm": "victim"}); ok("利用者を消す", "auth-failed" in up("c3", "victim"))
-r = sh("echo 'wrong backup phrase' | vpngate_secure_ctl restore /root/b6w.backup"); ok("パスフレーズが違えば復元しない", "復元しました" not in r and sh("systemctl is-active vpngate_secure_core") == "active", r)
-r = sh("echo 'long backup phrase' | vpngate_secure_ctl restore /root/b6w.backup", 120); ok("復元", "復元しました" in r, r); time.sleep(5)
-ok("サービスが動いている", sh("systemctl is-active strongswan vpngate_secure_core vpngate_secure_l2tp vpngate_secure_portal vpngate_secure_admin").split() == ["active"] * 5)
+r = sh("echo 'wrong backup phrase' | secure_gate_ctl restore /root/b6w.backup"); ok("パスフレーズが違えば復元しない", "復元しました" not in r and sh("systemctl is-active secure_gate_core") == "active", r)
+r = sh("echo 'long backup phrase' | secure_gate_ctl restore /root/b6w.backup", 120); ok("復元", "復元しました" in r, r); time.sleep(5)
+ok("サービスが動いている", sh("systemctl is-active strongswan secure_gate_core secure_gate_l2tp secure_gate_portal secure_gate_admin").split() == ["active"] * 5)
 got = up("c3", "victim"); ok("消した利用者が、元のパスワードで接続できる", got.startswith("10.99."), got); down("c3")
 login(); ok("復元後も管理画面に入れる", "victim" in ui("/users"))
 post("/logs/verify", {}); ok("ログの改ざん検査", "改ざんは見つかりませんでした" in ui("/logs"))

@@ -3,16 +3,16 @@ set -e
 if [ "$1" = remove ]; then
     [ ! -d /run/systemd/system ] || systemctl daemon-reload
     # 遮断ルールは、L2TP が確実に止まる削除のときだけ消す
-    nft delete table inet vpngate_secure 2>/dev/null || :
+    nft delete table inet secure_gate 2>/dev/null || :
     # 転送を許したまま、ppp+ を全て通す許可を残さない
-    rm -f /etc/sysctl.d/90-vpngate_secure.conf
+    rm -f /etc/sysctl.d/90-secure_gate.conf
     if command -v ufw >/dev/null; then
         ufw delete allow in on ppp+ >/dev/null 2>&1 || :
         ufw route delete allow in on ppp+ >/dev/null 2>&1 || :
     fi
 fi
 # 初期設定をしていなければ、残すものはない
-if [ "$1" = purge ] && [ ! -d /var/lib/vpngate_secure ]; then rm -rf /etc/vpngate_secure; fi
+if [ "$1" = purge ] && [ ! -d /var/lib/secure_gate ]; then rm -rf /etc/secure_gate; fi
 # 利用者、ログ、鍵は、purge でも消さない。監査ログを誤って失わないため
-[ "$1" != purge ] || [ ! -d /var/lib/vpngate_secure ] || \
-    echo "利用者、ログ、鍵は残しました: /etc/vpngate_secure /var/lib/vpngate_secure /var/log/vpngate_secure /etc/swanctl/conf.d/vpngate_secure_secrets.conf"
+[ "$1" != purge ] || [ ! -d /var/lib/secure_gate ] || \
+    echo "利用者、ログ、鍵は残しました: /etc/secure_gate /var/lib/secure_gate /var/log/secure_gate /etc/swanctl/conf.d/secure_gate_secrets.conf"

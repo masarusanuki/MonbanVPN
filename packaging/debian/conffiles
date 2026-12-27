@@ -1,6 +1,6 @@
-/etc/vpngate_secure/radius/radiusclient.conf
-/etc/vpngate_secure/radius/dictionary
-/etc/vpngate_secure/radius/port-id-map
-/etc/swanctl/conf.d/vpngate_secure.conf
-/etc/strongswan.d/vpngate_secure.conf
-/etc/logrotate.d/vpngate_secure
+/etc/secure_gate/radius/radiusclient.conf
+/etc/secure_gate/radius/dictionary
+/etc/secure_gate/radius/port-id-map
+/etc/swanctl/conf.d/secure_gate.conf
+/etc/strongswan.d/secure_gate.conf
+/etc/logrotate.d/secure_gate
