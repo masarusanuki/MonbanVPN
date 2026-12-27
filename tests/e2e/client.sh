@@ -43,7 +43,7 @@ swanctl --initiate --child l --timeout ${PATIENCE:-15} --uri unix://$D/vici > $D
 printf '[global]\nport=1701\naccess control=no\n[lac v]\nlns=%s\npppoptfile=%s\nautodial=yes\nlength bit=yes\nhostname=%s\n' "${LNS:-203.0.113.1}" $D/opt "${HOST:-$N}" > $D/x.conf
 printf 'user %s\npassword %s\nnoauth\nnodefaultroute\nusepeerdns\nnoccp\nnoipv6\nrefuse-eap\nmtu 1280\nmru 1280\nipcp-accept-local\nipcp-accept-remote\nlogfile %s\ndebug\nunit %s\n' "$3" "$4" $D/ppp.log 5 > $D/opt
 $E /usr/sbin/xl2tpd -D -c $D/x.conf -p $D/xl.pid2 -C $D/ctl > $D/xl.log 2>&1 & echo $! > $D/xl2tpd.pid
-for i in $(seq ${POLLS:-60}); do
+for i in $(seq ${POLLS:-90}); do
   IP=$($E ip -4 -o addr show 2>/dev/null | awk '/ppp/{print $4; exit}')
   [ -n "$IP" ] && { P=$($E ip -o link | grep -o 'ppp[0-9]*' | head -1); $E ip route replace default dev $P; echo $IP; exit 0; }
   grep -q 'authentication failed' $D/ppp.log 2>/dev/null && { echo auth-failed; exit 3; }

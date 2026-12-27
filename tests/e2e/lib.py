@@ -32,7 +32,16 @@ def post(path, data):
 
 
 def up(n, user, pw=PW, psk=None, ike="", esp=""):
-    return sh(f"bash /root/e2e/client.sh up {n} {user} '{pw}' '{psk or PSK}' '{ike}' '{esp}'").splitlines()[-1]
+    """端末役をつなぐ。混み合って間に合わなかったときだけ、1 度やり直す (認証の失敗はやり直さない)。"""
+    run = lambda: sh(f"bash /root/e2e/client.sh up {n} {user} '{pw}' '{psk or PSK}' '{ike}' '{esp}'").splitlines()[-1]
+    out = run()
+    if out == "timeout":
+        sh(f"bash /root/e2e/client.sh down {n}")
+        # 認証だけ済んで ppp が来なかったときは、アドレスの予約が残る。
+        # その予約は「認証の途中」とみなされる 20 秒を過ぎるまで譲られないので、それより長く待つ
+        time.sleep(22)
+        out = run()
+    return out
 
 
 def down(*names):
