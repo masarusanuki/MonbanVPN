@@ -15,6 +15,7 @@ The initial commits were split by component after the first version was complete
 | 39 | ファームウェアの更新がなかなか当たらない RTX の代わりにする | Take over from an RTX whose firmware updates are hard to apply |
 | 40 | 保守回線のような用途にも使えるようにする | Also suit uses such as a maintenance line |
 | 41 | 長いメールアドレスをユーザー名に使えるよう、64 文字まで広げる | Allow names of up to 64 characters, so that long e-mail addresses fit |
+| 42 | コマンドに `man` と `help` を付け、説明を書く | Give the command `man` and `help`, with descriptions |
 
 ### 主な判断 / Key decisions
 
@@ -32,8 +33,21 @@ The initial commits were split by component after the first version was complete
 - SELinux の方針は CIL で書き、パッケージのビルドに開発用のファイルを要らなくした。  
   The SELinux policy is written in CIL, so building the package needs no policy development files.
 
+### 検証で見つけた不具合 / Defects found
+
+- 復元の前に取る控えに、元のファイルの SELinux のラベルまで写していた。置き場所に合ったラベルが付くようにした。  
+  Copies made before a restore kept the SELinux labels of the original files. They now get the label of their new location.
+
 ### 検証 / Verification
 
+- Rocky Linux 10、Ubuntu 24.04、26.04 で、囲いを有効にして結合テスト 9 組 (253 項目、Rocky は 255 項目) を行い、全て通った。通常の動作で囲いに拒まれたものはなかった。  
+  Nine end-to-end suites (253 checks, 255 on Rocky) passed on Rocky Linux 10, Ubuntu 24.04 and 26.04 with the confinement on. It refused nothing in normal operation.
+- 奪われた core のつもりで 22 通りの試みを行い、全て拒まれた。シェルや別のプログラムの実行、パスワードのファイルや他のサービスの鍵の読み取り、strongSwan の設定の追加、サービスの停止などである。pppd の設定を通してプログラムや部品を動かす試みも拒まれ、囲いのない状態では成功することも確かめた。  
+  Twenty-two attempts from a simulated compromised core were all refused, including running shells and other programs, reading the password file and other services' keys, adding strongSwan settings and stopping services. Attempts to run programs or load plugins through pppd's settings were refused too, and were confirmed to succeed without the confinement.
+- 公開済みの 0.7.0 から、端末を接続したまま更新した。データと鍵は残り、更新前からの接続も使えた。core はすぐに、xl2tpd と pppd は次に起動したときから囲いに入る。  
+  Upgraded from the published 0.7.0 with a device connected. Data, keys and the connection were kept. Core is confined at once; xl2tpd and pppd from their next start.
+- 白紙からの導入と、OS の再起動後に自動で起動して囲いの中で動くことも、3 つの OS で確かめた。  
+  Clean installs, and automatic confined start-up after a reboot, were also checked on all three systems.
 - 実機の Windows から、ルーターの内側に置いたサーバーへ初めて接続できた (0.7.0、利用者の環境)。最初は、IPsec の確立後に L2TP の通信が届かず切れた。「ルーターのグローバル IP」(`public_ip`) が空だったためで、設定すると端末を変えずに接続できた。コマンドでの設定手順にこの項目がなかったので、書き足した。  
   A real Windows PC connected for the first time to a server behind a router (0.7.0, at a user's site). At first IPsec came up but no L2TP traffic arrived, because the router's global IP (`public_ip`) was empty. Setting it fixed the problem without touching the PC. The command-line setup steps did not mention it and now do.
 
