@@ -1153,7 +1153,14 @@ class SecurityTable(unittest.TestCase):
     def setUp(self):
         with open(os.path.join(self.ROOT, "docs/security.md")) as f:
             self.doc = f.read()
-        self.rows = [r for r in self.doc.splitlines() if r.startswith("|") and "---" not in r and "確かめる試験" not in r]
+        self.rows, wanted = [], False      # 「想定する攻撃」の表の行だけを見る
+        for line in self.doc.splitlines():
+            if line.startswith("|") and "---" not in line:
+                if wanted:
+                    self.rows.append(line)
+                wanted = wanted or "確かめる試験" in line
+            elif not line.startswith("|"):
+                wanted = False
 
     def test_unit_tests_exist(self):
         cited = set(re.findall(r"`([A-Z]\w+)\.(test_\w+)`", self.doc))
