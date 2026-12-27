@@ -1,6 +1,6 @@
 .\" monban_vpn/manual.py から作ったもの。直接書き換えない
 .ds AD l
-.TH MONBAN_VPN_CTL 8 "" "MonbanVPN 0.9.1" "MonbanVPN"
+.TH MONBAN_VPN_CTL 8 "" "MonbanVPN 0.9.2" "MonbanVPN"
 .SH 名前
 monban_vpn_ctl \- ブラウザーを使わずに MonbanVPN を管理する
 .SH 書式
@@ -433,7 +433,7 @@ VPN の中でのサーバーの IP。変えると全員が切断される
 接続を拒否する宛先。許可より優先する
 .TP
 .B before_code
-確認コードを入力する前に通す範囲。internet: 社内以外のインターネットだけ (初期値。メールを同じ端末で読める)、none: 何も通さない。proxy_mode が off でないときは、常に何も通さない
+確認コードを入力する前に通す範囲。internet: 社内以外のインターネットだけ (初期値。メールを同じ端末で読める)、none: 何も通さない。proxy_mode が off でないときは、常に何も通さない。internet でも、コードを入力しない接続が 1 時間に 3 回あると、その利用者には、コードを入力するまで何も通さない
 .TP
 .B intranet_networks
 社内でグローバル IP を使っている場合の、その範囲。空白で区切る。確認コードを入力するまで届かない。プライベート IP と、サーバーが経路を持つネットワークは、書かなくても社内として扱う

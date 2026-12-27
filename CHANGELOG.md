@@ -6,6 +6,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [0.9.2] - 2026-12-27
+
+### セキュリティ / Security
+
+- **確認コードを入力しない接続を繰り返しても、社内の回線でインターネットを使い続けられないようにしました。** 1 時間に 3 回あると、その利用者は、次の接続からコードを入力するまでインターネットも使えません。コードを入力すると、すぐ元に戻ります。管理者には、警告の通知先へメールで知らせます。  
+  **Connecting again and again without entering the code no longer gives continued use of the office internet line.** After three such connections within an hour, that user gets no internet either until the code is entered. Entering the code restores normal use at once. Administrators are told by e-mail at the alert address.
+
 ## [0.9.1] - 2026-12-27
 
 ### 修正 / Fixed
@@ -384,6 +391,7 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
+[0.9.2]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.7.0...v0.8.0

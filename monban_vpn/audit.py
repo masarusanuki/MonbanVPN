@@ -23,7 +23,7 @@ from typing import Any, cast
 log = logging.getLogger("monban_vpn.audit")
 
 WARNING = {"vpn.auth_failed", "vpn.locked", "vpn.rejected", "mfa.failed", "mfa.mail_failed",
-           "mfa.mail_limited", "admin.login_failed", "admin.locked", "admin.code_failed",
+           "mfa.mail_limited", "mfa.early_blocked", "admin.login_failed", "admin.locked", "admin.code_failed",
            "admin.confirm_failed", "admin.mail_failed", "admin.mail_limited", "firewall.restored", "log.pruned", "log.forward_dropped",
            "traffic.lost", "user.mail_failed", "log.base_sealed", "psk.load_failed", "proxy.apply_failed"}
 NOTICE = {"psk.viewed", "psk.rotated", "settings.updated", "network.updated", "user.created",

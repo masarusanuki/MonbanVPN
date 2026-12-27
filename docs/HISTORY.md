@@ -6,6 +6,23 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.9.2 (2026-12-27)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 45 | パスワードが漏れても、コードを入力しない接続の繰り返しで、インターネットを使い続けられないようにする | A leaked password must not allow continued internet use by reconnecting without entering the code |
+
+### 主な判断 / Key decisions
+
+- 時間切れで切るだけでは、同じパスワードで接続し直せば使い続けられた。そこで、1 時間に 3 回で、入力前の通信を止める。接続そのものは断らない。断ると、正しい利用者も入れなくなるため。  
+  A timeout alone could be avoided by reconnecting with the same password. After three connections in an hour, traffic before the code is stopped. The connection itself is not refused, because that would also lock out the real user.
+- 終わり方では区別せず、待っている接続も数える。時間切れの前に自分で切る方法と、同時に何本もつなぐ方法を防ぐため。履歴から数えるので、サービスを再起動しても回数は消えない。  
+  How a connection ended does not matter, and waiting connections count too. This covers hanging up just before the timeout and opening several connections at once. The count comes from the connection history, so restarting the service does not clear it.
+- 本人がコードを入力すると、回数は 0 に戻る。漏れたパスワードを使う人も、そこからまた 3 回使える。完全に防ぐには、何も通さない設定にするか、パスワードを変える。  
+  The count returns to zero when the real user enters a code, which also gives someone with the leaked password three more tries. To rule this out, block everything before the code or change the password.
+
 ## 0.9.1 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived

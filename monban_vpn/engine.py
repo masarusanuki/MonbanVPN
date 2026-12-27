@@ -46,6 +46,7 @@ MAIL_PER_HOUR = 10
 CODE_ATTEMPTS = 5
 RESEND_WAIT = 60
 RESEND_MAX = 3
+MISSES_PER_HOUR = 3         # コードを入力しない接続がこの回数あると、次からは入力前のインターネットも止める
 ADMIN_IDLE = 15 * 60
 ADMIN_LIFETIME = 8 * 3600
 MAIL_RETRY = (5, 15, 30, 60, 90)       # 送信サーバーが混雑しているときに再送するまでの秒数
@@ -66,6 +67,7 @@ SETTING_RANGES = {"syslog_port": (1, 65535), "log_retention_days": (30, 3650), "
 # 通知先アドレスへ知らせる出来事
 ALERTS = {
     "vpn.locked": "VPN の認証失敗が続き、接続を制限しました",
+    "mfa.early_blocked": "確認コードを入力しない接続が続き、入力前の通信を止めました",
     "admin.locked": "管理画面のログイン失敗が続き、制限しました",
     "admin.set": "管理者が追加または再設定されました",
     "admin.updated": "管理者のメールアドレスが変更されました",
@@ -87,7 +89,7 @@ ALERTS = {
     "firewall.restored": "遮断ルールが消えたため復旧しました",
 }
 ALERT_INTERVAL = 600        # 外から起こせるものと、続けて行う作業は、同じ種類の通知を 10 分に 1 通まで。残りは件数で知らせる
-THROTTLED = {"vpn.locked", "admin.locked", "firewall.restored", "user.created", "user.updated", "user.password_reset", "user.deleted"}
+THROTTLED = {"vpn.locked", "mfa.early_blocked", "admin.locked", "firewall.restored", "user.created", "user.updated", "user.password_reset", "user.deleted"}
 LOCKED_INTERVAL = 60        # 拒否が続く間は、同じ相手の記録を 1 分に 1 件にまとめる
 AGENTS_LOGGED = 3           # 1 回の接続で記録する User-Agent の数
 HOST = re.compile(r"^(?!\.)(?!.*\.\.)[A-Za-z0-9._:-]{0,253}\Z")
@@ -110,6 +112,7 @@ class Pending:
     agents: int = 0
     need_code: bool = True
     need_consent: bool = False
+    limited: bool = False           # 入力しない接続が続いたため、入力前は何も通さない
     mail_state: str = "sending"     # sending / sent / failed / limited
 
 
@@ -633,6 +636,8 @@ class Engine:
                 self._drop(old, "replaced", release=False)
             # 認証済みの接続は、新しい接続の認証が済むまで切らない (_authorize)
             self._make_room(account, "pending")
+            need = Pending(need_code=bool(account["mfa"]), need_consent=self._needs_consent(account))
+            need.limited = need.need_code and self._misses(name) >= MISSES_PER_HOUR
             self.db.execute("INSERT INTO sessions VALUES(:sid,:user,:ifname,:ifindex,:ip,:remote,:pid,"
                             ":state,:started,:authorized,:lease)", row)
             guess = self.names.guess(remote)
@@ -641,16 +646,26 @@ class Engine:
                             "(:sid,:user,:ifname,:pid,:ip,:remote,:mfa,:started,:device,:origin)",
                             row | {"mfa": account["mfa"], "device": guess,
                                    "origin": json.dumps({"device_name": guess} if guess else {}, ensure_ascii=False)})
-            self.fw.add_session(ifname, ip)
+            self.fw.add_session(ifname, ip, need.need_code and not need.limited)
             self.event("vpn.connected", name, remote, ip=ip, mfa=bool(account["mfa"]), **({"device_name": guess} if guess else {}))
             self.spawn(self._record_origin, row, hold.port)
-            consent = self._needs_consent(account)
-            if account["mfa"] or consent:
-                self.pending[row["sid"]] = Pending(need_code=bool(account["mfa"]), need_consent=consent)
-                if account["mfa"]:
+            if need.need_code or need.need_consent:
+                self.pending[row["sid"]] = need
+                if need.limited and self.net.before_code == "internet" and self.web["mode"] == "off":
+                    self.event("mfa.early_blocked", name, remote, ip=ip)
+                if need.need_code:
                     self._send_code(row, account)
             else:
                 self._authorize(row)
+
+    def _misses(self, name: str) -> int:
+        """この 1 時間に、コードを入力しないまま終わったか、いま待っている接続の数。コードを入力すれば 0 に戻る。
+
+        終わり方では区別しない。時間切れの前に自分で切れば、数えられずに済んでしまうため。
+        """
+        since = self.db.execute("SELECT max(authorized) at FROM history WHERE user=? AND mfa=1", (name,)).fetchone()["at"] or 0
+        return int(self.db.execute("SELECT count(*) n FROM history WHERE user=? AND mfa=1 AND authorized IS NULL AND started>?",
+                                   (name, max(since, self.clock() - 3600))).fetchone()["n"])
 
     def _record_origin(self, row: database.Row, port: int | None) -> None:
         info = dict(self.probe(row["remote"], port))
@@ -829,7 +844,8 @@ class Engine:
                 f"接続後に開くページ {self.portal_url} に {ttl} 分以内に入力してください。\n\n"
                 f"ユーザー: {row['user']}\n" + (f"端末: {device} (端末の自己申告)\n" if device else "")
                 + f"接続元: {row['remote']}\n日時: {when}\n\n"
-                "心当たりがない場合、パスワードが漏れている可能性があります。\n"
+                + ("コードを入力しない接続が続いたため、入力するまではインターネットも使えません。\n\n" if state.limited else "")
+                + "心当たりがない場合、パスワードが漏れている可能性があります。\n"
                 "コードを誰にも伝えず、すぐに管理者へ連絡してください。\n")
         self.spawn(self._deliver, state, row, account["email"], f"[{site}] 接続の確認コード", body)
 
@@ -1477,7 +1493,12 @@ class Engine:
     def _write_rules(self, rows: list[database.Row]) -> None:
         self.fw.apply([(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized"],
                       [(r["ifname"], r["ip"]) for r in rows],
-                      [(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized" and self.access.console_ok(r["user"])])
+                      [(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized" and self.access.console_ok(r["user"])],
+                      [(r["ifname"], r["ip"]) for r in rows if r["state"] == "pending" and self._may_wait(r["sid"])])
+
+    def _may_wait(self, sid: str) -> bool:
+        state = self.pending.get(sid)
+        return state is not None and state.need_code and not state.limited
 
     # ---- IP アドレスによるアクセス制限 ----------------------------------------------
     def admin_allowed(self, remote: str) -> bool:

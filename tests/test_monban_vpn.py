@@ -38,10 +38,10 @@ class FakeFW:
     net = access = None
 
     def __init__(self):
-        self.sessions, self.auth, self.console, self.applied = set(), set(), set(), 0
+        self.sessions, self.auth, self.console, self.waiting, self.applied = set(), set(), set(), set(), 0
 
-    def apply(self, authorized=(), sessions=(), console=()):
-        self.console = set(console)
+    def apply(self, authorized=(), sessions=(), console=(), waiting=()):
+        self.console, self.waiting = set(console), set(waiting)
         self.auth, self.sessions, self.applied = set(authorized), set(sessions), self.applied + 1
 
     def present(self):
@@ -50,8 +50,10 @@ class FakeFW:
     def forget_flows(self):
         self.forgot = True
 
-    def add_session(self, i, ip):
+    def add_session(self, i, ip, waiting=False):
         self.sessions.add((i, ip))
+        if waiting:
+            self.waiting.add((i, ip))
 
     def authorize(self, i, ip, console=False):
         self.auth.add((i, ip))
@@ -61,6 +63,7 @@ class FakeFW:
     def remove(self, i, ip):
         self.auth.discard((i, ip))
         self.console.discard((i, ip))
+        self.waiting.discard((i, ip))
         self.sessions.discard((i, ip))
 
 
@@ -304,6 +307,60 @@ class Vpn(Base):
         self.now += 12 * 3600 + 1
         self.e.tick()
         self.assertEqual(self.fw.auth, set())
+
+    def test_two_minute_timeout(self):
+        self.e.save_settings("boss", "", {"pending_timeout_min": "2"}, ADMIN_PW)
+        self.up()
+        self.now += 119
+        self.e.tick()
+        self.assertEqual(self.killed, [])
+        self.now += 2
+        self.e.tick()
+        self.assertEqual(self.killed, ["ppp0"])
+
+    def test_repeated_misses_stop_early_traffic(self):
+        """コードを入力しない接続を繰り返すと、入力前のインターネットも使えなくなる。"""
+        waits = lambda ip, i="ppp0": (i, ip) in self.fw.waiting
+        def miss(how):
+            ip = self.up()
+            self.assertTrue(waits(ip), how)
+            if how == "timeout":
+                self.now += 601
+                self.e.tick()
+            else:                               # 時間切れの前に自分で切っても数える
+                self.now += 60
+                self.e.session_down("ppp0", 100)
+            self.assertEqual(self.fw.waiting, set())
+        for how in ("timeout", "closed", "closed"):
+            miss(how)
+        self.assertNotIn("mfa.early_blocked", self.kinds())
+        ip = self.up()
+        self.assertEqual((waits(ip), ("ppp0", ip) in self.fw.sessions), (False, True))
+        self.assertIn("mfa.early_blocked", self.kinds())
+        self.assertIn("インターネットも使えません", self.mails[-1][1])
+        self.e._apply_firewall()                # 遮断ルールを作り直しても、通さないまま
+        self.assertFalse(waits(ip))
+        self.e.portal_verify(ip, self.code())   # 正しいコードで元に戻る
+        self.assertIn(("ppp0", ip), self.fw.auth)
+        self.now += 60
+        self.e.session_down("ppp0", 100)
+        self.now += 1
+        ip = self.up()
+        self.assertTrue(waits(ip))
+        self.assertNotIn("インターネットも使えません", self.mails[-1][1])
+        self.e._apply_firewall()
+        self.assertTrue(waits(ip))
+
+    def test_misses_count_parallel_and_expire(self):
+        for n in range(3):                      # 同時につないでも、3 本まで
+            self.assertIn((f"ppp{n}", self.up("alice", f"ppp{n}", 100 + n)), self.fw.waiting)
+        ip = self.up("alice", "ppp5", 105)
+        self.assertNotIn(("ppp5", ip), self.fw.waiting)
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW)
+        self.assertIn(("ppp6", self.up("bob", "ppp6", 106)), self.fw.waiting, "ほかの利用者には影響しない")
+        self.now += 3601
+        self.e.tick()
+        self.assertIn(("ppp5", self.up("alice", "ppp5", 107)), self.fw.waiting, "1 時間で元に戻る")
 
     def test_restore_keeps_only_authorized(self):
         self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW, mfa=False)
@@ -2125,7 +2182,7 @@ class Generated(Base):
             net = network.parse({"dns1": "192.168.9.1"} | raw)
             text = firewall.ruleset(self.cfg, net, web=proxy.parse(web) if web else None, routes=routes)
             chain = re.search(r"chain forward_early \{(.*?)\n  \}", text, re.S)
-            self.assertEqual(bool(chain), "dnat ip to 10.99.0.1:53" not in text.replace(str(config.CAPTIVE_DNS), "53"))
+            self.assertEqual(bool(chain), "@waiting goto captive_early" in text)
             return chain[1] if chain else ""
         text = early({"intranet_networks": "198.51.100.0/24", "public_ip": "203.0.113.1"}, routes=[ipaddress.IPv4Network("192.0.2.0/24")])
         for word in ("10.0.0.0/8", "198.51.100.0/24", "203.0.113.1/32", "192.0.2.0/24"):

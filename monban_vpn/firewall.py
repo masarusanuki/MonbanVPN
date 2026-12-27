@@ -45,7 +45,7 @@ def _source_rules(access: Access) -> str:
 
 def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs = (),
             web: Mapping[str, Any] | None = None, squid_uid: int | None = None, access: Access | None = None,
-            console: Pairs = (), routes: Iterable[IPv4Network] | None = ()) -> str:
+            console: Pairs = (), routes: Iterable[IPv4Network] | None = (), waiting: Pairs = ()) -> str:
     gw = net.gateway_ip
     portal = PORTAL_HTTP
 
@@ -83,10 +83,13 @@ def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs =
     intranet = _elements(net.intranet(routes or ()))
     dns = _elements(d for d in net.dns if not any(d in n for n in net.denied_networks))
     early_dns = f"ip daddr {{ {dns} }} meta l4proto {{ tcp, udp }} th dport 53 accept" if dns else ""
-    early_nat = f"ip daddr != {{ {intranet} }} ip daddr {{ {allowed} }} accept" if early else (
-        f"udp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}\n    tcp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}")
-    early_jump = "iifname . ip saddr != @authorized iifname . ip saddr @sessions jump forward_early" if early else ""
+    early_nat = "iifname . ip saddr @waiting goto captive_early" if early else ""
+    early_jump = "iifname . ip saddr != @authorized iifname . ip saddr @waiting jump forward_early" if early else ""
     early_chain = f"""
+  chain captive_early {{
+    ip daddr != {{ {intranet} }} ip daddr {{ {allowed} }} accept
+    tcp dport 80 dnat ip to {gw}:{PORTAL_HTTP}
+  }}
   chain forward_early {{
     {vpn_out} return
     tcp flags syn / syn,rst tcp option maxseg size set rt mtu
@@ -94,7 +97,7 @@ def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs =
     ip daddr {{ {intranet} }} return
     ip daddr {{ {allowed} }} jump forward_allowed
   }}""" if early else ""
-    replies = "sessions" if early else "authorized"
+    early_reply = "oifname . ip daddr @waiting ct state established,related accept" if early else ""
     ports = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT} }}"
     inner = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT}, {proxy.EXPLICIT_PORT} }}"
     web_dnat = web_in = quic = web_out = ""
@@ -136,6 +139,8 @@ delete table {TABLE}
 table {TABLE} {{
   set sessions {{ type ifname . ipv4_addr; {pairs(sessions)} }}
   set authorized {{ type ifname . ipv4_addr; {pairs(authorized)} }}
+  # 確認コードを待つ間、インターネットだけを使える端末。コードを入力しない接続を繰り返した利用者は載せない
+  set waiting {{ type ifname . ipv4_addr; {pairs(waiting)} }}
   # 接続したまま管理画面を開ける利用者のうち、認証を終えた端末
   set console {{ type ifname . ipv4_addr; {pairs(console)} }}
 
@@ -203,6 +208,8 @@ table {TABLE} {{
     ip daddr {gw} tcp dport 80 dnat ip to {gw}:{PORTAL_HTTP}
     iifname . ip saddr @authorized goto web_proxy
     {early_nat}
+    udp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}
+    tcp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}
     tcp dport 80 dnat ip to {gw}:{PORTAL_HTTP}
   }}
 
@@ -275,7 +282,8 @@ table {TABLE} {{
     accept
   }}
   chain forward_to_vpn {{
-    oifname . ip daddr != @{replies} drop
+    {early_reply}
+    oifname . ip daddr != @authorized drop
     tcp flags syn / syn,rst tcp option maxseg size set rt mtu
     ct state established,related accept
     {c2c_out}
@@ -314,9 +322,9 @@ class Firewall:
         return subprocess.run(["nft", "-f", "-"], input=script, text=True,
                               capture_output=True, check=check, timeout=10)
 
-    def apply(self, authorized: Pairs = (), sessions: Pairs = (), console: Pairs = ()) -> None:
+    def apply(self, authorized: Pairs = (), sessions: Pairs = (), console: Pairs = (), waiting: Pairs = ()) -> None:
         self._nft(ruleset(self.cfg, self.net, authorized, sessions, self.web, self.squid_uid,
-                          self.access, console, self._routes()))
+                          self.access, console, self._routes(), waiting))
         for _, ip in authorized:
             self._arp("replace", ip)
 
@@ -343,8 +351,9 @@ class Firewall:
         if error:
             raise OSError(-error, os.strerror(-error))
 
-    def add_session(self, ifname: str, ip: str) -> None:
-        self._nft(f'add element {TABLE} sessions {{ "{ifname}" . {ip} }}')
+    def add_session(self, ifname: str, ip: str, waiting: bool = False) -> None:
+        self._nft("\n".join(f'add element {TABLE} {name} {{ "{ifname}" . {ip} }}'
+                            for name in ("sessions", *(["waiting"] if waiting else []))))
 
     def _arp(self, action: str, ip: str) -> None:
         """DHCP モード: LAN 内からの ARP に、端末の代わりにサーバーが応答する。"""
@@ -359,6 +368,6 @@ class Firewall:
 
     def remove(self, ifname: str, ip: str) -> None:
         self._arp("del", ip)
-        for name in ("console", "authorized", "sessions"):
+        for name in ("console", "waiting", "authorized", "sessions"):
             self._nft(f'add element {TABLE} {name} {{ "{ifname}" . {ip} }}\n'
                       f'delete element {TABLE} {name} {{ "{ifname}" . {ip} }}')

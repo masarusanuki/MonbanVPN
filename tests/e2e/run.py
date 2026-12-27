@@ -116,6 +116,18 @@ ok("アドレス帯を変更", "HTTP=303" in post("/network", new)); time.sleep(
 ip = up("c3", "carol"); ok("新しいアドレス帯で接続", ip.startswith("10.50.0.20"), ip)
 ok("新しいアドレスで通信", any("LAN-OK" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
 down("c3"); time.sleep(3)
+# --- コードを入力しない接続の繰り返し ---
+r = post("/users/new", {"name": "dave", "email": "dave@example.jp", "password": PW, "enabled": "on", "max_sessions": "1", "mfa": "on"}); ok("ユーザー作成 dave", "HTTP=200" in r, r)
+seen = []
+for _ in range(3):
+    ip = up("c1", "dave"); time.sleep(1); seen.append("NET-OK" in curl("c1", INET)); down("c1"); time.sleep(2)
+ok("コードを入力しない接続も、3 回まではインターネットに届く", seen == [True] * 3, seen)
+t = time.time(); ip = up("c1", "dave"); time.sleep(1); r = curl("c1", INET); ok("4 回目からは、インターネットにも届かない", ip.startswith("10.50.") and "NET-OK" not in r, (ip, r))
+ok("4 回目: DNS も社外へ出さない", sh("ip netns exec c1 dig +short +time=3 @192.168.50.10 www.example.com") == "10.50.0.1")
+r = curl("c1", "http://www.msftconnecttest.com/connecttest.txt", MS); ok("4 回目: Windows に切断させない応答を返す", r == "Microsoft Connect Test", r)
+c = mail("dave", t); ok("4 回目: コードを入力すれば使える", "インターネットも使えません" in open("/tmp/mail/dave").read() and verify("c1", c, "10.50.0.1") == "303" and "LAN-OK" in curl("c1", "http://192.168.50.10/") and "NET-OK" in curl("c1", INET), c)
+down("c1"); time.sleep(2); ip = up("c1", "dave"); time.sleep(1); r = curl("c1", INET); ok("入力した後は、次の接続から元に戻る", "NET-OK" in r and "LAN-OK" not in curl("c1", "http://192.168.50.10/"), (ip, r))
+down("c1"); ok("管理画面の記録に残る", "入力前の通信を停止" in ui("/logs?kind=mfa."))
 page = ui("/users/carol/logs"); ok("ユーザー別ログ", all(x in page for x in ("10.99.0.77", "10.50.0.20", "203.0.113.3")))
 post("/logs/verify", {}); page = ui("/logs"); ok("ログの改ざん検査", "改ざんは見つかりませんでした" in page)
 page = ui("/traffic?user=carol")

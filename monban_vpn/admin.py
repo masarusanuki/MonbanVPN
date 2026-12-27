@@ -46,6 +46,7 @@ KIND_LABELS = {
     "mfa.mail_sent": "確認コードを送信",
     "mfa.mail_failed": "確認コードの送信失敗",
     "mfa.mail_limited": "確認コードの送信上限",
+    "mfa.early_blocked": "コード未入力の接続が続き、入力前の通信を停止",
     "mfa.failed": "確認コードの間違い",
     "admin.login": "管理者ログイン",
     "admin.login_failed": "管理者ログイン失敗",
