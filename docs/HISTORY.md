@@ -24,6 +24,11 @@ The initial commits were split by component after the first version was complete
 - 開くのはゲートウェイ IP の管理画面のポートだけで、SSH など、サーバーのほかの口は閉じたままにした。  
   Only the console's port on the gateway IP opens. SSH and the server's other ports stay closed.
 
+### 検証で見つけた不具合 / Defects found
+
+- core を再起動すると、接続中の端末から管理画面を開けなくなった。再起動時に遮断ルールを作る処理だけが、新しい許可を渡していなかった。ルールを作る処理を 1 つにまとめた。  
+  After core restarted, connected devices could no longer open the console, because the code that rebuilds the firewall rules at start-up did not pass on the new permission. One function now builds the rules in every case.
+
 ## 0.8.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived

@@ -407,6 +407,9 @@ class AccessLimits(Base):
         self.e.save_access("boss", ip, {"vpn_deny": "192.0.2.1"}, ADMIN_PW)
         with self.assertRaisesRegex(UserError, "接続元"):
             self.e.save_access("boss", ip, {"admin_vpn": ""}, ADMIN_PW)
+        self.fw.console = set()
+        self.e.restore()
+        self.assertEqual(self.fw.console, {("ppp0", ip)}, "core が再起動しても開いたまま")
         self.save(admin_allow=f"{self.ME} 10.99.0.0/24", admin_vpn="")
         self.assertFalse(self.fw.console, "外すとすぐに閉じる")
         self.assertFalse(self.e.admin_allowed(ip), "VPN の端末は、アドレスの範囲では開けない")

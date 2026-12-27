@@ -945,8 +945,7 @@ class Engine:
             rows = self.db.execute("SELECT * FROM sessions").fetchall()
             # 認証待ちはコードを失っているので接続し直してもらう。記録に失敗しても遮断は済むよう、先にルールを入れる
             live = {r["sid"] for r in rows if r["state"] == "authorized" and self.alive(r["pid"], r["ifname"], r["ifindex"])}
-            keep = [(r["ifname"], r["ip"]) for r in rows if r["sid"] in live]
-            self.fw.apply(keep, keep)
+            self._write_rules([r for r in rows if r["sid"] in live])
             for row in rows:
                 if row["sid"] not in live:
                     self.kill(row)
@@ -957,7 +956,7 @@ class Engine:
                 proxy.ensure_ca(self.cfg)
                 proxy.write(self.web, self.net, self.cfg)
             self.proxy_service("stop" if self.web["mode"] == "off" else "start")
-            self.event("system.started", "system", sessions=len(keep))
+            self.event("system.started", "system", sessions=len(live))
 
     def _check_session(self, row: database.Row, now: float, conf: dict[str, Any]) -> None:
         self._measure(row)
@@ -1473,7 +1472,9 @@ class Engine:
                 "rows": self.traffic.search(user, text, device, proto, port, since, until, before, limit)}
 
     def _apply_firewall(self) -> None:
-        rows = [r for r in self.db.execute("SELECT * FROM sessions").fetchall() if r["sid"] not in self.gone]
+        self._write_rules([r for r in self.db.execute("SELECT * FROM sessions").fetchall() if r["sid"] not in self.gone])
+
+    def _write_rules(self, rows: list[database.Row]) -> None:
         self.fw.apply([(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized"],
                       [(r["ifname"], r["ip"]) for r in rows],
                       [(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized" and self.access.console_ok(r["user"])])
