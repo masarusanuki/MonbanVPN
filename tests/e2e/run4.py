@@ -103,6 +103,6 @@ connect("c1"); time.sleep(2); ok("アカウントごとに多要素認証をオ�
 # --- 後始末 ---
 post("/network", base | {"address_mode": "local"}); sh("monban_vpn_ctl admin-code boss")
 ok("設定を消すとグローバル IP も外れる", "203.0.113.9" not in sh("ip -4 addr show dev lo"))
-sh("ip addr add 203.0.113.1/24 dev wan0; ip route replace default via 10.0.2.2; ip link del vrtx; ip link del srv0; ip netns del rtx")
+sh("ip addr add 203.0.113.1/24 dev wan0; ip route replace 198.51.100.10 via 203.0.113.2 table 99; ip route replace default via 10.0.2.2; ip link del vrtx; ip link del srv0; ip netns del rtx")
 post("/settings/psk/rotate", {"psk": PSK, "password": ADMIN})
 finish()

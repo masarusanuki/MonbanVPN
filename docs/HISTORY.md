@@ -28,6 +28,15 @@ The initial commits were split by component after the first version was complete
 - 何も通さない設定でも、Windows の通信確認には決まった応答を返し、切断させない。外へは何も通さない。  
   Even when everything is blocked, the connectivity check from Windows gets a fixed answer so that it stays connected. Nothing is forwarded.
 
+### 検証 / Verification
+
+- 単体試験 165 件と、Ubuntu 24.04・26.04・Rocky Linux 10 の仮想マシンでの 9 組の結合試験 (276 項目、Rocky は 278) を行った。0.9.0 からの更新も 3 つの OS で確かめ、更新前からの接続はそのまま使えた。  
+  165 unit tests, and nine end-to-end suites on Ubuntu 24.04, 26.04 and Rocky Linux 10 virtual machines (276 checks, 278 on Rocky). Updating from 0.9.0 was checked on all three, and existing connections kept working.
+- 24.04 では、最初の実行で 1 件だけ失敗した。転送中の常駐プロセスの CPU 使用が、上限の 0.05 秒に対して 0.08 秒だった。5〜60 MB を送って測り直すと 0〜0.01 秒で、転送量に比例しなかったため、測定の揺れと判断した。1 組目をやり直して成功した。  
+  One check failed on the first run on 24.04: the daemons used 0.08 s of CPU during a transfer, over the 0.05 s limit. Measured again with 5 to 60 MB, it was 0 to 0.01 s and did not grow with the amount sent, so it was judged to be measurement noise. The suite passed when run again.
+- 実機の Windows では、まだ確かめていない。  
+  Not yet checked on a real Windows PC.
+
 ## 0.9.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
