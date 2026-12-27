@@ -62,11 +62,15 @@ page = ui("/history?device=TABLET-3"); ok("接続履歴を端末名で絞り込�
 # --- 多要素認証あり: 端末ごとにコードが要る ---
 post("/users/multi", {"email": "multi@example.jp", "enabled": "on", "mfa": "on", "max_sessions": "5"})
 codes = {}
+got = {}
 for n in ("c1", "c2"):
-    t = time.time(); connect(n, names[n]); codes[n] = mail("multi", t)
-    ok(f"確認コードのメールに端末名が入る ({n})", f"端末: {names[n]}" in sh("cat /tmp/mail/multi"), sh("cat /tmp/mail/multi"))
-ok("1 台目のコードでは 2 台目は通らない", verify("c2", codes["c1"]) != "303" and not curl("c2", "http://192.168.50.10/").count("LAN-OK"))
-ok("それぞれのコードで通る", verify("c1", codes["c1"]) == "303" and verify("c2", codes["c2"]) == "303" and lan("c1", "/") and lan("c2", "/"))
+    t = time.time(); got[n] = connect(n, names[n]); codes[n] = mail("multi", t)
+    ok(f"確認コードのメールに端末名が入る ({n})", f"端末: {names[n]}" in sh("cat /tmp/mail/multi"), (got[n], sh("cat /tmp/mail/multi")))
+r = verify("c2", codes["c1"])
+ok("1 台目のコードでは 2 台目は通らない", r != "303" and not curl("c2", "http://192.168.50.10/").count("LAN-OK"), r)
+v1, v2 = verify("c1", codes["c1"]), verify("c2", codes["c2"])
+ok("それぞれのコードで通る", v1 == "303" and v2 == "303" and lan("c1", "/") and lan("c2", "/"),
+   (got, codes, v1, v2, sh("monban_vpn_ctl session-list"), sh("journalctl -u monban_vpn_core -n 12 --no-pager | cut -c1-160")))
 
 # --- 台数の上限 ---
 post("/users/multi", {"email": "multi@example.jp", "enabled": "on", "max_sessions": "1"}); down("c1", "c2")
