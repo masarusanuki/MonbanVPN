@@ -963,7 +963,11 @@ class Engine:
         with self.lock:
             row = self.db.execute("SELECT * FROM admins WHERE name=?", (name,)).fetchone()
             scopes = self._scopes("admin", name, remote)     # 制限のかかり方で、名前の有無を漏らさない
-            if self._locked(scopes):
+            limits = dict(scopes)
+            if row and self.db.execute("SELECT 1 FROM events WHERE actor=? AND kind='admin.login' AND remote=? AND ts>? "
+                                       "LIMIT 1", (name, remote, self.clock() - 30 * 86400)).fetchone():
+                del limits[f"admin:user:{name}"]    # VPN と同じ。よそからの失敗で、いつもの場所の管理者を締め出さない
+            if self._locked(limits):
                 self._locked_event("admin.locked", name, remote)
                 raise UserError("ログインに失敗しました")
             # 並列試行で制限をすり抜けられないよう、検証前に失敗として計上する

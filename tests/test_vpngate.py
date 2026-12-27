@@ -1191,6 +1191,47 @@ class Busy(Base):
         with self.assertRaises(FileNotFoundError):
             rpc.call(path + "x", "hi", patience=0)
 
+    def test_rpc_limits_connections(self):
+        path, gate = self.tmp.name + "/busy.sock", threading.Event()
+        server = rpc.serve(path, {"wait": lambda: gate.wait(5), "hi": lambda: 1}, limit=3)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        held = [threading.Thread(target=rpc.call, args=(path, "wait")) for _ in range(3)]
+        for t in held:
+            t.start()
+        limit = time.monotonic() + 5
+        while server.slots._value and time.monotonic() < limit:
+            time.sleep(0.01)
+        with self.assertRaisesRegex(UserError, "混み合って"):
+            rpc.call(path, "hi")
+        gate.set()
+        for t in held:
+            t.join()
+        while server.slots._value < 3 and time.monotonic() < limit:
+            time.sleep(0.01)
+        self.assertEqual(rpc.call(path, "hi"), 1)
+
+    def test_password_checks_do_not_pile_up(self):
+        now, peak, lock = [0], [0], threading.Lock()
+
+        class Hasher:
+            def verify(self, *a):
+                with lock:
+                    now[0] += 1
+                    peak[0] = max(peak[0], now[0])
+                time.sleep(0.02)
+                with lock:
+                    now[0] -= 1
+                return True
+        with unittest.mock.patch.object(crypto, "_hasher", Hasher()):
+            ts = [threading.Thread(target=crypto.check_password, args=("x", "y")) for _ in range(20)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        self.assertEqual(peak[0], 4)
+
     def test_shared_lookup(self):
         calls, gate = [], threading.Event()
 
@@ -1348,6 +1389,15 @@ class AdminLogin(Base):
                 self.e.admin_login("boss", "bad", self.R)
         with self.assertRaises(UserError):
             self.e.admin_login("boss", ADMIN_PW, self.R)
+
+    def test_outside_failures_do_not_lock_the_usual_place(self):
+        self.full()
+        for i in range(25):
+            with self.assertRaises(UserError):
+                self.e.admin_login("boss", "bad", f"192.168.1.{100 + i // 5}")
+        with self.assertRaises(UserError):
+            self.e.admin_login("boss", ADMIN_PW, "192.168.1.200")       # 使ったことのない場所からは制限される
+        self.full()
 
     def test_code_guess_limit(self):
         t = self.e.admin_login("boss", ADMIN_PW, self.R)["token"]

@@ -31,9 +31,15 @@ def _connect(path, patience):
 
 def call(path, method, patience=2, **params):
     with _connect(path, patience) as s:
-        s.sendall(json.dumps({"method": method, "params": params}).encode() + b"\n")
-        with s.makefile("rb") as f:
-            reply = json.loads(f.readline(256 * MAX))      # 相手は root の core。バックアップは大きくなる
+        try:
+            s.sendall(json.dumps({"method": method, "params": params}).encode() + b"\n")
+            with s.makefile("rb") as f:
+                line = f.readline(256 * MAX)    # 相手は root の core。バックアップは大きくなる
+        except ConnectionError:
+            line = b""
+    if not line:
+        raise UserError("混み合っています。しばらくしてからやり直してください")
+    reply = json.loads(line)
     if "error" in reply:
         raise UserError(reply["error"])
     return reply["result"]
@@ -75,10 +81,11 @@ def serve(path, methods, group=None, limit=None, deadline=10):
             except OSError:
                 pass
 
-    class Server(socketserver.ThreadingUnixStreamServer):
+    class Server(limits.Slots, socketserver.ThreadingUnixStreamServer):
         daemon_threads = True
         request_queue_size = 512
 
+    Server.limit = limit
     if os.path.exists(path):
         os.unlink(path)
     old = os.umask(0o177)

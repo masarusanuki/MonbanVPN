@@ -95,7 +95,7 @@ def main():
         engine.weblog.server(),
         rpc.serve(f"{run}/root.sock", root_api(engine)),
         rpc.serve(f"{run}/portal.sock", portal_api(engine), "vpngate-portal", 64),
-        rpc.serve(f"{run}/admin.sock", admin_api(engine), "vpngate-admin", 64),
+        rpc.serve(f"{run}/admin.sock", admin_api(engine), "vpngate-admin", 128),
     ]
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True).start()

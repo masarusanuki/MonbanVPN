@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import threading
 import struct
 
 from argon2 import PasswordHasher
@@ -115,16 +116,19 @@ class Vault:
 
 _hasher = PasswordHasher()  # argon2id
 _DUMMY = _hasher.hash(secrets.token_hex(16))
+_hashing = threading.BoundedSemaphore(4)    # 1 回に 64 MB を使う。同時に何十も走らせてメモリーを使い切らせない
 
 
 def hash_password(password):
-    return _hasher.hash(password)
+    with _hashing:
+        return _hasher.hash(password)
 
 
 def check_password(stored, password):
     """stored が None でも同じ時間をかけ、アカウントの有無を漏らさない。"""
     try:
-        ok = _hasher.verify(stored or _DUMMY, password)
+        with _hashing:
+            ok = _hasher.verify(stored or _DUMMY, password)
     except (VerificationError, InvalidHash):
         return False
     return ok and stored is not None
