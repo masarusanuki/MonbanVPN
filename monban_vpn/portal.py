@@ -12,6 +12,15 @@ from . import config, rpc
 from .errors import UserError
 
 
+# Windows が接続直後に行う通信確認。認証ページへ転送すると、Windows は「認証が必要な回線」とみなして VPN を自分から切る。
+# 期待どおりの決まった文を返すだけで、外へは何も通さない
+WINDOWS_PROBES = {
+    ("www.msftconnecttest.com", "/connecttest.txt"): "Microsoft Connect Test",
+    ("ipv6.msftconnecttest.com", "/connecttest.txt"): "Microsoft Connect Test",
+    ("www.msftncsi.com", "/ncsi.txt"): "Microsoft NCSI",
+}
+
+
 def create_app(call: Callable[..., Any] | None = None) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 4096
@@ -25,6 +34,9 @@ def create_app(call: Callable[..., Any] | None = None) -> Flask:
     def only_portal_host() -> ResponseReturnValue | None:
         if request.endpoint in ("static", "pac"):
             return None
+        probe = WINDOWS_PROBES.get((request.host.lower(), request.path))
+        if probe:
+            return probe, 200, {"Content-Type": "text/plain"}
         # 接続元 IP は VPN 内の実アドレス。X-Forwarded-For などのヘッダーは信用しない
         vpn = call("status", ip=request.remote_addr)
         want = urlsplit(vpn["url"])

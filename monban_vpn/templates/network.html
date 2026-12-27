@@ -13,6 +13,8 @@
 <div class="pair"><div><label for="d1">DNS サーバー 1</label><input id="d1" name="dns1" value="{{ net.dns1 }}"></div><div><label for="d2">DNS サーバー 2</label><input id="d2" name="dns2" value="{{ net.dns2 }}"></div></div>
 <label for="an">接続を許可する宛先</label><textarea id="an" name="allowed_networks" rows="3">{{ net.allowed_networks }}</textarea><p class="hint">空白か改行で区切ります。0.0.0.0/0 はインターネットを含む全てです。</p>
 <label for="dn">接続を拒否する宛先</label><textarea id="dn" name="denied_networks" rows="3">{{ net.denied_networks }}</textarea><p class="hint">許可より優先します。</p>
+<label for="bc">確認コードを入力する前の通信</label><select id="bc" name="before_code"><option value="internet"{% if net.before_code=="internet" %} selected{% endif %}>インターネットだけ通す (社内には届かない)</option><option value="none"{% if net.before_code=="none" %} selected{% endif %}>何も通さない</option></select><p class="hint">インターネットを通すと、確認コードのメールを同じ端末で読めます。「何も通さない」では、スマートフォンなど別の端末で読みます。Web 通信を記録する設定のときは、どちらを選んでも何も通しません。</p>
+<label for="in">社内として扱う宛先</label><textarea id="in" name="intranet_networks" rows="3">{{ net.intranet_networks }}</textarea><p class="hint">社内でグローバル IP を使っている場合に、その範囲を入れます。確認コードを入力するまで届かなくなります。192.168.0.0/16 などのプライベート IP と、サーバーが経路を持つネットワークは、書かなくても社内として扱います。</p>
 <label for="mtu">MTU</label><input id="mtu" type="number" name="mtu" min="1280" max="1400" value="{{ net.mtu }}"><p class="hint">1350 なら、PPPoE (1454) の回線でもパケットが分割されず速度が落ちません。通信が不安定な場合は 1280 に下げます。</p>
 <label class="check"><input type="checkbox" name="masquerade"{% if net.masquerade %} checked{% endif %}> VPN からの通信をサーバーの IP に変換する (NAT)</label>
 <label class="check"><input type="checkbox" name="client_to_client"{% if net.client_to_client %} checked{% endif %}> VPN 利用者どうしの通信を許可する</label>

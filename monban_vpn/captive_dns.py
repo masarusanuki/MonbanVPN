@@ -13,6 +13,9 @@ from ipaddress import IPv4Address
 from . import limits
 
 
+WINDOWS_PROBE = b"\x03dns\x08msftncsi\x03com\0"
+
+
 def answer(query: bytes, ip: bytes) -> bytes | None:
     if len(query) < 12:
         return None
@@ -31,6 +34,8 @@ def answer(query: bytes, ip: bytes) -> bytes | None:
     rflags = 0x8480 | (flags & 0x0100) | ((flags & 0x7800))
     if flags & 0x7800:                                  # QUERY 以外
         return struct.pack("!6H", qid, rflags | 4, 1, 0, 0, 0) + query[12:end]
+    if query[12:end - 4].lower() == WINDOWS_PROBE:      # Windows の通信確認。決まった値を返すだけ
+        ip = b"\x83\x6b\xff\xff"
     if qtype in (1, 255) and qclass == 1:
         rr = struct.pack("!HHHIH", 0xC00C, 1, 1, 0, 4) + ip
         return struct.pack("!6H", qid, rflags, 1, 1, 0, 0) + query[12:end] + rr

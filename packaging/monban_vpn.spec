@@ -1,5 +1,5 @@
 Name:           monban_vpn
-Version:        0.9.0
+Version:        0.9.1
 Release:        1%{?dist}
 Summary:        L2TP/IPsec remote access VPN with e-mail MFA and a web console
 License:        MIT
@@ -110,6 +110,9 @@ fi
 %{_datadir}/selinux/packages/monban_vpn.cil
 
 %changelog
+* Sun Dec 27 2026 MonbanVPN developers <noreply@github.com> - 0.9.1-1
+- 確認コードの入力前に Windows が切断する問題を修正。入力前もインターネットだけは使えるようにした / Fix Windows disconnecting before the code is entered; allow only the internet until then
+
 * Sun Dec 27 2026 MonbanVPN developers <noreply@github.com> - 0.9.0-1
 - VPN で接続した端末から管理画面を開けるようにした。初期値は全員 / The console can be opened over the VPN, by everyone by default
 

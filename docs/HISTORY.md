@@ -6,6 +6,28 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.9.1 (2026-12-27)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 44 | 確認コードの入力前は、メールを読めるようにし、社内への通信だけを止める | Before the code is entered, let users read mail and block only the internal network |
+
+### 見つかった不具合 / Defect found
+
+- 実機の Windows で多要素認証を使うと、接続の 2〜3 秒後に Windows から切断された。記録では、直前に Windows の通信確認 (`connecttest.txt`) を認証ページへ転送していた。Windows は、これを「認証が必要な回線」と判断して VPN を切る。これまでの試験の端末役は Linux で、この動作がなかった。  
+  A real Windows PC with multi-factor authentication hung up two or three seconds after connecting. The logs show that its connectivity check (`connecttest.txt`) had just been redirected to the sign-in page. Windows takes that as a network needing a login and drops the VPN. The Linux clients used in testing do not behave this way.
+
+### 主な判断 / Key decisions
+
+- 確認コードの前にインターネットを通すと、パスワードだけを知られた場合に、社内の回線を使われるおそれがある。それでも、メールを読めずログインできないことを避けるため、利用者の希望により初期値とした。何も通さない設定も残した。  
+  Allowing the internet before the code means someone with only a stolen password could use the office line. It is still the default, as requested, because otherwise users cannot read the mail they need to sign in. Blocking everything remains an option.
+- 社内かどうかは、プライベート IP、サーバーの経路、設定した範囲で決める。グローバル IP の社内は自動では見分けられないので、範囲を指定してもらう。  
+  Internal destinations are private addresses, networks the server has routes to, and configured ranges. Internal networks on public addresses cannot be recognized automatically and must be listed.
+- 何も通さない設定でも、Windows の通信確認には決まった応答を返し、切断させない。外へは何も通さない。  
+  Even when everything is blocked, the connectivity check from Windows gets a fixed answer so that it stays connected. Nothing is forwarded.
+
 ## 0.9.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived

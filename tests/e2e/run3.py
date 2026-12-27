@@ -6,7 +6,7 @@ from lib import ADMIN, PW, curl, down, finish, login, ok, post, sh, ui, up
 login()
 post("/network", {"server_address": "203.0.113.1", "address_mode": "local", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1",
                   "range_start": "10.99.0.10", "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0",
-                  "denied_networks": "", "mtu": "1350", "masquerade": "on", "log_connections": "on", "password": ADMIN})
+                  "before_code": "internet", "denied_networks": "", "mtu": "1350", "masquerade": "on", "log_connections": "on", "password": ADMIN})
 U = {"password": PW, "enabled": "on", "max_sessions": "1"}
 
 

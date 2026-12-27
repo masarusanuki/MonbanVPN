@@ -1,23 +1,28 @@
 """nftables の専用テーブル `inet monban_vpn`。
 
-方針: ppp から来る通信は `authorized` に載るまで認証ページ以外すべて遮断する。
+方針: ppp から来る通信は `authorized` に載るまで社内へ通さない。インターネットへは、設定に従って通す
+(確認コードのメールを同じ端末で読めるように)。
 core が停止してもテーブルは残すため、障害時は「新規は通れない」側に倒れる。
 """
 from __future__ import annotations
 
+import logging
 import os
 import pwd
 import socket
 import struct
 import subprocess
 from collections.abc import Callable, Iterable, Mapping
+from ipaddress import IPv4Network
 from typing import Any, cast
 
 from . import distro, origin, proxy, radius, traffic, wpad
 from .config import CAPTIVE_DNS, PORTAL_HTTP
 from .access import Access
 from .config import Config
-from .network import Network
+from .network import Network, host_routes
+
+log = logging.getLogger("monban_vpn")
 
 Pairs = Iterable[tuple[str, str]]       # (インターフェース, IP)
 
@@ -40,7 +45,7 @@ def _source_rules(access: Access) -> str:
 
 def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs = (),
             web: Mapping[str, Any] | None = None, squid_uid: int | None = None, access: Access | None = None,
-            console: Pairs = ()) -> str:
+            console: Pairs = (), routes: Iterable[IPv4Network] | None = ()) -> str:
     gw = net.gateway_ip
     portal = PORTAL_HTTP
 
@@ -73,6 +78,23 @@ def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs =
         f'iifname "{cfg.wan_iface}" oifname != "ppp*" ct status dnat accept\n    '
         f'iifname "{cfg.wan_iface}" oifname != "ppp*" ct state != {{ established, related }} drop')
     allowed = _elements(net.allowed_networks)
+    # 確認コードの前。経路が分からないとき (None) と、Web 通信を記録する設定のときは、何も通さない
+    early = net.before_code == "internet" and routes is not None and not (web and web["mode"] != "off")
+    intranet = _elements(net.intranet(routes or ()))
+    dns = _elements(d for d in net.dns if not any(d in n for n in net.denied_networks))
+    early_dns = f"ip daddr {{ {dns} }} meta l4proto {{ tcp, udp }} th dport 53 accept" if dns else ""
+    early_nat = f"ip daddr != {{ {intranet} }} ip daddr {{ {allowed} }} accept" if early else (
+        f"udp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}\n    tcp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}")
+    early_jump = "iifname . ip saddr != @authorized iifname . ip saddr @sessions jump forward_early" if early else ""
+    early_chain = f"""
+  chain forward_early {{
+    {vpn_out} return
+    tcp flags syn / syn,rst tcp option maxseg size set rt mtu
+    {early_dns}
+    ip daddr {{ {intranet} }} return
+    ip daddr {{ {allowed} }} jump forward_allowed
+  }}""" if early else ""
+    replies = "sessions" if early else "authorized"
     ports = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT} }}"
     inner = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT}, {proxy.EXPLICIT_PORT} }}"
     web_dnat = web_in = quic = web_out = ""
@@ -180,8 +202,7 @@ table {TABLE} {{
   chain captive_vpn {{
     ip daddr {gw} tcp dport 80 dnat ip to {gw}:{PORTAL_HTTP}
     iifname . ip saddr @authorized goto web_proxy
-    udp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}
-    tcp dport 53 dnat ip to {gw}:{CAPTIVE_DNS}
+    {early_nat}
     tcp dport 80 dnat ip to {gw}:{PORTAL_HTTP}
   }}
 
@@ -236,6 +257,7 @@ table {TABLE} {{
     ct state invalid drop
     # ポート番号がなく変換で区別できないので、他の利用者からサーバーへの IPsec を横取りできてしまう
     meta l4proto {{ esp, ah }} drop
+    {early_jump}
     iifname . ip saddr != @authorized {blocked}
     iifname . ip saddr != @authorized meta l4proto tcp reject with tcp reset
     iifname . ip saddr != @authorized reject with icmpx admin-prohibited
@@ -247,12 +269,13 @@ table {TABLE} {{
     {blocked}
     reject with icmpx admin-prohibited
   }}
+{early_chain}
   chain forward_allowed {{
     {conn_log}
     accept
   }}
   chain forward_to_vpn {{
-    oifname . ip daddr != @authorized drop
+    oifname . ip daddr != @{replies} drop
     tcp flags syn / syn,rst tcp option maxseg size set rt mtu
     ct state established,related accept
     {c2c_out}
@@ -279,13 +302,21 @@ class Firewall:
             pass
 
     @staticmethod
+    def _routes() -> list[IPv4Network] | None:
+        try:
+            return host_routes()
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            log.exception("経路を調べられないため、確認コードの前の通信を止めます")
+            return None
+
+    @staticmethod
     def _nft(script: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["nft", "-f", "-"], input=script, text=True,
                               capture_output=True, check=check, timeout=10)
 
     def apply(self, authorized: Pairs = (), sessions: Pairs = (), console: Pairs = ()) -> None:
         self._nft(ruleset(self.cfg, self.net, authorized, sessions, self.web, self.squid_uid,
-                          self.access, console))
+                          self.access, console, self._routes()))
         for _, ip in authorized:
             self._arp("replace", ip)
 

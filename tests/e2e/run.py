@@ -16,7 +16,7 @@ ok("管理画面: コードなしでは入れない", "HTTP=302" in ui("/users")
 ok("管理画面: ログイン", "HTTP=303" in post("/login/code", {"code": code}))
 ok("管理画面: 許可外から遮断", "HTTP=000" in sh("ip netns exec c3 curl -sk -m 3 -w 'HTTP=%{http_code}' https://203.0.113.1:8443/login"))
 net = {"address_mode": "local", "server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
-       "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "denied_networks": "192.168.50.66/32",
+       "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "before_code": "internet", "denied_networks": "192.168.50.66/32",
        "mtu": "1350", "masquerade": "on", "log_connections": "on", "password": ADMIN}
 r = post("/network", net); ok("アドレス設定を保存", "HTTP=303" in r, r)
 r = post("/mail", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_security": "tls", "smtp_from": "vpn@example.jp",
@@ -50,9 +50,21 @@ ok("c3 固定 IP", ip3.startswith("10.99.0.77"), ip3)
 if not all(x.startswith("10.99") for x in (ip1, ip2, ip3)):
     print(sh("tail -15 /run/cl-c1/ppp.log /run/cl-c1/init.log /run/cl-c2/ppp.log; journalctl -b --no-pager -u 'monban_vpn_*' -u strongswan --since -60s | cut -c1-220 | tail -60")); 
 ok("MFA 不要ユーザーはそのまま使える", any("LAN-OK 192.168.50.1" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
+sh("mkdir -p /root/e2e/inet; echo NET-OK | tee /root/e2e/inet/index.html > /root/e2e/inet/connecttest.txt; systemctl reset-failed inethost 2>/dev/null; "
+   "systemd-run -q --unit inethost -p NetworkNamespacePath=/run/netns/nat python3 -m http.server 80 -d /root/e2e/inet 2>&1; sleep 2")
+INET, MS = "http://198.51.100.10/", "--resolve www.msftconnecttest.com:80:198.51.100.10"
+r = curl("c1", INET); ok("コード入力前: インターネットには届く (同じ端末でメールを読める)", "NET-OK" in r, r)
+r = curl("c1", "http://www.msftconnecttest.com/connecttest.txt", MS); ok("コード入力前: Windows の通信確認を妨げない", "NET-OK" in r, r)
+ok("コード入力前: サーバーと同じ WAN 側の機器に届かない", sh("ip netns exec c1 ping -c1 -W1 203.0.113.2 | grep '1 received'") == "")
+r = sh("monban_vpn_ctl set network intranet_networks=198.51.100.0/24"); ok("コード入力前: 社内と指定したグローバル IP に届かない", "NET-OK" not in curl("c1", INET), r)
+r = sh("monban_vpn_ctl set network intranet_networks= before_code=none"); ok("何も通さない設定では、インターネットにも届かない", "NET-OK" not in curl("c1", INET), r)
+r = curl("c1", "http://www.msftconnecttest.com/connecttest.txt", MS); ok("何も通さない設定でも、Windows に切断させない応答を返す", r == "Microsoft Connect Test", r)
+ok("何も通さない設定: DNS は認証ページを返す", sh("ip netns exec c1 dig +short +time=3 @192.168.50.10 www.example.com") == "10.99.0.1")
+ok("元の設定に戻す", "保存しました" in sh("monban_vpn_ctl set network before_code=internet"))
 ok("コード入力前: LAN に届かない", "LAN-OK" not in curl("c1", "http://192.168.50.10/"))
-ok("コード入力前: どの HTTP も認証ページへ", "302 http://10.99.0.1/" in curl("c1", "http://192.168.50.10/x", "-o /dev/null -w '%{http_code} %{redirect_url}'"))
-ok("コード入力前: DNS は認証ページを返す", sh("ip netns exec c1 dig +short +time=3 @192.168.50.10 www.msftconnecttest.com") == "10.99.0.1")
+ok("コード入力前: 社内への HTTP は認証ページへ", "302 http://10.99.0.1/" in curl("c1", "http://192.168.50.10/x", "-o /dev/null -w '%{http_code} %{redirect_url}'"))
+ok("コード入力前: 設定した DNS サーバーは使える", sh("ip netns exec c1 dig +short +time=3 @192.168.50.10 x.example") == "192.168.50.10")
+r = sh("ip netns exec c1 dig +short +time=2 +tries=1 @192.168.50.66 x.example"); ok("コード入力前: ほかの社内の DNS は使えない", "192.168" not in r.replace("192.168.50.66", ""), r)
 ok("コード入力前: HTTPS/SSH/ping 遮断", sh("ip netns exec c1 bash -c 'for p in 22 443 8443 9090; do timeout 2 bash -c \"</dev/tcp/192.168.50.10/$p\" 2>/dev/null && echo open; timeout 2 bash -c \"</dev/tcp/192.168.50.1/$p\" 2>/dev/null && echo open; done; ping -c1 -W1 192.168.50.10 | grep \"1 received\"'") == "")
 page = curl("c1", "http://10.99.0.1/"); ok("認証ページ表示", "確認コード" in page and "al***@example.jp" in page, page)
 c1, c2 = mail("alice", t), mail("bob", t)

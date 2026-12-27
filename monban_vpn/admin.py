@@ -345,7 +345,7 @@ def create_app(call: Callable[..., Any] | None = None) -> Flask:
             f = request.form
             values: dict[str, str | bool] = {k: f.get(k, "") for k in ("server_address", "public_ip", "pool", "gateway_ip", "range_start",
                                                 "range_end", "dns1", "dns2", "allowed_networks",
-                                                "denied_networks", "mtu", "address_mode", "lan_iface")}
+                                                "denied_networks", "before_code", "intranet_networks", "mtu", "address_mode", "lan_iface")}
             values |= {k: k in f for k in ("masquerade", "client_to_client", "log_connections")}
             try:
                 out = api("save_network", values=values, password=f.get("password", ""))

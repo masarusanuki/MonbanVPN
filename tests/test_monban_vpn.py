@@ -1976,6 +1976,8 @@ class Dns(unittest.TestCase):
         r = captive_dns.answer(self.q(), self.IP)
         self.assertEqual((r[:2], r[-4:], r[7]), (b"\x00\x07", self.IP, 1))
         self.assertEqual(captive_dns.answer(self.q(28), self.IP)[7], 0)
+        q = self.q().replace(b"\x07example\x03com", b"\x03dns\x08MSFTncsi\x03com")
+        self.assertEqual(captive_dns.answer(q, self.IP)[-4:], bytes([131, 107, 255, 255]))
         for i in range(len(self.q())):
             captive_dns.answer(self.q()[:i], self.IP)
         self.assertIsNone(captive_dns.answer(r, self.IP), "応答には返事をしない")
@@ -2095,6 +2097,8 @@ class Web(Base):
         ip = self.up()
         env, base = {"REMOTE_ADDR": ip}, "http://10.99.0.1"
         r = c.get("/connecttest.txt", base_url="http://www.msftconnecttest.com", environ_base=env)
+        self.assertEqual((r.status_code, r.text), (200, "Microsoft Connect Test"), "転送すると Windows が VPN を切る")
+        r = c.get("/x", base_url="http://www.example.com", environ_base=env)
         self.assertEqual((r.status_code, r.headers["Location"]), (302, base + "/"))
         self.assertIn("al***@example.jp", c.get("/", base_url=base, environ_base=env).text)
 
@@ -2116,6 +2120,27 @@ class Generated(Base):
         self.assertIn('elements = { "ppp0" . 10.99.0.10 }', text)
         self.assertNotIn("None", text)
 
+    def test_before_code(self):
+        def early(raw, web=None, routes=()):
+            net = network.parse({"dns1": "192.168.9.1"} | raw)
+            text = firewall.ruleset(self.cfg, net, web=proxy.parse(web) if web else None, routes=routes)
+            chain = re.search(r"chain forward_early \{(.*?)\n  \}", text, re.S)
+            self.assertEqual(bool(chain), "dnat ip to 10.99.0.1:53" not in text.replace(str(config.CAPTIVE_DNS), "53"))
+            return chain[1] if chain else ""
+        text = early({"intranet_networks": "198.51.100.0/24", "public_ip": "203.0.113.1"}, routes=[ipaddress.IPv4Network("192.0.2.0/24")])
+        for word in ("10.0.0.0/8", "198.51.100.0/24", "203.0.113.1/32", "192.0.2.0/24"):
+            self.assertIn(word, text)
+        self.assertLess(text.index("192.168.0.0/16"), text.index("0.0.0.0/0"), "社内を先に除く")
+        self.assertIn("198.51.100.0/24", early({"allowed_networks": "198.51.100.0/24"}), "絞って許可した宛先は社内")
+        for off in (early({"before_code": "none"}), early({}, {"proxy_mode": "log"}), early({}, routes=None)):
+            self.assertEqual(off, "")
+        with self.assertRaises(ValueError):
+            network.parse({"before_code": ""})
+        out = json.dumps([{"dst": "default"}, {"dst": "192.0.2.0/24", "dev": "eth0"}, {"dst": "10.99.0.5", "dev": "ppp0"},
+                          {"dst": "0.0.0.0/1", "dev": "tun0"}, {"dst": "198.51.100.7", "type": "blackhole"}])
+        with unittest.mock.patch("subprocess.run", return_value=unittest.mock.Mock(stdout=out)):
+            self.assertEqual([str(n) for n in network.host_routes()], ["192.0.2.0/24", "198.51.100.7/32"])
+
     @unittest.skipUnless(os.geteuid() == 0 and shutil.which("nft"), "root と nft が必要")
     def test_ruleset_is_valid(self):
         for raw in ({}, {"denied_networks": "10.0.0.0/8 192.168.9.0/24", "client_to_client": True,
@@ -2126,7 +2151,8 @@ class Generated(Base):
             acc = access.parse({"vpn_allow": "203.0.113.0/24" if raw else "", "vpn_deny": "203.0.113.9 192.0.2.0/24",
                                 "admin_allow": "", "admin_vpn": "alice"}, self.cfg.admin_networks)
             net = dataclasses.replace(net, public_ip=ipaddress.IPv4Address("198.51.100.1")) if raw else net
-            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23, acc, [("ppp0", "10.99.0.10")])
+            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23, acc, [("ppp0", "10.99.0.10")],
+                                    [ipaddress.IPv4Network("192.0.2.0/24")])
             r = subprocess.run(["nft", "-c", "-f", "-"], input=text, text=True, capture_output=True)
             self.assertEqual(r.returncode, 0, r.stderr)
 

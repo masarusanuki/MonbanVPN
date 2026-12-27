@@ -92,7 +92,7 @@ def round_(title, limit):
 
 # --- 準備 ---
 login()
-r = post("/network", {"server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
+r = post("/network", {"before_code": "internet", "server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
      "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "mtu": "1350", "masquerade": "on",
      "log_connections": "on", "password": "Admin-Battery-77"})
 r = post("/mail", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_security": "tls", "smtp_from": "vpn@example.jp", "password": "Admin-Battery-77"})

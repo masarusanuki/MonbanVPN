@@ -6,7 +6,7 @@ import json
 import os
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 from .config import Config
@@ -14,9 +14,15 @@ from .config import Config
 DEFAULTS: dict[str, Any] = {
     "server_address": "", "public_ip": "", "address_mode": "local", "lan_iface": "", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1",
     "range_start": "10.99.0.10", "range_end": "10.99.0.250", "dns1": "", "dns2": "",
-    "allowed_networks": "0.0.0.0/0", "denied_networks": "",
+    "allowed_networks": "0.0.0.0/0", "denied_networks": "", "before_code": "internet", "intranet_networks": "",
     "masquerade": True, "mtu": 1350, "client_to_client": False, "log_connections": True,
 }
+
+
+# 確認コードの前に「社内」とみなす宛先。グローバル IP でない範囲と、マルチキャスト以降の特別な範囲
+SPECIAL = tuple(map(ipaddress.IPv4Network, (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+    "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3")))
 
 
 @dataclass(frozen=True)
@@ -38,10 +44,19 @@ class Network:
     lan_iface: str
     lan_network: ipaddress.IPv4Network | None = None
     lan_ip: ipaddress.IPv4Address | None = None
+    before_code: str = "internet"       # 確認コードの前に通す範囲。internet = 社内以外 / none = 何も通さない
+    intranet_networks: tuple[ipaddress.IPv4Network, ...] = ()
 
     @property
     def dhcp(self) -> bool:
         return self.address_mode == "dhcp"
+
+    def intranet(self, routes: Iterable[ipaddress.IPv4Network]) -> list[ipaddress.IPv4Network]:
+        """確認コードの前に通さない宛先。範囲を絞って許可した宛先と、サーバーが経路を持つ宛先も社内とみなす。"""
+        nets = [*SPECIAL, *self.intranet_networks, *self.denied_networks, *routes, *(n for n in self.allowed_networks if n.prefixlen >= 8)]
+        if self.public_ip:
+            nets.append(ipaddress.IPv4Network(self.public_ip))
+        return list(ipaddress.collapse_addresses(nets))
 
     def client_network(self) -> ipaddress.IPv4Network:
         """端末に割り当てる IP が属するネットワーク。"""
@@ -114,7 +129,10 @@ def parse(raw: dict[str, Any], interfaces: list[dict[str, str]] | None = None) -
         tuple(_addr(raw[k], "DNS サーバー") for k in ("dns1", "dns2") if str(raw[k]).strip()),
         parse_nets(raw["allowed_networks"], "接続を許可する宛先"),
         parse_nets(raw["denied_networks"], "接続を拒否する宛先"),
-        bool(raw["masquerade"]), bool(raw["client_to_client"]), bool(raw["log_connections"]), mtu, mode, str(raw["lan_iface"]) if mode == "dhcp" else "", *lan)
+        bool(raw["masquerade"]), bool(raw["client_to_client"]), bool(raw["log_connections"]), mtu, mode, str(raw["lan_iface"]) if mode == "dhcp" else "", lan_network=lan[0], lan_ip=lan[1],
+        before_code=str(raw["before_code"]), intranet_networks=parse_nets(raw["intranet_networks"], "社内として扱う宛先"))
+    if net.before_code not in ("internet", "none"):
+        raise ValueError("確認コードの前に通す範囲は internet か none で指定してください")
     ends = (pool.network_address, pool.broadcast_address)
     if net.gateway_ip not in pool or net.gateway_ip in ends:
         raise ValueError("ゲートウェイ IP は VPN アドレス帯の中から選んでください")
@@ -135,6 +153,13 @@ def host_interfaces() -> list[dict[str, str]]:
     return [{"ifname": link["ifname"], "address": f"{a['local']}/{a['prefixlen']}"}
             for link in json.loads(out) if not link["ifname"].startswith("ppp") and link["ifname"] != "lo"
             for a in link.get("addr_info", []) if "local" in a]
+
+
+def host_routes() -> list[ipaddress.IPv4Network]:
+    """サーバーが経路を持つ宛先。インターネット向けの既定の経路と、VPN の端末は除く。"""
+    out = subprocess.run(["ip", "-j", "-4", "route"], capture_output=True, text=True, check=True, timeout=5).stdout
+    nets = [ipaddress.IPv4Network(r["dst"]) for r in json.loads(out) if r["dst"] != "default" and not str(r.get("dev", "")).startswith("ppp")]
+    return [n for n in nets if n.prefixlen > 1]         # 0.0.0.0/1 のような書き方の既定の経路も除く
 
 
 def counters(ifname: str, ifindex: int) -> tuple[int, int] | None:

@@ -6,7 +6,7 @@ from lib import ADMIN, PW, curl, down, finish, login, mail, ok, post, sh, ui, up
 
 login()
 base = {"server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
-        "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "denied_networks": "192.168.50.66/32",
+        "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "before_code": "internet", "denied_networks": "192.168.50.66/32",
         "mtu": "1350", "masquerade": "on", "log_connections": "on", "password": ADMIN}
 dh = base | {"address_mode": "dhcp", "lan_iface": "lan0"}
 post("/mail", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_security": "tls", "smtp_from": "vpn@example.jp", "password": ADMIN})

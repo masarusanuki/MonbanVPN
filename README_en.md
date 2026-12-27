@@ -75,7 +75,7 @@ Users need the server address, the shared phrase, their user name and their pass
 The names may differ slightly between OS versions. The downloaded script or profile fills in these settings.
 
 1. Connect from the VPN screen of the operating system.
-2. At this point all traffic is blocked except the sign-in page.
+2. At this point the internal network cannot be reached. The internet can, so the e-mail with the code can be read on the same device. (You can also block everything.)
 3. The sign-in page opens. Enter the 8-character code from the e-mail.
 4. The connection is ready. Users who do not need a code are done after step 1.
 

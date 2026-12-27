@@ -4,7 +4,7 @@ import time
 from lib import ADMIN, DEBIAN, PW, curl, down, finish, login, ok, post, sh, ui, up
 
 login()
-base = {"server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
+base = {"before_code": "internet", "server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
         "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "mtu": "1350", "masquerade": "on",
         "log_connections": "on", "password": ADMIN}
 post("/network", base | {"address_mode": "local"})

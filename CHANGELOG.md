@@ -6,6 +6,18 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [0.9.1] - 2026-12-27
+
+### 修正 / Fixed
+
+- **多要素認証を使うと、Windows が接続の 2〜3 秒後に VPN を切り、ログインできない問題を直しました。** Windows の通信確認を認証ページへ転送していたため、Windows が「認証が必要な回線」とみなして切っていました。  
+  **With multi-factor authentication on, Windows dropped the VPN two or three seconds after connecting, so signing in was impossible.** The connectivity check Windows makes was redirected to the sign-in page, which made Windows treat the VPN as a network needing a login and hang up.
+
+### 変更 / Changed
+
+- **確認コードを入力する前でも、インターネットは使えるようになりました。社内には、これまでどおり入力するまで届きません。** 確認コードのメールを同じ端末で読めます。**社内でグローバル IP を使っている場合は、更新したらすぐに、その範囲を `sudo monban_vpn_ctl set network 'intranet_networks=範囲'` で指定してください。** 指定するまでは、コードの入力前でも届きます。これまでどおり何も通さないようにするには `sudo monban_vpn_ctl set network before_code=none` を実行します。Web 通信を記録する設定のときは、これまでどおり何も通しません。  
+  **The internet can now be used before the code is entered. The internal network still cannot.** The e-mail with the code can therefore be read on the same device. **If your internal network uses public IP addresses, list them right after updating with `sudo monban_vpn_ctl set network 'intranet_networks=RANGES'`;** until then they can be reached before the code is entered. To block everything as before, run `sudo monban_vpn_ctl set network before_code=none`. When web traffic is recorded, everything stays blocked as before.
+
 ## [0.9.0] - 2026-12-27
 
 ### 変更 / Changed
@@ -372,6 +384,7 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
+[0.9.1]: https://github.com/masarusanuki/MonbanVPN/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.6.0...v0.7.0
