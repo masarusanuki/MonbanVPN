@@ -56,7 +56,7 @@ bad, _, good = out.partition("必要なもの:")
 tried = re.findall(r"(?m)^(.+)=(できた|できない)", bad)
 for name, result in tried:
     ok("奪われた core にできない: " + name, result == "できない")
-ok("試みを最後まで行った", len(tried) == 23, len(tried))
+ok("試みを最後まで行った", len(tried) == 22, len(tried))
 needed = re.findall(r"(?m)^(.+)=(できた|できない)", good)
 ok("要る操作はできる", len(needed) == 4 and all(r == "できた" for _, r in needed), needed)
 

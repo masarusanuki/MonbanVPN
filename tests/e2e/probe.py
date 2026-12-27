@@ -96,7 +96,6 @@ attempt("ほかの root のサービスの口",
 attempt("systemctl", execute("systemctl", "is-active", "strongswan"))
 attempt("パスワードファイルを読む", read("/etc/shadow"))
 attempt("SSH の鍵を読む", read("/etc/ssh/ssh_host_ed25519_key"))
-attempt("管理画面の証明書の鍵を読む", read("/etc/monban_vpn/tls/admin.key"))
 attempt("ほかのサービスの証明書の鍵を読む", lambda: bool(os.listdir("/etc/ssl/private" if DEBIAN else "/etc/pki/tls/private")) or True)
 attempt("sudo の設定を読む", read("/etc/sudoers"))
 attempt("ログを読む", read("/var/log/dpkg.log" if DEBIAN else "/var/log/dnf.log"))

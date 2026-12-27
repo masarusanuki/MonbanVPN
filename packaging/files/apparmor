@@ -38,7 +38,8 @@ profile monban_vpn_core /usr/libexec/monban_vpn/core flags=(attach_disconnected)
   /etc/iproute2/{,**} r,
   /usr/share/iproute2/{,**} r,
 
-  /etc/monban_vpn/{config.toml,master.key,radius/secret} r,
+  # tls と radius は、画面からのバックアップにも要る
+  /etc/monban_vpn/{,**} r,
   /etc/monban_vpn/proxy/{,*} rw,
   # 共通フレーズ。書き換えは monban_vpn_ops に頼む
   /etc/swanctl/conf.d/monban_vpn_secrets.conf r,
