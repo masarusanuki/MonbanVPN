@@ -23,6 +23,15 @@ The initial commits were split by component after the first version was complete
 - 本人がコードを入力すると、回数は 0 に戻る。漏れたパスワードを使う人も、そこからまた 3 回使える。完全に防ぐには、何も通さない設定にするか、パスワードを変える。  
   The count returns to zero when the real user enters a code, which also gives someone with the leaked password three more tries. To rule this out, block everything before the code or change the password.
 
+### 検証 / Verification
+
+- 単体試験 168 件と、Ubuntu 24.04・26.04・Rocky Linux 10 の仮想マシンでの 9 組の結合試験 (284 項目、Rocky は 286) を行った。0.9.1 からの更新も 3 つの OS で確かめた。  
+  168 unit tests, and nine end-to-end suites on Ubuntu 24.04, 26.04 and Rocky Linux 10 virtual machines (284 checks, 286 on Rocky). Updating from 0.9.1 was checked on all three.
+- Rocky の 6 組目は、最初の実行で 1 件失敗した。攻撃役が、接続の許可が反映される 0.05 秒前に送信し、正しく遮断されたため、検査が成り立っていなかった。通信できるのを待つように試験を直し (1 項目増)、やり直して成功した。  
+  One check in suite 6 failed on the first run on Rocky. The attacking client sent its packets 0.05 seconds before its connection was allowed, so they were correctly blocked and the check had nothing to look at. The test now waits until the client can communicate (one more check), and it passed when run again.
+- 実機の Windows では、まだ確かめていない。  
+  Not yet checked on a real Windows PC.
+
 ## 0.9.1 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived

@@ -24,6 +24,8 @@ def py(ns, code, t=60):
 # --- 他の利用者の IPsec を横取りできない ---
 ip = up("c1", "evil").split("/")[0]
 ok("攻撃役が接続", ip.startswith("10.99."), ip)
+# 許可が反映される前に送ると、ただ遮断されて検査にならない
+ok("攻撃役が通信できる", any("LAN-OK" in curl("c1", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
 print(py("c1", f"""
 import socket, struct
 for proto, ports in ((17, (500, 4500)), (50, (0,))):
