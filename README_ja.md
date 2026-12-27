@@ -178,4 +178,4 @@ python3 -m unittest discover -s tests   # 単体テスト (root と nft、squid 
 
 ## ライセンス
 
-[MIT ライセンス](LICENSE)です。著作権表示 (© 2026 masarusanuki) を残せば、自由に使い、改変し、配布できます。無保証です。
+[MIT ライセンス](LICENSE)です。著作権表示 (© 2026 Masaru Sanuki, University of Tsukuba) を残せば、自由に使い、改変し、配布できます。無保証です。

@@ -19,4 +19,4 @@ A remote-access VPN with e-mail code authentication that works with the VPN clie
 
 筑波大学の「VPN Gate」とは関係ありません。 / Not related to the University of Tsukuba's "VPN Gate".
 
-ライセンス / License: [MIT](LICENSE) © 2026 masarusanuki
+ライセンス / License: [MIT](LICENSE) © 2026 Masaru Sanuki, University of Tsukuba

@@ -182,4 +182,4 @@ Versions follow Semantic Versioning. Published packages are never replaced; fixe
 
 ## License
 
-[MIT](LICENSE). Use, modify and redistribute it freely, as long as the copyright notice (© 2026 masarusanuki) is kept. There is no warranty.
+[MIT](LICENSE). Use, modify and redistribute it freely, as long as the copyright notice (© 2026 Masaru Sanuki, University of Tsukuba) is kept. There is no warranty.
