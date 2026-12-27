@@ -20,3 +20,24 @@ jobs:
         with:
           name: rpm
           path: dist/*.rpm
+  ubuntu:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        version: ["24.04", "26.04"]
+    container:
+      image: docker.io/library/ubuntu:${{ matrix.version }}
+      options: --cap-add NET_ADMIN
+    steps:
+      - run: |
+          apt-get -q update
+          DEBIAN_FRONTEND=noninteractive apt-get -qy install --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+      - run: packaging/build-deb.sh
+      - run: DEBIAN_FRONTEND=noninteractive apt-get -qy install --no-install-recommends ./dist/*.deb
+      - run: python3 -m unittest discover -s tests
+      - uses: actions/upload-artifact@v4
+        if: matrix.version == '24.04'
+        with:
+          name: deb
+          path: dist/*.deb

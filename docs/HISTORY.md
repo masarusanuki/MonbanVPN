@@ -6,6 +6,41 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.3.0 (2026-12-27〜)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 31 | Ubuntu でも、同じ作りのパッケージで使えるようにする | Support Ubuntu with a package built the same way |
+
+### 主な判断 / Key decisions
+
+**プログラムは 1 つのまま、違いを 3 か所に集める / One program, with the differences kept in three places**
+- OS ごとに分けると、修正のたびに 2 回直すことになる。違いは `vpngate/distro.py`、`packaging/install.sh`、`vpngate-setup` だけに置き、RPM と deb は同じ `install.sh` から作る。  
+  Separate versions would mean fixing everything twice. The differences live only in `vpngate/distro.py`, `packaging/install.sh` and `vpngate-setup`, and both packages are built from the same `install.sh`.
+
+**24.04 と 26.04 で同じ deb を使う / One deb for both 24.04 and 26.04**
+- Python や pppd の版の違いは、導入先で決まる場所に依存しないことで吸収した。  
+  It avoids version-specific paths, so the different Python and pppd versions do not matter.
+
+**deb の名前は `vpngate-secure` / The deb is called `vpngate-secure`**
+- deb の名前には下線を使えない。  
+  Debian package names cannot contain underscores.
+
+**`apt purge` でも利用者とログを残す / `apt purge` keeps users and logs**
+- purge は設定まで消すのが慣例だが、監査ログと鍵は一度消すと戻せない。残した場所を表示し、消し方を手引きに書いた。  
+  Purging normally removes everything, but audit logs and keys cannot be recovered. The package prints what it kept, and the guide explains how to delete it.
+
+### 検証で見つけた不具合 / Defects found during verification
+
+1. **管理画面と認証ページが起動しない / The console and sign-in page did not start** — Ubuntu の gunicorn は、起動時に補助グループを外す。その呼び出しが、サービスに付けた制限に当たって強制終了していた。権限のないプロセスなので、許可しても能力は増えない。RHEL 系でも gunicorn の更新で起きるはずの問題だった。 / Ubuntu's gunicorn drops supplementary groups at startup, which our service sandbox killed. Allowing the call gives an unprivileged process nothing new. EL10 would have hit this with a gunicorn update.
+2. **端末の特定ができない / Devices could not be identified** — Ubuntu のカーネルには `/proc/net/nf_conntrack` がない。`conntrack` コマンドで同じ情報を読むようにした。 / Ubuntu kernels lack `/proc/net/nf_conntrack`. The same data is now read with the `conntrack` command.
+3. **24.04 でプログラムを読み込めない / The program failed to load on 24.04** — argon2 の古い版に、使っていた例外の名前がなかった。両方の版にある名前に変えた。 / The older argon2 lacks an exception name we used. We now use one that both versions have.
+4. **標準のサービスとポートを取り合う / Stock services competed for ports** — Ubuntu では、入れただけで xl2tpd と squid が動き出す。`vpngate-setup` が止める。設定を変えて使っている squid は止めない。 / On Ubuntu, xl2tpd and squid start as soon as they are installed. `vpngate-setup` stops them, except a squid whose configuration was changed.
+5. **同じ NAT の内側の 2 台目が接続できない / A second device behind the same NAT could not connect** — Ubuntu の strongSwan が標準で読み込む `connmark` プラグインが、vpngate と同じ印 (mark) を別の規則で書き換え、2 台目への返事を 1 台目へ送っていた。読み込まないようにした。 / Ubuntu's strongSwan loads the `connmark` plugin by default. It rewrote the marks vpngate relies on, so replies to the second device went to the first. It is now disabled.
+6. **Web プロキシが起動の途中で止まる / The web proxy hung while starting** — Ubuntu の Squid は、内部の補助プログラム (pinger) と通信できないと待ち続ける。vpngate の遮断ルールがその通信を止めていた。使わない機能なのでオフにした。 / Ubuntu's Squid waits forever for a helper (pinger) that our firewall rules block. The helper is not needed and is now off.
+
 ## 0.1.0〜0.2.0 (2026-12-26〜27)
 
 ### 要件の追加 / Requirements as they arrived

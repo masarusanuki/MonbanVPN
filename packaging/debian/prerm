@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+[ "$1" = remove ] || exit 0
+if [ -d /run/systemd/system ]; then
+    systemctl disable -q --now vpngate-proxy vpngate-l2tp vpngate-admin vpngate-portal vpngate-core || :
+fi
+# 実行時に Python が作ったキャッシュを残さない
+find /usr/share/vpngate -name __pycache__ -prune -exec rm -r {} +

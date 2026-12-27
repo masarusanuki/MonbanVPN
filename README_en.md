@@ -10,7 +10,7 @@ Multi-factor authentication is hard to do with an RTX alone, so **an ordinary Li
 ![Network diagram](docs/images/topology.svg)
 
 - Protocol: L2TP/IPsec (IKEv1, pre-shared key, MS-CHAPv2)
-- Supported systems: Rocky Linux, AlmaLinux, RHEL and other EL10 systems, with EPEL. The package is noarch and works with SELinux enforcing. Fedora is not supported because it does not ship xl2tpd
+- Supported systems: Rocky Linux, AlmaLinux, RHEL and other EL10 systems (with EPEL), and Ubuntu Server 24.04 and 26.04 LTS. The packages work on any CPU type, with SELinux or AppArmor left on. Fedora is not supported because it does not ship xl2tpd
 - Built on strongSwan, xl2tpd, pppd, nftables and Squid
 
 **The web console, the sign-in page and the detailed guides are in Japanese only.** This page gives the Japanese names of the screens where you need them.
@@ -23,16 +23,28 @@ This project is not related to the University of Tsukuba's "VPN Gate". The packa
 
 ## Installation
 
-Download the [latest RPM](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm). You must be signed in to a GitHub account that can view this repository.
+Download the [latest RPM](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm), or the [latest deb](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb) for Ubuntu.
+
+Rocky Linux and AlmaLinux:
 
 ```bash
 sudo dnf upgrade && sudo reboot                 # keep the kernel and its L2TP modules in step
 sudo dnf install epel-release                   # provides strongSwan, xl2tpd and others
+curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm
 sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
 sudo vpngate-setup --admin ADMIN_NAME --email ADMIN_EMAIL
 ```
 
 On RHEL itself, `epel-release` is not in the standard repositories; follow the [EPEL instructions](https://docs.fedoraproject.org/en-US/epel/getting-started/).
+
+Ubuntu:
+
+```bash
+sudo apt update && sudo apt upgrade && sudo reboot
+curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb
+sudo apt install ./vpngate-secure-latest_all.deb
+sudo vpngate-setup --admin ADMIN_NAME --email ADMIN_EMAIL
+```
 
 1. Open the URL that the command prints (`https://server:8443/`). The browser warns you at first because the server created its own certificate.
 2. Until mail is configured, sign in with the code from `sudo vpngate-ctl admin-code ADMIN_NAME`.
@@ -41,7 +53,7 @@ On RHEL itself, `epel-release` is not in the standard repositories; follow the [
 
 If the server is behind a router, forward **UDP 500 and UDP 4500** to it. Do not forward UDP 1701. Enter the router's global IP on 「アドレス」 so that Windows can connect without extra settings.
 
-`kernel-modules-extra` must match the running kernel. `vpngate-setup` checks this.
+The kernel's L2TP modules are required. On EL10, `kernel-modules-extra` must match the running kernel. On Ubuntu, use the standard kernel (`linux-image-generic`); the small cloud kernels may lack the modules. `vpngate-setup` checks this.
 
 ## Connecting from a device
 
@@ -141,7 +153,7 @@ sudo journalctl -k -g vpngate-               # blocked traffic
 
 ### Backup
 
-Settings, users, logs and keys can be saved to one file encrypted with a passphrase, either on 「設定」 or with these commands. This also works for moving to another server: install the RPM and run `vpngate-setup` there first, then restore.
+Settings, users, logs and keys can be saved to one file encrypted with a passphrase, either on 「設定」 or with these commands. This also works for moving to another server: install the package and run `vpngate-setup` there first, then restore. You can move between EL10 and Ubuntu.
 
 ```bash
 sudo vpngate-ctl backup /root/vpngate.backup
@@ -152,17 +164,18 @@ A backup cannot be restored without its passphrase. Traffic records and web reco
 
 ### Update and removal
 
-Install the latest RPM with `sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm`. Settings, users and logs are kept. Read the [changelog](CHANGELOG.md) and make a backup first. **Version 0.1.0 needs a [different procedure](CHANGELOG.md#010-からの更新--upgrading-from-010).**
+Install the latest package with `sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm`, or `sudo apt install ./vpngate-secure-latest_all.deb` on Ubuntu. Settings, users and logs are kept. Read the [changelog](CHANGELOG.md) and make a backup first. **Version 0.1.0 needs a [different procedure](CHANGELOG.md#010-からの更新--upgrading-from-010).**
 
-`sudo dnf remove vpngate_secure` leaves settings, users, logs, keys and the firewalld ports in place.
+`sudo dnf remove vpngate_secure` or `sudo apt remove vpngate-secure` leaves settings, users, logs, keys and the opened firewall ports in place.
 
 ## Development
 
 ```bash
 packaging/build-rpm.sh                  # build the RPM into dist/ (works anywhere with podman)
+packaging/build-deb.sh                  # build the Ubuntu package into dist/ (same)
 python3 -m unittest discover -s tests   # unit tests (as root with nft and squid, configs are checked too)
 ```
 
 `tests/e2e/` makes real IPsec connections inside a throwaway VM, and `tests/e2e/load.py` connects 100 devices at once. They rewrite the network and firewall, so **never run them on a production machine**. See [docs/architecture.md](docs/architecture.md) (Japanese) for the design and [docs/HISTORY.md](docs/HISTORY.md) (Japanese and English) for the history.
 
-Versions follow Semantic Versioning. Published RPMs are never replaced; fixes always get a new number.
+Versions follow Semantic Versioning. Published packages are never replaced; fixes always get a new number.

@@ -4,10 +4,10 @@ After=vpngate-core.service
 ConditionPathExists=/run/vpngate/proxy/squid.conf
 
 [Service]
-User=squid
-Group=squid
+User=@SQUID_USER@
+Group=@SQUID_USER@
 UMask=0077
-ExecStartPre=/bin/sh -c '[ -d /var/lib/vpngate-proxy/ssl_db ] || exec /usr/lib64/squid/security_file_certgen -c -s /var/lib/vpngate-proxy/ssl_db -M 16MB'
+ExecStartPre=/bin/sh -c '[ -d /var/lib/vpngate-proxy/ssl_db ] || exec @SQUID_LIB@/security_file_certgen -c -s /var/lib/vpngate-proxy/ssl_db -M 16MB'
 # env を挟むのは SELinux のため。直接起動すると squid_t への移行が NoNewPrivileges と衝突し、
 # init_t のまま動いて外へ接続できない
 ExecStart=/usr/bin/env /usr/sbin/squid --foreground -f /run/vpngate/proxy/squid.conf

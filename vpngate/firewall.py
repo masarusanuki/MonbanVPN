@@ -9,7 +9,7 @@ import socket
 import struct
 import subprocess
 
-from . import origin, proxy, traffic, wpad
+from . import distro, origin, proxy, traffic, wpad
 from .config import CAPTIVE_DNS, PORTAL_HTTP
 
 TABLE = "inet vpngate"
@@ -244,7 +244,7 @@ class Firewall:
     def __init__(self, cfg, net=None, web=None):
         self.cfg, self.net, self.web, self.access = cfg, net, web, None
         try:
-            self.squid_uid = pwd.getpwnam("squid").pw_uid
+            self.squid_uid = pwd.getpwnam(distro.SQUID_USER).pw_uid
         except KeyError:
             self.squid_uid = None
 

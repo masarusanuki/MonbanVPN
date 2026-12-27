@@ -43,7 +43,7 @@ RTX がない環境でも、インターネットから届くサーバーがあ�
 
 | 項目 | 内容 |
 |---|---|
-| サーバー | Rocky Linux / AlmaLinux / RHEL などの **10 系**。物理でも仮想でもかまいません。SELinux と firewalld は有効のままで使えます |
+| サーバー | Rocky Linux / AlmaLinux / RHEL などの **10 系**か、**Ubuntu Server 24.04 / 26.04 LTS**。物理でも仮想でもかまいません。SELinux と firewalld (Ubuntu では AppArmor と ufw) は有効のままで使えます |
 | 性能の目安 | 同時 100 接続で、CPU 2 コア、メモリー 2 GB (Web プロキシを使わない場合)。詳しくは「[同時接続数](#同時接続数)」 |
 | 権限 | `sudo` を使えるアカウント |
 | 社内の IP アドレス | サーバーに固定で割り当てるもの 1 つ |
@@ -52,6 +52,8 @@ RTX がない環境でも、インターネットから届くサーバーがあ�
 | VPN 用のアドレス帯 | 社内や利用者の自宅と重ならないもの。初期値は `10.99.0.0/24` |
 
 ## 3. インストール
+
+Ubuntu の場合は、[Ubuntu での手順](#ubuntu-での手順)へ進んでください。ここからは Rocky Linux / AlmaLinux / RHEL の手順です。
 
 作業は 4 段階です。**先に手順 1〜3 で必要なソフトを入れ、最後に vpngate を入れます。** コマンドは全てサーバーで実行します。
 
@@ -126,27 +128,72 @@ vpngate の本体は、`vpngate_secure` という名前のパッケージです�
 
 `latest` の付いたリンクとファイル名は、いつも最新版を指します。入れたあとの版は `rpm -q vpngate_secure` で確かめられます。
 
-このリポジトリは非公開です。閲覧の権限を持つ GitHub アカウントでログインしていないと、ページは「404」になります。
+サーバーで、ダウンロードして入れます。
 
-1. 手元のパソコンのブラウザーで上のページを開き、最新版の「Assets」から `vpngate_secure-latest.el10.noarch.rpm` をダウンロードします。GitHub CLI を使う場合は、次のコマンドでも取得できます。
+```bash
+curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm
+sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
+```
 
-   ```bash
-   gh release download --repo masarusanuki/vpngate_secure --pattern vpngate_secure-latest.el10.noarch.rpm
-   ```
+サーバーがインターネットに出られない場合は、手元のパソコンのブラウザーで上のリンクから保存し、サーバーへコピーしてから、2 行目を実行します。
 
-2. パソコンからサーバーへコピーします。ダウンロードしたフォルダーで実行します。
+```bash
+scp vpngate_secure-latest.el10.noarch.rpm ユーザー名@サーバーの IP:
+```
 
-   ```bash
-   scp vpngate_secure-latest.el10.noarch.rpm ユーザー名@サーバーの IP:
-   ```
-
-3. サーバーで、コピーしたファイルを入れます。
-
-   ```bash
-   sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
-   ```
+ダウンロードしたファイルは、`sha256sum` の値がリリースページの SHA-256 と同じか確かめてください。
 
 手順 3 が済んでいれば、入るのは vpngate の 1 つだけです。インターネットに出られないサーバーでも、手順 3 まで済んでいれば手順 4 は実行できます。
+
+### Ubuntu での手順
+
+Ubuntu Server 24.04 LTS と 26.04 LTS で使えます。必要なソフトは全て Ubuntu の標準のリポジトリにあり、追加のリポジトリは要りません。初期設定から先は、どの OS でも同じです。
+
+1. OS を最新にして再起動します。
+
+   ```bash
+   sudo apt update && sudo apt upgrade
+   sudo reboot
+   ```
+
+2. カーネルの L2TP の部品があるか確かめます。何も表示されなければ次へ進みます。
+
+   ```bash
+   sudo modprobe l2tp_ppp
+   ```
+
+   `Module l2tp_ppp not found` と出たら、クラウド用などの小さなカーネルが動いています。標準のカーネルを入れて再起動し、`uname -r` の最後が `-generic` になったことを確かめてください。
+
+   ```bash
+   sudo apt install linux-image-generic
+   sudo reboot
+   ```
+
+3. 必要なソフトを入れます。
+
+   ```bash
+   sudo apt install charon-systemd strongswan-swanctl libstrongswan-standard-plugins xl2tpd ppp \
+       squid-openssl nftables conntrack iproute2 openssl logrotate kmod procps \
+       python3-flask gunicorn python3-argon2 python3-cryptography
+   ```
+
+   Ubuntu では、xl2tpd と squid が入れただけで動き出します。vpngate は自分の設定で別に起動するので、標準のものは `vpngate-setup` が止めます。`/etc/squid/squid.conf` を変えて使っている squid は止めず、注意を表示します。
+
+4. vpngate を入れます。ファイル名は `vpngate-secure-latest_all.deb` です (deb の名前には下線を使えないため、`vpngate-secure` としています)。
+
+   - **最新版を直接ダウンロード**: <https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb>
+
+   ```bash
+   cd /tmp
+   curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb
+   sudo apt install ./vpngate-secure-latest_all.deb
+   ```
+
+   サーバーがインターネットに出られない場合のコピーのしかたと、SHA-256 の確認は、[手順 4](#手順-4-vpngate-を入れる) と同じです。入れたあとの版は `dpkg -l vpngate-secure` で確かめられます。
+
+IPsec を別の方法 (`strongswan-starter` パッケージの `ipsec.conf`) で使っているサーバーには入れられません。同じポートを取り合うためです。
+
+ufw を使っている場合は、必要なポートを `vpngate-setup` が開けます。ufw をオフにしている場合は、何も変えません。あとで ufw をオンにしたときは、`vpngate-setup` をもう一度実行してください。
 
 ## 4. 初期設定
 
@@ -162,7 +209,7 @@ sudo vpngate-setup --admin 管理者名 --email 管理者のメールアドレ�
 |---|---|
 | `--wan IF名` | ネットワークの口が複数あり、自動検出が違うとき |
 | `--admin-networks 192.168.10.0/24` | 管理画面を開けるネットワークを指定するとき。省略すると、サーバーと同じ LAN だけになります |
-| `--no-firewalld` | firewalld を自分で管理するとき |
+| `--no-firewall` | firewalld や ufw を自分で管理するとき |
 
 グローバル IP アドレスを直接持つサーバーで `--admin-networks` を省略すると、管理画面は外部から開けない設定になります。管理に使う端末のネットワークを必ず指定してください。
 
@@ -402,7 +449,7 @@ save
 
 #### つながらないとき
 
-サーバーで次を実行したまま、社外から接続してみます (`tcpdump` がなければ `sudo dnf install tcpdump`)。
+サーバーで次を実行したまま、社外から接続してみます (`tcpdump` がなければ `sudo dnf install tcpdump` か `sudo apt install tcpdump`)。
 
 ```bash
 sudo tcpdump -ni any 'udp port 500 or udp port 4500 or ip proto 50'
@@ -586,12 +633,12 @@ sudo vpngate-ctl restore /root/vpngate-20261227.backup
 
 サービスを止めて書き戻し、もう一度起動します。接続中の利用者は切断されます。復元する前の状態は `/var/lib/vpngate/before-restore-日時` に残ります。鍵を含むので、不要になったら消してください。
 
-**別のサーバーへ移す場合**は、先に RPM の導入と `vpngate-setup` まで済ませてから、復元します。`config.toml` はインターフェース名がサーバーごとに違うため上書きせず、バックアップのものを `config.toml.backup` として横に置きます。管理者と共通フレーズは、バックアップのときのものに戻ります。
+**別のサーバーへ移す場合**は、先に vpngate の導入と `vpngate-setup` まで済ませてから、復元します。`config.toml` はインターフェース名がサーバーごとに違うため上書きせず、バックアップのものを `config.toml.backup` として横に置きます。管理者と共通フレーズは、バックアップのときのものに戻ります。RHEL 系と Ubuntu の間でも移せます。
 
 ### 更新
 
 ```bash
-sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
+sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm     # Ubuntu: sudo apt install ./vpngate-secure-latest_all.deb
 ```
 
 最新版は[手順 4](#手順-4-vpngate-を入れる) と同じリンクからダウンロードします。設定、利用者、ログは引き継がれます。先に[変更履歴](../CHANGELOG.md)を読み、バックアップを取ってください。今の版は、管理画面の一番下に表示されます。
@@ -615,7 +662,7 @@ sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
 sudo dnf remove vpngate_secure
 ```
 
-遮断ルール、IP 転送の設定、firewalld の `vpngate` ゾーンは一緒に消えます。IP 転送は、次に再起動したときに元に戻ります。設定、利用者、ログ、鍵は残ります。もう使わない場合は、次のものも片付けてください。
+遮断ルール、IP 転送の設定、firewalld の `vpngate` ゾーンは一緒に消えます。IP 転送は、次に再起動したときに元に戻ります。設定、利用者、ログ、鍵は残ります。もう使わない場合は、次のものも片付けてください (Ubuntu はその下)。
 
 ```bash
 sudo firewall-cmd --permanent --remove-port={500/udp,4500/udp,1701/udp,8443/tcp} --remove-protocol=esp
@@ -623,6 +670,17 @@ sudo firewall-cmd --reload
 sudo systemctl disable --now strongswan     # ほかで使っていない場合
 sudo rm -r /etc/vpngate /var/lib/vpngate /var/log/vpngate /etc/strongswan/swanctl/conf.d/vpngate-secrets.conf
 ```
+
+Ubuntu:
+
+```bash
+sudo apt remove vpngate-secure
+for r in 500/udp 4500/udp 1701/udp 8443/tcp "proto esp from any to any"; do sudo ufw delete allow $r; done
+sudo systemctl disable --now strongswan     # ほかで使っていない場合
+sudo rm -r /etc/vpngate /var/lib/vpngate /var/log/vpngate /etc/swanctl/conf.d/vpngate-secrets.conf
+```
+
+1 行目で、遮断ルール、IP 転送の設定、VPN の端末を通す ufw の許可は消えます。`apt purge` でも、監査ログを誤って失わないよう、設定、利用者、ログ、鍵は残します。
 
 最後の行を実行すると、利用者とログは元に戻せません。
 
@@ -638,7 +696,7 @@ sudo journalctl -k -g vpngate- --since '-10min'      # 遮断した通信
 
 | 症状 | 確認すること |
 |---|---|
-| 「接続状況」に「カーネルモジュールが読み込まれていない」と出る、`vpngate-setup` が `l2tp_ppp を読み込めません` で止まる | 表示された `dnf install kernel-modules-extra-…` を実行するか、更新後のカーネルで再起動します |
+| 「接続状況」に「カーネルモジュールが読み込まれていない」と出る、`vpngate-setup` が `l2tp_ppp を読み込めません` で止まる | 表示された `dnf install` か `apt install` のコマンドを実行するか、更新後のカーネルで再起動します |
 | 管理画面が開かない | 端末が、許可したネットワークにいるか。`https://` で始まり、ポート 8443 を付けているか |
 | どの端末も接続できず、管理画面の「ログ」にも何も出ない | ルーターが UDP 500 と 4500 を転送しているか。端末の共通フレーズが合っているか。「アクセス制限」で拒否していないか |
 | 「ログ」に「パスワード認証 失敗」が出る | ユーザー名とパスワード。無効にしたユーザーでないか |

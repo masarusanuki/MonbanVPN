@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+[ "$1" = configure ] || exit 0
+systemd-sysusers /usr/lib/sysusers.d/vpngate.conf
+chown root:proxy /etc/vpngate/proxy
+# config.toml は vpngate-setup が書き換える。更新のたびに尋ねられないよう、最初だけ置く
+[ -e /etc/vpngate/config.toml ] || install -m644 /usr/share/vpngate/config.toml /etc/vpngate/config.toml
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    # 更新。L2TP は、接続中の人を切らないよう再起動しない
+    [ -z "$2" ] || systemctl try-restart vpngate-core vpngate-portal vpngate-admin
+fi
+[ -n "$2" ] || echo "続けて vpngate-setup --admin 名前 --email アドレス を実行してください"

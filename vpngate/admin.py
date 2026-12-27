@@ -11,7 +11,7 @@ import os
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, url_for
 
 from . import __version__
-from . import clients, config, rpc
+from . import clients, config, distro, rpc
 from .traffic import PROTOCOLS
 from .errors import UserError
 
@@ -225,7 +225,7 @@ def create_app(call=None):
     # ---- 接続状況 ----
     @app.get("/")
     def dashboard():
-        return render_template("dashboard.html", sessions=api("list_sessions"), net=api("get_network"))
+        return render_template("dashboard.html", sessions=api("list_sessions"), net=api("get_network"), kernel_modules=distro.KERNEL_MODULES)
 
     @app.post("/sessions/<sid>/disconnect")
     def disconnect(sid):

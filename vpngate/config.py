@@ -9,6 +9,8 @@ import re
 import tomllib
 from dataclasses import dataclass
 
+from . import distro
+
 DEFAULT_PATH = os.environ.get("VPNGATE_CONFIG", "/etc/vpngate/config.toml")
 
 # 内部ポート。外からは nftables で遮断し、VPN 内の 80/443/53 から転送する
@@ -25,7 +27,7 @@ class Config:
     etc_dir: str = "/etc/vpngate"
     run_dir: str = "/run/vpngate"
     log_dir: str = "/var/log/vpngate"
-    psk_file: str = "/etc/strongswan/swanctl/conf.d/vpngate-secrets.conf"
+    psk_file: str = distro.SWANCTL + "/conf.d/vpngate-secrets.conf"
 
 
 def load(path=None):

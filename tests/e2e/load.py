@@ -8,7 +8,7 @@ import re
 import sys
 import time
 
-from lib import A, PSK, curl, finish, login, ok, post, sh, ui, verify
+from lib import A, FLOWS, PSK, curl, finish, login, ok, post, sh, ui, verify
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 100
 UNITS = "strongswan vpngate-core vpngate-l2tp vpngate-portal vpngate-admin"
@@ -36,7 +36,7 @@ def story(n):
     return sh(f"date +%T; tail -1 /run/cl-{n}/init.log; grep -vE '^(Overr|PPPoL)' /run/cl-{n}/ppp.log | tail -6; tail -4 /run/cl-{n}/xl.log; "
               f"journalctl -u vpngate-core --since '-5min' --no-pager | grep '\"actor\": \"{n}\"' | grep -oE '^.{{15}}|kind[^,]*|reason[^,}}]*' | paste -sd' '; "
               f"P=$(swanctl --list-sas --raw | grep 'remote-id=10.0.0.{100 + int(n[1:])} ' | grep -o 'mark-in=[0-9a-f]*' | cut -d= -f2); echo mark $P; "
-              "for m in $P; do grep mark=$((16#$m)) /proc/net/nf_conntrack; done; pgrep -c pppd")
+              "for m in $P; do " + FLOWS + " | grep mark=$((16#$m)); done; pgrep -c pppd")
 
 
 def twins():

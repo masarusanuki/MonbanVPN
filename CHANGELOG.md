@@ -6,6 +6,27 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [0.3.0] - 未公開 / Unreleased
+
+### 追加 / Added
+
+- Ubuntu Server 24.04 / 26.04 LTS に対応しました。`vpngate-secure` という名前の deb で配布します。機能は RPM と同じです。  
+  Ubuntu Server 24.04 and 26.04 LTS are now supported, with a deb called `vpngate-secure`. It has the same features as the RPM.
+- バックアップを使って、RHEL 系と Ubuntu の間で引っ越せます。  
+  Backups can be used to move between EL10 and Ubuntu.
+
+### 変更 / Changed
+
+- リポジトリを公開しました。ログインしなくてもダウンロードできます。  
+  The repository is now public, so downloads no longer need a GitHub login.
+- `vpngate-setup` に `--no-firewall` を加えました。firewalld にも ufw にも効きます。これまでの `--no-firewalld` も使えます。  
+  `vpngate-setup` has a new `--no-firewall` option that covers both firewalld and ufw. The old `--no-firewalld` still works.
+
+### 修正 / Fixed
+
+- gunicorn が新しくなると、管理画面と認証ページが起動しなくなる問題を、先回りして直しました。  
+  A newer gunicorn would have stopped the console and the sign-in page from starting. This is fixed in advance.
+
 ## [0.2.0] - 2026-12-27
 
 ### 重要 / Important
