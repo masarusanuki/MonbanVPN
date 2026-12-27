@@ -14,20 +14,29 @@ WINDOWS = r"""# VPN 接続の追加 (Windows 10 / 11)
 #   powershell -ExecutionPolicy Bypass -File .\vpn-windows.ps1
 #Requires -RunAsAdministrator
 $ErrorActionPreference = 'Stop'
+trap {
+    Write-Host ''
+    Write-Host "設定できませんでした: $($_.Exception.Message)"
+    Write-Host '管理者に連絡してください。'
+    exit 1
+}
 $Name   = '@SITE@'
 $Server = '@SERVER@'
 $Portal = '@PORTAL@'
 
-$psk = Read-Host '共通フレーズ (事前共有キー)'
-if (Get-VpnConnection -Name $Name -ErrorAction SilentlyContinue) {
-    Remove-VpnConnection -Name $Name -Force
+do { $psk = Read-Host '共通フレーズ (事前共有キー)' } while (-not $psk)
+# このパソコンを使う人全員の接続として作る。管理者として実行したときに、その管理者だけの接続にしないため
+foreach ($all in $true, $false) {
+    if (Get-VpnConnection -Name $Name -AllUserConnection:$all -ErrorAction SilentlyContinue) {
+        Remove-VpnConnection -Name $Name -AllUserConnection:$all -Force
+    }
 }
-Add-VpnConnection -Name $Name -ServerAddress $Server -TunnelType L2tp -L2tpPsk $psk `
+Add-VpnConnection -Name $Name -ServerAddress $Server -TunnelType L2tp -L2tpPsk $psk -AllUserConnection `
     -AuthenticationMethod MSChapv2 -EncryptionLevel Required -RememberCredential -Force
 
 # 高速で強い暗号 (AES-GCM) を使う。設定できない環境では Windows の既定 (AES-CBC) のままにする
 try {
-    Set-VpnConnectionIPsecConfiguration -ConnectionName $Name -AuthenticationTransformConstants GCMAES256 `
+    Set-VpnConnectionIPsecConfiguration -ConnectionName $Name -AllUserConnection -AuthenticationTransformConstants GCMAES256 `
         -CipherTransformConstants GCMAES256 -EncryptionMethod AES256 -IntegrityCheckMethod SHA256 `
         -DHGroup ECP384 -PfsGroup None -Force
 } catch { Write-Warning "AES-GCM を設定できませんでした: $_" }
@@ -53,7 +62,7 @@ $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGo
 Register-ScheduledTask -TaskName '@SITE@ sign-in' -Trigger $trigger -Action $action `
     -Principal $principal -Settings $settings -Force | Out-Null
 
-Write-Host "「$Name」を追加しました。設定 > ネットワークとインターネット > VPN から接続できます。"
+Write-Host "$Name を追加しました。設定 > ネットワークとインターネット > VPN から接続できます。"
 if ($old -ne 2) { Write-Host '初回だけ Windows を再起動してください。' }
 """
 
@@ -112,7 +121,7 @@ MAC_PROFILE = """<?xml version="1.0" encoding="UTF-8"?>
 
 WINDOWS_PAC = r"""
 # Web 通信のプロキシを自動設定にする (設定できなくても、サーバー側でプロキシを通る)
-try { Set-VpnConnectionProxy -ConnectionName $Name -AutoConfigurationScript '@PAC@' }
+try { Set-VpnConnectionProxy -ConnectionName $Name -AllUserConnection -AutoConfigurationScript '@PAC@' }
 catch { Write-Warning "プロキシを自動設定できませんでした: $_" }
 """
 
@@ -146,14 +155,38 @@ MAC_CA = """<dict>
 # ZIP の中身。利用者が PowerShell を開かなくても済むように、ダブルクリックで始められるようにする。
 # cmd.exe は文字コードが環境で変わるので、この中は ASCII だけにする (日本語の案内は .txt と .ps1 に置く)
 WINDOWS_CMD = r"""@echo off
-rem MonbanVPN: set up the VPN connection (runs vpn-windows.ps1 as administrator)
-net session >nul 2>&1
+setlocal
+rem MonbanVPN: set up the VPN connection. Runs vpn-windows.ps1 as administrator.
+set "PS1=%~dp0vpn-windows.ps1"
+set "SELF=%~f0"
+if not exist "%PS1%" (
+  echo [ERROR] vpn-windows.ps1 was not found next to setup.cmd.
+  echo Extract the whole ZIP first, then run setup.cmd from the extracted folder.
+  echo ZIP wo tenkai shite kara setup.cmd wo jikko shite kudasai.
+  echo.
+  pause
+  exit /b 1
+)
+rem fltmc fails unless this window is elevated, and does not depend on the Server service.
+fltmc >nul 2>&1
 if errorlevel 1 (
+  if "%~1"=="elevated" (
+    echo [ERROR] Could not get administrator rights.
+    echo.
+    pause
+    exit /b 1
+  )
   echo Asking for administrator rights...
-  powershell -NoProfile -Command "Start-Process -FilePath '%~f0' -Verb RunAs"
+  powershell -NoProfile -Command "try { Start-Process -FilePath $env:SELF -ArgumentList 'elevated' -Verb RunAs } catch { exit 1 }"
+  if errorlevel 1 (
+    echo [ERROR] Administrator rights are required. Please answer Yes to the prompt.
+    echo.
+    pause
+  )
   exit /b
 )
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Unblock-File -LiteralPath '%~dp0vpn-windows.ps1'; & '%~dp0vpn-windows.ps1'"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Unblock-File -LiteralPath $env:PS1 -ErrorAction SilentlyContinue"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
 echo.
 pause
 """
@@ -165,9 +198,14 @@ WINDOWS_README = """@SITE@ につなぐための設定 (Windows 10 / 11)
 1. この ZIP ファイルを右クリックして「すべて展開」を選び、展開します。
    (展開せずに中のファイルを実行すると、うまくいきません)
 2. 出てきた setup.cmd をダブルクリックします。
+   インターネットから取り込んだファイルのため、次のような警告が出ることがあります。
+     ・「Windows によって PC が保護されました」 → 「詳細情報」を押し、「実行」を押します。
+     ・「開いているファイル - セキュリティの警告」 → 「実行」を押します。
 3. 「このアプリがデバイスに変更を加えることを許可しますか?」と出たら「はい」を押します。
+   管理者のパスワードを求められたら、分かる方に入力してもらってください。
 4. 「共通フレーズ (事前共有キー)」と聞かれたら、管理者から渡された文字列を入力して Enter を押します。
-5. 「@SITE@ を追加しました」と出たら終わりです。ウィンドウを閉じます。
+   入力した文字はそのまま画面に出ます。周りの人に見られないようにしてください。
+5. 「@SITE@ を追加しました」と出たら終わりです。「続行するには何かキーを押してください」でウィンドウを閉じます。
    「初回だけ Windows を再起動してください」と出た場合は、再起動します。
 
 ● つなぎ方
@@ -184,6 +222,18 @@ WINDOWS_README = """@SITE@ につなぐための設定 (Windows 10 / 11)
 
    コードを入れるまでは、社内には通信できません。インターネットは使えるので、同じパソコンでメールを読めます
    (管理者の設定によっては、インターネットも使えません)。
+
+● このパソコンに加える変更
+
+   setup.cmd は、次の 3 つを行います。どれもこのパソコン全体に効きます。
+
+   1. 「@SITE@」という VPN 接続を追加します (このパソコンを使う人全員から見えます)。
+   2. この VPN につながったときに、確認コードのページを自動で開くようにします。
+   3. NAT の内側にあるサーバーへつなげるよう、Windows の IPsec の設定を 1 か所変えます
+      (AssumeUDPEncapsulationContextOnSendRule)。元に戻すには管理者に連絡してください。
+
+   管理者が Web 通信の記録を有効にしている場合は、記録用の証明書も登録します。
+   その場合、この VPN につないでいる間の HTTPS の中身は管理者が記録できます。
 
 ● うまくいかないとき
 

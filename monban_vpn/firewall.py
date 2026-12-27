@@ -13,6 +13,7 @@ import socket
 import struct
 import subprocess
 from collections.abc import Callable, Iterable, Mapping
+import ipaddress
 from ipaddress import IPv4Network
 from typing import Any, cast
 
@@ -105,8 +106,9 @@ def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs =
     inner = f"{{ {proxy.HTTP_PORT}, {proxy.HTTPS_PORT}, {proxy.EXPLICIT_PORT} }}"
     web_dnat = web_in = quic = web_out = ""
     if web and web["mode"] != "off":
-        # 利用者どうしの通信は、プロキシを通すと出口で捨てられるだけなので回さない
-        skip = [f"ip daddr {net.client_network()} return"]
+        # 利用者どうしの通信は、プロキシを通すと出口で捨てられるだけなので回さない。
+        # DHCP モードでは端末も社内のアドレスなので、ここで外すと社内あての通信まで記録されなくなる
+        skip = [] if net.dhcp else [f"ip daddr {net.pool} return"]
         skip += [f"ip daddr {{ {_elements(n)} }} return" for n in (web["bypass"], net.denied_networks) if n]
         web_dnat = "\n    ".join([
             # 到達を許可していない宛先は転送せず、forward チェーンで拒否させる
@@ -342,7 +344,12 @@ class Firewall:
         if self.net.before_code != "internet" or (self.web and self.web["mode"] != "off"):
             return False
         now, before = self._routes(), self.routes
-        return (now is None) != (before is None) or (now is not None and before is not None and list(now) != list(before))
+        if (now is None) != (before is None):
+            return True
+        if now is None or before is None:
+            return False
+        # 並び順やメトリックの違いで書き直さないよう、まとめた範囲どうしで比べる
+        return set(ipaddress.collapse_addresses(set(now))) != set(ipaddress.collapse_addresses(set(before)))
 
     def present(self) -> bool:
         return subprocess.run(["nft", "list", "chain", "inet", "monban_vpn", "forward_vpn"],

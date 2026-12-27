@@ -776,6 +776,8 @@ class Wpad(Base):
         self.assertEqual(vpn["Proxies"]["ProxyAutoConfigURLString"], info["pac"])
         self.assertEqual(ca["PayloadType"], "com.apple.security.root")
         self.assertIn(b"-AutoConfigurationScript 'http://10.99.0.1/wpad.dat'", clients.build("windows", info)[1])
+        # 管理者として実行しても、そのパソコンを使う人全員の接続として作る
+        self.assertEqual(clients.build("windows", info)[1].count(b"-AllUserConnection"), 5)
         self.assertNotIn(b"Set-VpnConnectionProxy", clients.build("windows", info | {"pac": ""})[1])
 
     def test_explicit_proxy_destination_is_recorded(self):
@@ -1389,12 +1391,16 @@ class Audited(Base):
             mine = [self.up(ifname=f"ppp{i}", pid=100 + i) for i in range(limit)]
             for ip in mine:
                 self.e._authorize(self.e._by_ip(ip))
-            for i in range(4):
-                self.up(ifname=f"ppp{10 + i}", pid=200 + i, remote="198.51.100.9")
+            for i in range(4):          # パスワードだけを知る人が、よそから何度も接続する
+                got = self.login(remote="198.51.100.9")
+                if got:                 # 1 台だけのユーザーでは、固定 IP が空くまで断られる
+                    self.e.session_up("alice", f"ppp{10 + i}", got[1], 200 + i, 7)
             states = [r["state"] for r in self.db.execute("SELECT state FROM sessions")]
-            self.assertEqual((states.count("authorized"), states.count("pending")), (limit, limit))
+            self.assertEqual(states.count("authorized"), limit, "認証済みの接続は切られない")
+            self.assertEqual(states.count("pending"), 0 if limit == 1 else limit)
             new = self.db.execute("SELECT * FROM sessions WHERE state='pending' ORDER BY started DESC").fetchone()
-            self.e._authorize(new)
+            if new:                     # コードを入れて初めて、古い接続と入れ替わる
+                self.e._authorize(new)
             self.assertEqual(sum(r["state"] == "authorized" for r in self.db.execute("SELECT state FROM sessions")), limit)
             with self.e.lock:
                 self.e._drop_user("alice", "test")
@@ -1411,12 +1417,21 @@ class Audited(Base):
         self.db.execute("UPDATE users SET max_sessions=1, static_ip='10.99.0.50'")
         ip = self.up()
         self.e.portal_verify(ip, self.code())
-        other = self.up(ifname="ppp1", pid=101)         # 同じ接続元。パスワードは知っている
-        self.assertNotEqual(other, ip)
+        self.assertIsNone(self.login(remote="203.0.113.5"), "同じ接続元でも、パスワードだけでは入れない")
         self.assertEqual({r["ip"]: r["state"] for r in self.db.execute("SELECT ip,state FROM sessions")},
-                         {ip: "authorized", other: "pending"})
+                         {ip: "authorized"})
         self.assertEqual(self.killed, [])
         self.assertIn(("ppp0", ip), self.fw.auth)
+
+    def test_password_alone_cannot_steal_a_reservation(self):
+        """認証の途中の相手を、パスワードだけを知る人が追い出せない。"""
+        self.db.execute("UPDATE users SET max_sessions=1")
+        first = self.login()[1]                         # 本人が認証し、ppp の接続を待っている
+        self.assertIn(first, self.e.reserved)
+        self.assertIsNone(self.login(remote="198.51.100.9"), "別の端末が割り込めない")
+        self.assertIn(first, self.e.reserved)
+        self.now += engine.RESERVE_FRESH + 1            # しばらく来なければ、譲る
+        self.assertIsNotNone(self.login(remote="198.51.100.9"))
 
     def test_one_source_cannot_lock_out_everyone_else(self):
         """1 つの接続元からの失敗を積み上げても、いつもの場所の利用者は締め出されない。"""
@@ -2463,12 +2478,19 @@ class Generated(Base):
         self.assertIn(b"-ExecutionPolicy Bypass", cmd)
         self.assertIn(b"vpn-windows.ps1", cmd)
         self.assertIn(b"-Verb RunAs", cmd)                      # 管理者として開き直す
+        self.assertIn(b'if "%~1"=="elevated"', cmd)             # 開き直しの繰り返しを防ぐ
+        self.assertIn(b"if not exist", cmd)                     # ZIP の中から実行したときに知らせる
+        self.assertNotIn(b"net session", cmd)                   # Server サービスが止まっていても効く判定を使う
+        for quoted in (b"'%~f0'", b"'%~dp0"):                   # 引用符を含む場所でも動くよう、変数で渡す
+            self.assertNotIn(quoted, cmd)
         self.assertTrue(ps1.startswith(b"\xef\xbb\xbf"), "PowerShell 5.1 のために BOM が要る")
         self.assertTrue(readme.startswith(b"\xef\xbb\xbf"))
         for part in (cmd, readme):                              # メモ帳で開くので、改行は CRLF
             self.assertNotIn(b"\n", part.replace(b"\r\n", b""))
         text = readme.decode("utf-8-sig")
         self.assertIn("社内 VPN", text)
+        self.assertIn("このパソコンに加える変更", text)          # 何が変わるかを伝える
+        self.assertIn("AssumeUDPEncapsulationContextOnSendRule", text)
         self.assertIn("http://10.99.0.1/", text)
         self.assertNotIn("@", text)
         self.assertEqual(body, clients.build("windows-zip", info)[1], "同じ設定なら中身も同じ")

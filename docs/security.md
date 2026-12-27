@@ -46,7 +46,7 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 | メールが止まっている隙に入る | 送信に失敗しても、認証待ちのまま遮断 | 単体 `Vpn.test_mail_failure_stays_blocked`、`Busy.test_permanent_mail_error` | — |
 | コードを待つ間に居座る | 時間切れで切断 (初期値 10 分、最短 2 分) | 単体 `Vpn.test_timeouts`、`Vpn.test_two_minute_timeout` | — |
 | 多要素認証を後から有効にしても、古い接続が残る | 設定を変えたときに、その利用者の接続を切る | 単体 `Vpn.test_enabling_mfa_drops_sessions` | — |
-| パスワードだけで、本人の接続を切って妨害する | 認証済みの接続は、コードが入るまで切らない。新しい接続には別のアドレスを渡す | 単体 `Audited.test_password_alone_cannot_take_over_a_live_session`、`Audited.test_password_alone_cannot_disconnect_authorized_sessions` | すでに切れている接続のアドレスは、同じ接続元からのつなぎ直しで引き継ぐ |
+| パスワードだけで、本人の接続を切って妨害する | 認証済みの接続は、コードが入るまで切らない。認証の途中の予約も譲らない | 単体 `Audited.test_password_alone_cannot_take_over_a_live_session`、`Audited.test_password_alone_cannot_disconnect_authorized_sessions`、`Audited.test_password_alone_cannot_steal_a_reservation` | すでに切れている接続のアドレスは、同じ接続元からのつなぎ直しで引き継ぐ |
 
 ## 3. 入った後の通信
 
@@ -57,6 +57,7 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 | 拒否した宛先へ届かせる | nftables で拒否 | 結合 1「拒否した宛先は遮断」 | — |
 | サーバー自身の管理ポートへ入る | VPN 側からは遮断。許可した利用者だけ、認証後に VPN 側のアドレスで開ける | 結合 1「解放後もサーバー自身の管理ポートは遮断」、結合 8「確認コードの前は、許可した利用者も管理画面を開けない」「ほかの利用者は、VPN から管理画面を開けない」 | — |
 | プロキシを踏み台にして、許可外の宛先へ出る | プロキシから出る通信にも同じ制限をかける | 結合 2「プロキシからサーバー自身へは届かない」「拒否した宛先はプロキシ経由でも遮断」、結合 4「プロキシで許可外のポートへは出られない」 | — |
+| 確認コードの前に、記録に残らない通信をする | 入力前に通すのは、設定した DNS サーバーへの UDP だけ。それも通信の記録に残す | 結合 1「コード入力前: 設定した DNS サーバーは使える」「通信記録の取りこぼしなし」 | 記録には残るが、DNS の問い合わせ自体は止めていない |
 | 記録を避けてプロキシを迂回する | 自動設定に従わない通信も回す。HTTP/3 (UDP 443) は遮断 | 結合 2「HTTP/3 (UDP 443) は遮断」「プロキシ停止時は素通しにならない」、結合 4「設定を無視した端末もプロキシを通る」 | [#93](https://github.com/masarusanuki/MonbanVPN/issues/93) プロキシの記録には抜け道がある |
 | WAN 側の隣の機器から、社内へ抜ける | VPN 以外の転送を遮断 (公開ポートと返事を除く) | 結合 7「WAN 側の隣の機器から LAN へ抜けられない」「宛先を変換した公開ポートは通る」「route_others を true にすると、VPN 以外の転送も通る」「false に戻すと、また遮断される」 | `route_others = true` にすると通る。すでにルーターとして使っているサーバーでは、`monban_vpn_setup` がこれを自動で有効にし、画面に知らせる |
 | core を落として素通しにする | 既定で遮断。ルールが消えたら作り直す。ルールを変えられなくても接続は切る | 結合 1「core 異常終了後も接続継続」「消えた遮断ルールを自動復旧」、単体 `Audit030.test_session_ends_even_if_the_firewall_fails`、`Audited.test_full_disk_still_disconnects` | — |

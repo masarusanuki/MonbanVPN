@@ -34,6 +34,12 @@ The first stable release: a real Windows PC connects, the tests run by themselve
   **Repeated failed logins with changing names could shut out every user and administrator at that source address for 15 minutes.** People who have signed in from that place before are no longer stopped by other people's failures, unknown administrator names are counted as one, and `monban_vpn_ctl access-reset` now also clears the per-source limit.
 - **確認コードを使う利用者の接続を、パスワードだけを知る人が、同じ接続元から切れてしまう問題を直しました。** 新しい接続には別のアドレスを渡し、コードが入ったときに古い接続を片付けます。  
   **Someone with only the password could disconnect an authorized session of a user who needs a code, from the same source address.** The new connection now gets a different address, and the old one is cleared when the code is entered.
+- **認証の途中の接続を、パスワードだけを知る人が追い出せる問題を直しました。** 認証してからアドレスが決まるまでの間は、同じ利用者のほかの接続に譲りません。あわせて、固定 IP を使う利用者 (同時に 1 台の設定) は、前の接続が残っている間はつなぎ直せず、少し待つことになります。前は、別のアドレスが割り当てられていました。  
+  **Someone with only the password could push aside a connection that was still being set up.** A reservation is no longer handed to another connection of the same user while it is fresh. Related: a user with a static address and a one-device limit now waits until the previous connection is cleared, instead of silently getting a different address.
+- **確認コードの入力前に通していた DNS が、通信の記録に残らない問題を直しました。** TCP の問い合わせは通さないようにしました。  
+  **DNS allowed before the code was not written to the traffic log.** TCP queries are no longer allowed.
+- **サーバーの経路が増えても、確認コードの前に社内とみなす範囲が古いままになる問題を直しました。** 1 分ごとに見直します。  
+  **The destinations treated as internal before the code were frozen when the rules were last written.** They are rechecked every minute.
 - **保持期限ですべての記録が消えると、その後ずっと「改ざんが見つかりました」と表示される問題を直しました。**  
   **When log retention removed every record, the log was reported as falsified from then on.**
 - **ログイン画面で試された、登録のない名前が警告メールに載ることがある問題を直しました。**  

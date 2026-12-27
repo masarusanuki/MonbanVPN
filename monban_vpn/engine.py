@@ -52,6 +52,8 @@ ADMIN_LIFETIME = 8 * 3600
 MAIL_RETRY = (5, 15, 30, 60, 90)       # 送信サーバーが混雑しているときに再送するまでの秒数
 USAGE_EVERY = 60            # 通信量を DB に書く間隔 (秒)
 ROUTES_EVERY = 60           # サーバーの経路が変わっていないかを見る間隔 (秒)
+RESERVE_SECONDS = 90        # 認証してから、ppp の接続が始まるまで、アドレスを取っておく時間
+RESERVE_FRESH = 20          # この時間までの予約は「認証の途中」とみなし、ほかの接続に譲らない
 
 SETTINGS = {
     "site_name": "VPN",
@@ -91,7 +93,7 @@ ALERTS = {
     "firewall.routes_changed": "サーバーの経路が変わったため、遮断ルールを作り直しました",
 }
 ALERT_INTERVAL = 600        # 外から起こせるものと、続けて行う作業は、同じ種類の通知を 10 分に 1 通まで。残りは件数で知らせる
-THROTTLED = {"vpn.locked", "mfa.early_blocked", "admin.locked", "firewall.restored", "user.created", "user.updated", "user.password_reset", "user.deleted"}
+THROTTLED = {"vpn.locked", "mfa.early_blocked", "admin.locked", "firewall.restored", "firewall.routes_changed", "user.created", "user.updated", "user.password_reset", "user.deleted"}
 LOCKED_INTERVAL = 60        # 拒否が続く間は、同じ相手の記録を 1 分に 1 件にまとめる
 AGENTS_LOGGED = 3           # 1 回の接続で記録する User-Agent の数
 HOST = re.compile(r"^(?!\.)(?!.*\.\.)[A-Za-z0-9._:-]{0,253}\Z")
@@ -436,7 +438,7 @@ class Engine:
     def _allocate(self, user: sqlite3.Row, remote: str, port: int | None, ifname: str) -> str:
         if self.net_error:
             raise dhcp.DhcpError(self.net_error)
-        hold = Reservation(user["name"], self.clock() + 90, remote, port, ifname)
+        hold = Reservation(user["name"], self.clock() + RESERVE_SECONDS, remote, port, ifname)
         if self.net.dhcp:
             return self._allocate_dhcp(user, hold)
         with self.lock:
@@ -449,8 +451,12 @@ class Engine:
             # 複数の端末を使うユーザーでは、最初の端末が固定 IP を使い、2 台目からは範囲内から割り当てる
             if ip in used:
                 old = self._replaced(user, remote)
-                if user["max_sessions"] > 1 or not (ip in self.reserved or old and old["ip"] == ip):
-                    ip = None
+                if ip in self.reserved or (old and old["ip"] == ip):
+                    pass                        # 自分の前の接続から引き継ぐ
+                elif user["max_sessions"] > 1:
+                    ip = None                   # 2 台目からは範囲内のアドレスを使う
+                else:                           # 固定 IP は、前の接続が片付くまで待ってもらう
+                    raise dhcp.DhcpError("固定 IP を使う前の接続が残っています。少し待ってから接続し直してください")
             if not ip:
                 used |= {r[0] for r in self.db.execute(
                     "SELECT static_ip FROM users WHERE static_ip IS NOT NULL")}
@@ -469,8 +475,11 @@ class Engine:
         for ip, hold in list(self.reserved.items()):
             if ifname and hold.ifname == ifname:        # 同じ名前が再び使われたなら、前の接続はもうない
                 del self.reserved[ip]
-        mine = [ip for ip, hold in self.reserved.items() if hold.user == user["name"]]
-        for ip in mine[:max(0, len(mine) + 1 - user["max_sessions"])]:
+        mine = [(ip, hold) for ip, hold in self.reserved.items() if hold.user == user["name"]]
+        for ip, hold in mine[:max(0, len(mine) + 1 - user["max_sessions"])]:
+            if hold.expires > self.clock() + RESERVE_SECONDS - RESERVE_FRESH:
+                # 認証の途中の予約は譲らない。パスワードだけを知る人に、本人の接続を邪魔させないため
+                raise dhcp.DhcpError("この利用者の別の端末が接続中です。少し待ってから接続し直してください")
             del self.reserved[ip]
 
     def _replaced(self, user: sqlite3.Row, remote: str) -> sqlite3.Row | None:
@@ -508,7 +517,7 @@ class Engine:
             lease = client.acquire(dhcp.identity(name, slot))
             now = self.clock()
             hold.lease = self._timed(lease, now) | {"slot": slot}
-            hold.expires = now + 90
+            hold.expires = now + RESERVE_SECONDS
             with self.lock:
                 other = self.db.execute("SELECT 1 FROM sessions WHERE ip=? AND user<>?", (lease["ip"], name)).fetchone()
                 held = self.reserved.get(lease["ip"])
@@ -936,8 +945,9 @@ class Engine:
                 raise UserError("失敗が続いたため切断しました。15 分ほど待って接続し直してください")
             if not ch.hash.matches(code):
                 self.event("mfa.failed", row["user"], row["remote"], attempt=ch.attempts)
-                # 再接続で試行回数を回復させないよう、パスワード失敗と同じ枠に計上する
-                self._fail(*self._scopes("vpn", row["user"], row["remote"]))
+                # 再接続で試行回数を回復させないよう、パスワード失敗と同じ枠に計上する。
+                # パスワードは合っているので、接続元ごとの合計には入れない (同じ場所の人を巻き込まない)
+                self._fail(*[s for s in self._scopes("vpn", row["user"], row["remote"]) if ":ip:" not in s])
                 if ch.attempts >= CODE_ATTEMPTS:
                     self._drop(row, "mfa_attempts")
                     raise UserError("失敗が続いたため切断しました。15 分ほど待って接続し直してください")
@@ -1016,6 +1026,10 @@ class Engine:
             self.traffic.prune(self.settings()["traffic_retention_days"])
         except sqlite3.Error:           # 記録に失敗しても、接続の時間切れなどは続ける
             log.exception("通信の記録を整理できません")
+        routes_changed = False
+        if self.clock() - self.routes_at >= ROUTES_EVERY:   # 外部コマンドを使うので、ロックの外で調べる
+            self.routes_at = self.clock()
+            routes_changed = self.fw.routes_changed()
         with self.lock:
             now, conf = self.clock(), self.settings()
             if self.net_error:
@@ -1023,11 +1037,9 @@ class Engine:
                 if not self.net_error:
                     self._apply_firewall()
             self._expire_reservations()
-            if now - self.routes_at >= ROUTES_EVERY:
-                self.routes_at = now
-                if self.fw.routes_changed():    # 新しい経路の先も、コードの前は社内として遮断する
-                    self._apply_firewall()
-                    self.event("firewall.routes_changed", "system")
+            if routes_changed:                  # 新しい経路の先も、コードの前は社内として遮断する
+                self._apply_firewall()
+                self.event("firewall.routes_changed", "system")
             for row in self.db.execute("SELECT * FROM sessions").fetchall():
                 try:                    # 1 件の失敗で、残りの時間切れを止めない
                     self._check_session(row, now, conf)
@@ -1119,7 +1131,7 @@ class Engine:
                 del self.admin_sessions[self._key(token)]
                 raise UserError("ログインし直してください")
             if not s.challenge.hash.matches(code) and not self._bypass_ok(s.name, code):
-                self._fail(*self._scopes("admin", s.name, remote))
+                self._fail(*[x for x in self._scopes("admin", s.name, remote) if ":ip:" not in x])
                 self.event("admin.code_failed", s.name, remote)
                 if s.challenge.attempts >= CODE_ATTEMPTS:
                     del self.admin_sessions[self._key(token)]
@@ -1162,8 +1174,9 @@ class Engine:
         if isinstance(actor, Console):
             return
         with self.lock:
-            # ログインの失敗とは別に数える。外からの失敗で、作業中の管理者を止めさせない
-            scopes = self._scopes("confirm", actor, remote)
+            # ログインの失敗とは別に数える。外からの失敗で、作業中の管理者を止めさせない。
+            # ここまで来られるのはログイン済みの管理者だけなので、接続元ごとの合計は使わない
+            scopes = {k: v for k, v in self._scopes("confirm", actor, remote).items() if ":ip:" not in k}
             if self._locked(scopes):
                 raise UserError("失敗が続いたため一時的に制限しています")
             self._fail(*scopes)
