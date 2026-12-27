@@ -95,7 +95,7 @@ https_port 0.0.0.0:{HTTPS_PORT} intercept ssl-bump {tls}
 http_port 127.0.0.1:{FORWARD_PORT}
 # 自動設定 (PAC) を使う端末用
 http_port 0.0.0.0:{EXPLICIT_PORT} ssl-bump {tls}
-sslcrtd_program {distro.SQUID_LIB}/security_file_certgen -s /var/lib/vpngate-proxy/ssl_db -M 16MB
+sslcrtd_program {distro.SQUID_LIB}/security_file_certgen -s /run/vpngate-proxy/ssl_db -M 16MB
 sslcrtd_children 8 startup=1 idle=1
 tls_outgoing_options min-version=1.2
 visible_hostname vpngate

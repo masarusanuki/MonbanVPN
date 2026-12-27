@@ -62,6 +62,11 @@ Version 0.3.0 was audited with Fable 5.2, and the problems below are fixed. None
 - [軽] 配布と手引きの改善  
   [Low] Distribution and documentation
 
+### 修正 / Fixed
+
+- 別のサーバーのバックアップを復元すると、HTTPS の復号で証明書の警告が出続けることがある問題を直しました。  
+  After restoring a backup from another server, HTTPS inspection could keep causing certificate warnings. This is fixed.
+
 ### 既知の問題 / Known issues
 
 - **プロキシの記録には、抜け道がある**: プロキシを通るのは TCP 80 番と 443 番だけです。ほかのポートの Web サイトは、宛先の IP アドレスとポートが通信記録に残りますが、サイト名や URL は残りません。また、復号しない接続のサイト名は端末の自己申告なので、偽ることができます。実際の宛先は、通信記録の IP アドレスで確かめてください。  

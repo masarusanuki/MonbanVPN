@@ -37,6 +37,7 @@ bash packaging/install.sh %{buildroot} rhel
 getent passwd vpngate_secure_proxy >/dev/null || systemd-sysusers --inline 'u vpngate_secure_proxy - "vpngate web proxy" - -'
 
 %post
+rm -rf /var/lib/vpngate-proxy    # 0.3.0 まで、作った証明書を置いていた場所
 # 手で変えた設定が残っていても、認証サーバーの新しいポートに合わせる
 sed -i 's/127\.0\.0\.1:1812$/127.0.0.1:572/; s/127\.0\.0\.1:1813$/127.0.0.1:573/' %{_sysconfdir}/vpngate/radius/radiusclient.conf
 [ ! -e %{_sysconfdir}/vpngate/proxy/ca.pem ] || chown -h root:vpngate_secure_proxy %{_sysconfdir}/vpngate/proxy/ca.pem    # 0.3.0 までは squid
