@@ -53,9 +53,20 @@ sh(CTL + "set access admin_vpn="); ok("許可を外すと、すぐに開けな�
 sh(CTL + "set access admin_vpn=cli1")       # この後、利用者を消すと外れることを見る
 
 ok("一般ユーザーは使えない", "root で" in sh("runuser -u nobody -- /usr/sbin/monban_vpn_ctl user-list"))
-r = sh(CTL + "client-file windows /tmp/w8.ps1; stat -c%a /tmp/w8.ps1; rm -f /tmp/w8.ps1"); ok("端末用のファイル", r.endswith("600"), r)
-r = sh(CTL + "client-file windows-zip /tmp/w8.zip; python3 -c \"import zipfile; z=zipfile.ZipFile('/tmp/w8.zip'); print(z.namelist()); print(z.read('setup.cmd').decode()[:40])\"; rm -f /tmp/w8.zip")
+r = sh(CTL + "client-file windows /tmp/w8.ps1; stat -c%a /tmp/w8.ps1"); ok("端末用のファイル", r.endswith("600"), r)
+r = sh(CTL + "client-file windows-zip /tmp/w8.zip; python3 -c \"import zipfile; z=zipfile.ZipFile('/tmp/w8.zip'); print(z.namelist()); print(z.read('setup.cmd').decode()[:40])\"")
 ok("Windows に渡す設定パッケージ", "setup.cmd" in r and "vpn-windows.ps1" in r and "@echo off" in r, r[-300:])
+sh(CTL + "client-file mac-profile /tmp/w8.mobileconfig; " + CTL + "client-file mac-script /tmp/w8.sh; " + CTL + "psk-show > /tmp/psk8")
+leak = sh('''python3 - <<'P'
+import zipfile
+psk = open("/tmp/psk8").read().strip().encode()
+bad = [n for n in ("/tmp/w8.ps1", "/tmp/w8.mobileconfig", "/tmp/w8.sh") if psk in open(n, "rb").read()]
+z = zipfile.ZipFile("/tmp/w8.zip")
+bad += [n for n in z.namelist() if psk in z.read(n)]
+print("ない" if psk and not bad else bad)
+P''')
+ok("配るファイルに共通フレーズが入らない", leak.strip() == "ない", leak)
+sh("rm -f /tmp/w8.ps1 /tmp/w8.zip /tmp/w8.mobileconfig /tmp/w8.sh /tmp/psk8")
 r = sh(CTL + "user-delete cli1 < /dev/null"); ok("確認なしでは消さない", "--yes" in r, r)
 sh(CTL + "user-delete cli1 --yes"); ok("削除", "cli1" not in sh(CTL + "user-list"))
 r = sh(CTL + "show access"); ok("利用者を消すと、管理画面の許可も消える", "cli1" not in r, r)

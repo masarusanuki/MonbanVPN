@@ -28,8 +28,11 @@ user("free"); user("office")
 
 # --- VPN の接続元 ---
 ok("接続", up("c1", "free").startswith("10.99."))
+ok("制限の前は届く", reach("c1", "192.168.50.10"))
 r = access(vpn_allow="203.0.113.3"); ok("接続元を制限", "HTTP=303" in r, r[-300:]); time.sleep(2)
-ok("許可外になった接続を切断", not reach("c1", "192.168.50.10", tries=1)); down("c1")
+ok("許可外になった接続は通信できない", not reach("c1", "192.168.50.10", tries=1))
+r = sh("monban_vpn_ctl session-list")
+ok("許可外になった接続を切断", "free" not in r, r[-300:]); down("c1")
 r = up("c1", "free"); ok("許可外は共通フレーズが正しくても IPsec を張れない", r.startswith("ipsec-failed"), r); down("c1")
 ok("遮断を記録", "SRC=203.0.113.2" in sh("dmesg | grep monban_vpn_source"))
 r = up("c3", "office"); ok("許可した接続元は使える", r.startswith("10.99.") and reach("c3", "192.168.50.10"), r); down("c3")

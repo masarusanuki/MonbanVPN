@@ -64,6 +64,8 @@ ok("元の設定に戻す", "保存しました" in sh("monban_vpn_ctl set netwo
 ok("コード入力前: LAN に届かない", "LAN-OK" not in curl("c1", "http://192.168.50.10/"))
 ok("コード入力前: 社内への HTTP は認証ページへ", "302 http://10.99.0.1/" in curl("c1", "http://192.168.50.10/x", "-o /dev/null -w '%{http_code} %{redirect_url}'"))
 ok("コード入力前: 設定した DNS サーバーは使える", sh("ip netns exec c1 dig +short +time=3 @192.168.50.10 x.example") == "192.168.50.10")
+ok("コード入力前の DNS も、通信の記録に残る",
+   any("53 (DNS)" in ui("/traffic?user=alice&proto=UDP") or time.sleep(2) for _ in range(8)), ui("/traffic?user=alice&proto=UDP")[-400:])
 r = sh("ip netns exec c1 dig +short +time=2 +tries=1 @192.168.50.66 x.example"); ok("コード入力前: ほかの社内の DNS は使えない", "192.168" not in r.replace("192.168.50.66", ""), r)
 ok("コード入力前: HTTPS/SSH/ping 遮断", sh("ip netns exec c1 bash -c 'for p in 22 443 8443 9090; do timeout 2 bash -c \"</dev/tcp/192.168.50.10/$p\" 2>/dev/null && echo open; timeout 2 bash -c \"</dev/tcp/192.168.50.1/$p\" 2>/dev/null && echo open; done; ping -c1 -W1 192.168.50.10 | grep \"1 received\"'") == "")
 page = curl("c1", "http://10.99.0.1/"); ok("認証ページ表示", "確認コード" in page and "al***@example.jp" in page, page)

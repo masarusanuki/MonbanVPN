@@ -1,4 +1,4 @@
-"""LAN 側の擬似サーバー: HTTP (80), DNS (53), SMTPS (465, メールを /tmp/mail に保存), syslog (514/udp)"""
+"""LAN 側の擬似サーバー: HTTP (80), DNS (53), SMTPS (465, メールを /tmp/mail に保存), syslog (514/udp), UDP の反射 (443/444)"""
 import http.server, os, socketserver, ssl, struct, sys, threading
 LIMIT, busy = threading.Semaphore(int(os.environ.get("SMTP_LIMIT", 1000))), []       # 同時接続を制限するメールサーバーの再現
 class Web(http.server.BaseHTTPRequestHandler):
@@ -9,6 +9,10 @@ class Dns(socketserver.BaseRequestHandler):
     def handle(self):
         d, s = self.request; end = d.index(b"\0", 12) + 5
         s.sendto(d[:2] + struct.pack("!5H", 0x8180, 1, 1, 0, 0) + d[12:end] + struct.pack("!HHHIH", 0xC00C, 1, 1, 5, 4) + bytes([192, 168, 50, 10]), self.client_address)
+class Echo(socketserver.BaseRequestHandler):
+    """UDP に返事をする。遮断されたのか、受け手がいないだけなのかを見分けるために要る"""
+    def handle(self):
+        d, s = self.request; s.sendto(b"UDP-OK", self.client_address)
 class Smtp(socketserver.StreamRequestHandler):
     def handle(self):
         if not LIMIT.acquire(blocking=False):
@@ -46,5 +50,6 @@ class Log(socketserver.BaseRequestHandler):
 class Https(http.server.ThreadingHTTPServer):
     def get_request(self):
         s, a = super().get_request(); s.settimeout(5); return ctx.wrap_socket(s, server_side=True, do_handshake_on_connect=False), a
-for srv in (Https(("", 443), Web), http.server.ThreadingHTTPServer(("", 80), Web), socketserver.UDPServer(("", 53), Dns), Tls(("", 465), Smtp), socketserver.UDPServer(("", 514), Log)):
+for srv in (Https(("", 443), Web), http.server.ThreadingHTTPServer(("", 80), Web), socketserver.UDPServer(("", 53), Dns), Tls(("", 465), Smtp), socketserver.UDPServer(("", 514), Log),
+            socketserver.UDPServer(("", 443), Echo), socketserver.UDPServer(("", 444), Echo)):
     threading.Thread(target=srv.serve_forever).start()

@@ -14,8 +14,8 @@ ok("ユーザー作成", "HTTP=200" in r, r[-300:])
 # --- L2TP サービスの囲い: 中の root から、外の root に命令できない ---
 ip = up("c3", "aud"); ok("囲いの中の pppd で接続", ip.startswith("10.99."), ip)
 IN = "nsenter -m -t $(systemctl show -P MainPID monban_vpn_l2tp) "
-ok("systemd と D-Bus の口が見えない", sh(IN + "ls /run/systemd /run") == sh("printf '/run:\\nsystemd\\nmonban_vpn\\n\\n/run/systemd:\\njournal'")
-   or "private" not in sh(IN + "ls /run/systemd /run"), sh(IN + "ls /run/systemd /run"))
+run_ls = sh(IN + "ls /run/systemd /run")
+ok("systemd と D-Bus の口が見えない", "monban_vpn" in run_ls and "private" not in run_ls, run_ls[:300])
 r = sh(IN + "systemd-run --wait touch /run/escaped"); ok("systemd に頼んで外で実行できない", "ailed to connect" in r and not sh("ls /run/escaped 2>/dev/null"), r)
 ok("管理者を作れる口は見えない", "l2tp" in sh(IN + "ls /run/monban_vpn") and "root.sock" not in sh(IN + "ls /run/monban_vpn"), sh(IN + "ls /run/monban_vpn"))
 ok("カーネルの設定を書き換えられない", "ead-only" in sh(IN + "sh -c 'echo x > /proc/sys/kernel/core_pattern'"))

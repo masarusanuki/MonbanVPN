@@ -166,12 +166,12 @@ table {TABLE} {{
     @th,65,1 1 goto l2tp_guess_long
     meta mark . @th,80,32 @l2tp_ids return
     add @l2tp_tries {{ meta mark limit rate 6/minute burst 10 packets }} add @l2tp_ids {{ meta mark . @th,80,32 timeout 1h }} return
-    drop
+    counter drop
   }}
   chain l2tp_guess_long {{
     meta mark . @th,96,32 @l2tp_ids return
     add @l2tp_tries {{ meta mark limit rate 6/minute burst 10 packets }} add @l2tp_ids {{ meta mark . @th,96,32 timeout 1h }} return
-    drop
+    counter drop
   }}
 
   chain early {{

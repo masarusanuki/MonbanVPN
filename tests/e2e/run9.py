@@ -65,5 +65,6 @@ for confined in (False, True):
         done = f"{EVIL} loaded" in out if mark else sh(f"ls {L2TP}/evil.txt").startswith("/run")
         ok(("奪われた core が、pppd の設定で" if confined else "(囲いなしなら成功する) pppd の設定で") + what + ("ことはできない" if confined else ""), done != confined, out[-300:])
 sh(f"rm -f {UNIT} {PROBE} {L2TP}/evil.* {EVIL}; systemctl daemon-reload")
+ok("拒否の記録を見つけられる", denials(), "奪われた core の試みでも、拒否が 1 件も見つからない")
 ok("試した後も core と l2tp は動いている", sh("systemctl is-active monban_vpn_core monban_vpn_l2tp").split() == ["active"] * 2)
 finish()

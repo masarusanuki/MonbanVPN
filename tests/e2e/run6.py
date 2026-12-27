@@ -66,6 +66,9 @@ for flags, extra in ((0x0002, 0), (0x4002, 1)):
     time.sleep(3)
     seen = sh("cat /tmp/inject.log /tmp/inject2.log")
     ok("番号を探して他人の L2TP セッションへ割り込むことはできない", "9999:" not in seen and "INJECT" not in seen, seen)
+    # 届かなかった理由が「見張りで止めた」ことであると確かめる (IPsec の有無で落ちていては、この試験の意味がない)
+    guard = sh("nft list chain inet monban_vpn l2tp_guess; nft list chain inet monban_vpn l2tp_guess_long")
+    ok("止めたのは番号の見張り", sum(int(n) for n in re.findall(r"counter packets (\d+)", guard)) > 0, guard)
 else:
     ok("セッション番号を調べられた", False, dev + sh("cat /proc/net/pppol2tp"))
 down("c1", "c3")

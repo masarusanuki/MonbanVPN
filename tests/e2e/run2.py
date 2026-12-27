@@ -49,8 +49,12 @@ ok("HTTPS は復号せず通る (本物の証明書)", "LAN-OK" in curl("c1", "h
 ok("禁止サイトを遮断", "LAN-OK" not in curl("c3", "http://bad.example/") + curl("c3", "https://bad.example/", "-k"))
 ok("拒否した宛先はプロキシ経由でも遮断", "LAN-OK" in curl("lan", "http://192.168.50.66/") and "served-by 192.168.50.66" not in
    curl("c3", "http://192.168.50.66/") + curl("c3", "http://192.168.50.10/", "-H 'Host: 192.168.50.66'"))
-ok("プロキシからサーバー自身へは届かない", "<title>VPN" not in curl("c3", "https://192.168.50.1:8443/login", "-k"))
-ok("HTTP/3 (UDP 443) は遮断", sh("ip netns exec c3 python3 -c \"import socket;s=socket.socket(2,2);s.settimeout(2);s.connect(('192.168.50.10',443));s.send(b'x');s.recv(9)\" 2>&1 | grep -ciE 'refused|unreach|prohibit|host'") != "0")
+X = "-x http://10.99.0.1:578 -w ' code=%{http_code}'"
+r = curl("c3", "https://192.168.50.1:8443/login", "-k " + X)
+ok("プロキシからサーバー自身へは届かない", "<title>VPN" not in r and "code=200" not in r, r[-200:])
+udp = lambda port: sh("ip netns exec c3 python3 -c \"import socket;s=socket.socket(2,2);s.settimeout(2)\ns.sendto(b'x',('192.168.50.10',%d))\nprint(s.recv(9))\" 2>&1" % port)
+ok("UDP の受け手は生きている (遮断の比較用)", "UDP-OK" in udp(444), udp(444)[-120:])
+ok("HTTP/3 (UDP 443) は遮断", "UDP-OK" not in udp(443), udp(443)[-120:])
 time.sleep(1); page = ui("/web")
 ok("誰がどこへ接続したかを記録", re.search(r"erin.*?http://web\.example/page", page, re.S) and re.search(r"dave.*?https://web\.example", page, re.S), re.sub("<[^>]+>", " ", page)[-900:])
 ok("? 以降と HTTPS のパスは記録しない", "secret=abc" not in page and "privatepath" not in page)

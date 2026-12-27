@@ -2341,7 +2341,9 @@ class Web(Base):
         self.assertEqual((r.status_code, r.text), (200, "Microsoft Connect Test"), "転送すると Windows が VPN を切る")
         r = c.get("/x", base_url="http://www.example.com", environ_base=env)
         self.assertEqual((r.status_code, r.headers["Location"]), (302, base + "/"))
-        self.assertIn("al***@example.jp", c.get("/", base_url=base, environ_base=env).text)
+        page = c.get("/", base_url=base, environ_base=env)
+        self.assertIn("al***@example.jp", page.text)
+        self.assertIn("default-src 'none'", page.headers["Content-Security-Policy"])      # 認証ページにも同じ守り
 
         def verify(code, origin=base, addr=ip):
             return c.post("/verify", base_url=base, environ_base={"REMOTE_ADDR": addr},
