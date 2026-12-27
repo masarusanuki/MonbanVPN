@@ -3,17 +3,22 @@
 1 件ごとに DB・journald・JSON Lines ファイルへ書き、必要なら外部 syslog にも送る。
 各行は直前の行の MAC を含む鍵つきハッシュ鎖になっていて、書き換え・削除・並べ替えを検出できる。
 """
+from __future__ import annotations
+
 import hmac
 import json
 import logging
 import os
 import queue
-import re
 import socket
+import sqlite3
 import ssl
 import threading
 import time
 import unicodedata
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Any, cast
 
 log = logging.getLogger("monban_vpn.audit")
 
@@ -27,23 +32,23 @@ NOTICE = {"psk.viewed", "psk.rotated", "settings.updated", "network.updated", "u
           "access.updated", "access.reset"}
 
 
-def severity(kind):
+def severity(kind: str) -> str:
     return "warning" if kind in WARNING else "notice" if kind in NOTICE else "info"
 
 
 class Forwarder:
     """外部 syslog (RFC 5424) への転送。詰まっても VPN 本体を待たせない。"""
 
-    def __init__(self):
-        self.queue = queue.Queue(maxsize=5000)
-        self.target = None
+    def __init__(self) -> None:
+        self.queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=5000)
+        self.target: tuple[str, int, str] | None = None
         self.dropped = 0
         threading.Thread(target=self._run, daemon=True).start()
 
-    def configure(self, host, port, proto):
+    def configure(self, host: str, port: int | str, proto: str) -> None:
         self.target = (host, int(port), proto) if host else None
 
-    def put(self, record):
+    def put(self, record: dict[str, Any]) -> None:
         if self.target:
             try:
                 self.queue.put_nowait(record)
@@ -51,13 +56,13 @@ class Forwarder:
                 self.dropped += 1
 
     @staticmethod
-    def format(record):
+    def format(record: dict[str, Any]) -> bytes:
         level = {"warning": 4, "notice": 5}.get(record["severity"], 6)
         ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(record["ts"]))
         body = json.dumps(record, ensure_ascii=False)
         return f"<{13 * 8 + level}>1 {ts} {socket.gethostname()} monban_vpn - {record['kind']} - {body}".encode()
 
-    def _run(self):
+    def _run(self) -> None:
         conn, current = None, None
         while True:
             record = self.queue.get()
@@ -88,7 +93,7 @@ class Forwarder:
                     time.sleep(10)
 
 
-def clean(value):
+def clean(value: Any) -> Any:
     """表示の順序を変える文字や制御文字で、ログを読み違えさせない。"""
     if isinstance(value, str):
         return "".join("?" if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") else c for c in value)
@@ -98,7 +103,8 @@ def clean(value):
 
 
 class Audit:
-    def __init__(self, db, lock, key, path=None, clock=time.time):
+    def __init__(self, db: sqlite3.Connection, lock: AbstractContextManager[Any], key: bytes, path: str | None = None,
+                 clock: Callable[[], float] = time.time) -> None:
         self.db, self.lock, self.clock, self.path = db, lock, clock, path
         self.key = hmac.digest(key, b"vpngate audit chain", "sha256")
         self.forwarder = Forwarder()
@@ -113,24 +119,24 @@ class Audit:
             if base:
                 self.write("log.base_sealed", "system")
 
-    def _mac(self, prev, ts, kind, actor, remote, detail):
+    def _mac(self, prev: str, ts: float, kind: str, actor: str, remote: str, detail: str) -> str:
         text = json.dumps([prev, repr(ts), kind, actor, remote, detail], ensure_ascii=False)
         return hmac.digest(self.key, text.encode(), "sha256").hex()
 
-    def _last_mac(self):
+    def _last_mac(self) -> str:
         row = self.db.execute("SELECT mac FROM events ORDER BY id DESC LIMIT 1").fetchone()
         return row["mac"] if row else ""
 
-    def _head_mac(self, last_id, mac, label="head2"):
+    def _head_mac(self, last_id: int, mac: str, label: str = "head2") -> str:
         return hmac.digest(self.key, f"{label}:{last_id}:{mac}".encode(), "sha256").hex()
 
-    def _base_mac(self, mac):
+    def _base_mac(self, mac: str) -> str:
         return hmac.digest(self.key, f"base:{mac}".encode(), "sha256").hex()
 
-    def _seal_base(self, mac):
+    def _seal_base(self, mac: str) -> None:
         self.db.execute("REPLACE INTO audit_base VALUES(1,?)", (mac + "." + self._base_mac(mac),))
 
-    def write(self, kind, actor="", remote="", **detail):
+    def write(self, kind: str, actor: str = "", remote: str = "", **detail: Any) -> None:
         # ログ行の偽造 (改行の挿入など) を防ぐ
         actor, remote = ("".join(c if c.isprintable() else "?" for c in str(v))[:200] for v in (actor, remote))
         detail = clean(detail)
@@ -145,14 +151,15 @@ class Audit:
             try:
                 cur = self.db.execute("INSERT INTO events(ts,kind,actor,remote,detail,mac) VALUES(?,?,?,?,?,?)",
                                       (ts, kind, actor, remote, text, mac))
+                row_id = cast(int, cur.lastrowid)
                 # 末尾の切り捨ても検出できるよう、最新行を別に封印しておく
                 self.db.execute("REPLACE INTO audit_head VALUES(1,?,?)",
-                                (cur.lastrowid, self._head_mac(cur.lastrowid, mac)))
+                                (row_id, self._head_mac(row_id, mac)))
                 self.db.execute("COMMIT")
             except BaseException:
                 self.db.execute("ROLLBACK")
                 raise
-            record = {"id": cur.lastrowid, "ts": ts, "severity": severity(kind), "kind": kind,
+            record = {"id": row_id, "ts": ts, "severity": severity(kind), "kind": kind,
                       "actor": actor, "remote": remote, "detail": detail, "mac": mac}
             line = json.dumps(record, ensure_ascii=False)
             if self.path:
@@ -165,10 +172,11 @@ class Audit:
         log.log(logging.WARNING if record["severity"] == "warning" else logging.INFO, "%s", line)
         self.forwarder.put(record)
 
-    def verify(self):
+    def verify(self) -> dict[str, Any]:
         """鎖をたどり、最初に壊れている行の id を返す (正常なら None)。"""
         with self.lock:
-            prev, last, count = None, 0, 0
+            last, count = 0, 0
+            prev: str | None = None
             for r in self.db.execute("SELECT * FROM events ORDER BY id"):
                 if prev is None:        # 保持期限で削除した直後の先頭は、直前の MAC を保存してある
                     base = self.db.execute("SELECT mac FROM audit_base").fetchone()
@@ -180,11 +188,11 @@ class Audit:
                 prev, last, count = r["mac"], r["id"], count + 1
             head = self.db.execute("SELECT * FROM audit_head").fetchone()
             # 起動のたびに必ず 1 件書くので、空なら消されている
-            if head is None or not count or head["last"] != last or head["mac"] != self._head_mac(last, prev):
+            if head is None or not count or head["last"] != last or head["mac"] != self._head_mac(last, prev or ""):
                 return {"ok": False, "count": count, "bad_id": last + 1}
             return {"ok": True, "count": count, "bad_id": None}
 
-    def prune(self, days):
+    def prune(self, days: int) -> None:
         with self.lock:
             row = self.db.execute("SELECT id,mac FROM events WHERE ts<? ORDER BY id DESC LIMIT 1",
                                   (self.clock() - days * 86400,)).fetchone()

@@ -3,6 +3,8 @@
 ここに置くのは管理画面から変えると自分を締め出しかねない項目だけ。
 アドレス割り当てなどの設定は管理画面 (network.py) で扱う。
 """
+from __future__ import annotations
+
 import ipaddress
 import os
 import re
@@ -23,7 +25,7 @@ PORTAL_HTTP, CAPTIVE_DNS = 570, 571
 class Config:
     wan_iface: str
     admin_port: int
-    admin_networks: tuple
+    admin_networks: tuple[ipaddress.IPv4Network, ...]
     route_others: bool = False  # VPN と関係のない、WAN 側から来た通信も転送する
     portal_url: str = ""        # 空なら http://<ゲートウェイ IP>/
     state_dir: str = "/var/lib/monban_vpn"
@@ -33,7 +35,7 @@ class Config:
     psk_file: str = distro.SWANCTL + "/conf.d/monban_vpn_secrets.conf"
 
 
-def load(path=None):
+def load(path: str | None = None) -> Config:
     with open(path or DEFAULT_PATH, "rb") as f:
         raw = tomllib.load(f)
     wan, port = raw["wan_iface"], int(raw.get("admin_port", 8443))
@@ -55,12 +57,12 @@ def load(path=None):
     return Config(wan, port, nets, others, url)
 
 
-def psk_text(psk):
+def psk_text(psk: str) -> str:
     """swanctl の設定ファイルの中身。"""
     return ("# monban_vpn が管理しています。手で編集しないでください\n"
             f'secrets {{\n  ike-monban_vpn {{\n    secret = "{psk}"\n  }}\n}}\n')
 
 
-def find_psk(text):
+def find_psk(text: str) -> str | None:
     found = re.search(r'^\s*secret = "([^"\n]+)', text, re.M)
     return found and found[1]

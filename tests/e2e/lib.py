@@ -1,6 +1,6 @@
 """結合テストの共通部品。"""
 import concurrent.futures as cf
-import json, os, re, subprocess, sys, time
+import os, re, subprocess, time
 
 PW, ADMIN = "Correct-Horse-9", "Admin-Battery-77"
 A = "https://192.168.50.1:8443"

@@ -170,7 +170,10 @@ sudo monban_vpn_ctl restore /root/monban_vpn.backup    # 復元 (接続中の利
 packaging/build-rpm.sh                  # RPM を dist/ に作る (podman があればどこでも可)
 packaging/build-deb.sh                  # Ubuntu 用の deb を dist/ に作る (同じ)
 python3 -m unittest discover -s tests   # 単体テスト (root と nft、squid があれば設定の検証も行う)
+pip install -r tests/requirements-check.txt && mypy && ruff check   # 型検査と静的検査
 ```
+
+`monban_vpn/` の関数には必ず型を書きます。書き忘れや食い違いがあると CI が失敗します。
 
 `tests/e2e/load.py` は、100 台が一斉に接続する負荷試験です。
 

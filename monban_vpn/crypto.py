@@ -1,4 +1,6 @@
 """暗号まわり: MS-CHAPv2 (RFC 2759)、保存データの暗号化、管理者パスワード、ワンタイムコード。"""
+from __future__ import annotations
+
 import hashlib
 import hmac
 import os
@@ -22,11 +24,11 @@ CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 CODE_LENGTH = 8
 
 
-def md4(data):
+def md4(data: bytes) -> bytes:
     """RFC 1320。OpenSSL 3 では MD4 が無効なので MS-CHAPv2 専用に実装する。"""
     mask = 0xFFFFFFFF
 
-    def rol(x, n):
+    def rol(x: int, n: int) -> int:
         x &= mask
         return ((x << n) | (x >> (32 - n))) & mask
 
@@ -50,28 +52,29 @@ def md4(data):
     return struct.pack("<4I", a, b, c, d)
 
 
-def nt_hash(password):
+def nt_hash(password: str) -> bytes:
     return md4(password.encode("utf-16-le"))
 
 
-def _des(key7, block):
+def _des(key7: bytes, block: bytes) -> bytes:
     bits = int.from_bytes(key7, "big")
     key = bytes(((bits >> (49 - 7 * i)) & 0x7F) << 1 for i in range(8))
     enc = Cipher(TripleDES(key * 3), modes.ECB()).encryptor()
     return enc.update(block) + enc.finalize()
 
 
-def mschapv2_challenge(peer_challenge, auth_challenge, username):
+def mschapv2_challenge(peer_challenge: bytes, auth_challenge: bytes, username: str) -> bytes:
     return hashlib.sha1(peer_challenge + auth_challenge + username.encode()).digest()[:8]
 
 
-def mschapv2_nt_response(nthash, peer_challenge, auth_challenge, username):
+def mschapv2_nt_response(nthash: bytes, peer_challenge: bytes, auth_challenge: bytes, username: str) -> bytes:
     challenge = mschapv2_challenge(peer_challenge, auth_challenge, username)
     key = nthash + b"\x00" * 5
     return b"".join(_des(key[i:i + 7], challenge) for i in (0, 7, 14))
 
 
-def mschapv2_authenticator(nthash, nt_response, peer_challenge, auth_challenge, username):
+def mschapv2_authenticator(nthash: bytes, nt_response: bytes, peer_challenge: bytes, auth_challenge: bytes,
+                           username: str) -> str:
     digest = hashlib.sha1(md4(nthash) + nt_response
                           + b"Magic server to client signing constant").digest()
     challenge = mschapv2_challenge(peer_challenge, auth_challenge, username)
@@ -83,14 +86,14 @@ def mschapv2_authenticator(nthash, nt_response, peer_challenge, auth_challenge, 
 class Vault:
     """NT ハッシュや SMTP パスワードを DB に置く前に AES-256-GCM で暗号化する。"""
 
-    def __init__(self, key):
+    def __init__(self, key: bytes) -> None:
         if len(key) != 32:
             raise ValueError("master key は 32 バイトである必要があります")
         self.key = key
         self._aead = AESGCM(key)
 
     @classmethod
-    def from_file(cls, path):
+    def from_file(cls, path: str) -> Vault:
         try:
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
@@ -103,11 +106,11 @@ class Vault:
                 raise PermissionError(f"{path} の権限が緩すぎます (0600 にしてください)")
             return cls(f.read())
 
-    def seal(self, data, context):
+    def seal(self, data: bytes, context: str) -> bytes:
         nonce = os.urandom(12)
         return nonce + self._aead.encrypt(nonce, data, context.encode())
 
-    def open(self, blob, context):
+    def open(self, blob: bytes, context: str) -> bytes:
         try:
             return self._aead.decrypt(blob[:12], blob[12:], context.encode())
         except InvalidTag:
@@ -119,12 +122,12 @@ _DUMMY = _hasher.hash(secrets.token_hex(16))
 _hashing = threading.BoundedSemaphore(4)    # 1 回に 64 MB を使う。同時に何十も走らせてメモリーを使い切らせない
 
 
-def hash_password(password):
+def hash_password(password: str) -> str:
     with _hashing:
         return _hasher.hash(password)
 
 
-def check_password(stored, password):
+def check_password(stored: str | None, password: str) -> bool:
     """stored が None でも同じ時間をかけ、アカウントの有無を漏らさない。"""
     try:
         with _hashing:
@@ -134,32 +137,32 @@ def check_password(stored, password):
     return ok and stored is not None
 
 
-def new_code():
+def new_code() -> str:
     return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
 
 
-def format_code(code):
+def format_code(code: str) -> str:
     return code[:4] + "-" + code[4:]
 
 
-def normalize_code(text):
+def normalize_code(text: object) -> str:
     return "".join(ch for ch in str(text).upper() if ch.isalnum())[:32]
 
 
 class CodeHash:
     """コードの平文を保持しないための、使い捨て鍵つきハッシュ。"""
 
-    def __init__(self, code):
+    def __init__(self, code: str) -> None:
         self._key = os.urandom(32)
         self._mac = self._digest(code)
 
-    def _digest(self, code):
+    def _digest(self, code: str) -> bytes:
         return hmac.digest(self._key, code.encode(), "sha256")
 
-    def matches(self, text):
+    def matches(self, text: object) -> bool:
         return hmac.compare_digest(self._mac, self._digest(normalize_code(text)))
 
 
-def generate_secret(length=20):
+def generate_secret(length: int = 20) -> str:
     alphabet = "23456789abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ"
     return "".join(secrets.choice(alphabet) for _ in range(length))

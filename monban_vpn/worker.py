@@ -1,7 +1,10 @@
 """gunicorn のワーカー。要求を送り終えない接続を切り、少数の相手に全スレッドを占有させない。"""
+from __future__ import annotations
+
 import io
 import socket
 import threading
+from typing import Any
 
 from gunicorn.workers.gthread import ThreadWorker
 
@@ -10,9 +13,9 @@ MAX_BODY = 64 * 1024    # admin.py の MAX_CONTENT_LENGTH と同じ
 
 
 class Worker(ThreadWorker):
-    def handle(self, conn):
+    def handle(self, conn: Any) -> Any:
         # SSLSocket.shutdown は受信中のスレッドと競合するので、元のソケットの操作で切る
-        def expire():
+        def expire() -> None:
             try:
                 socket.socket.shutdown(conn.sock, socket.SHUT_RDWR)
             except OSError:
@@ -25,7 +28,7 @@ class Worker(ThreadWorker):
         finally:
             conn.deadline.cancel()
 
-    def handle_request(self, req, conn):
+    def handle_request(self, req: Any, conn: Any) -> Any:
         data = req.body.read(MAX_BODY + 1)
         conn.deadline.cancel()
         req.body = io.BytesIO(data)

@@ -3,6 +3,8 @@
 nftables の `log group` (NFLOG) で、新しい通信の最初のパケットのヘッダーだけを受け取る。
 続きのパケットはここを通らないので、通信速度には影響しない。本文は受け取らない。
 """
+from __future__ import annotations
+
 import errno
 import ipaddress
 import logging
@@ -13,6 +15,8 @@ import sqlite3
 import struct
 import threading
 import time
+from collections.abc import Callable, Iterator
+from typing import Any
 
 log = logging.getLogger("monban_vpn.traffic")
 
@@ -35,20 +39,20 @@ SERVICES = {("TCP", 20): "FTP", ("TCP", 21): "FTP", ("TCP", 22): "SSH", ("TCP", 
             ("TCP", 5900): "VNC", ("TCP", 9100): "印刷"}
 
 
-def parse_packet(data):
+def parse_packet(data: bytes) -> tuple[str, str, str, int | None] | None:
     """IPv4 パケットの先頭から (送信元, 宛先, プロトコル名, 宛先ポート) を取り出す。"""
     if len(data) < 20 or data[0] >> 4 != 4:
         return None
     size, number = (data[0] & 15) * 4, data[9]
     first = not struct.unpack("!H", data[6:8])[0] & 0x1fff      # 分割された 2 個目以降にはポートがない
-    port = None
+    port: int | None = None
     if number in (6, 17, 132) and first and len(data) >= size + 4:
         port = struct.unpack("!H", data[size + 2:size + 4])[0]
     return (str(ipaddress.IPv4Address(data[12:16])), str(ipaddress.IPv4Address(data[16:20])),
             PROTOCOLS.get(number, f"IP {number}"), port)
 
 
-def _attrs(data):
+def _attrs(data: bytes) -> Iterator[tuple[int, bytes]]:
     while len(data) >= 4:
         size, kind = struct.unpack("=HH", data[:4])
         if size < 4:
@@ -57,7 +61,7 @@ def _attrs(data):
         data = data[(size + 3) & ~3:]
 
 
-def packets(data):
+def packets(data: bytes) -> Iterator[tuple[bytes, int]]:
     """netlink の受信データから、記録対象の (パケット, mark) を順に返す。"""
     while len(data) >= 16:
         size, kind = struct.unpack("=IH", data[:6])
@@ -77,13 +81,13 @@ def packets(data):
         data = data[(size + 3) & ~3:]
 
 
-def _config(group, attr, value):
+def _config(group: int, attr: int, value: bytes) -> bytes:
     body = struct.pack("!BBH", 0, 0, group) + struct.pack("=HH", 4 + len(value), attr) + value
     body += b"\0" * (-len(body) % 4)
     return struct.pack("=IHHII", 16 + len(body), 4 << 8 | 1, 5, 0, 0) + body     # REQUEST | ACK
 
 
-def _open(group, snaplen):
+def _open(group: int, snaplen: int) -> socket.socket:
     s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12)       # NETLINK_NETFILTER
     try:
         s.setsockopt(socket.SOL_SOCKET, 33, 4 << 20)                # SO_RCVBUFFORCE
@@ -98,7 +102,8 @@ def _open(group, snaplen):
     return s
 
 
-def receive(group, snaplen, handle, lose=lambda: None):
+def receive(group: int, snaplen: int, handle: Callable[[bytes, int], object],
+            lose: Callable[[], object] = lambda: None) -> None:
     """NFLOG の group を受け取り続ける (core の専用スレッド)。取りこぼすたびに lose を呼ぶ。"""
     while True:
         try:
@@ -119,18 +124,22 @@ def receive(group, snaplen, handle, lose=lambda: None):
         time.sleep(2)
 
 
-def add_device(db, table):
+def add_device(db: sqlite3.Connection, table: str) -> None:
     """以前の版の DB に、端末名の列を足す。"""
     if "device" not in {r["name"] for r in db.execute(f"PRAGMA table_info({table})")}:
         db.execute(f"ALTER TABLE {table} ADD COLUMN device TEXT NOT NULL DEFAULT ''")
 
 
-def has_room(path):
+def has_room(path: str) -> bool:
     return path == ":memory:" or shutil.disk_usage(os.path.dirname(path)).free > MIN_FREE
 
 
+Flow = tuple[str, str, str, str, str, int | None]      # (ユーザー, 端末, IP, 宛先, プロトコル, ポート)
+
+
 class TrafficLog:
-    def __init__(self, path, who, clock=time.time):
+    def __init__(self, path: str, who: Callable[[str], tuple[str, str]],
+                 clock: Callable[[], float] = time.time) -> None:
         if path != ":memory:":
             os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -144,9 +153,10 @@ class TrafficLog:
             CREATE INDEX IF NOT EXISTS traffic_user ON traffic(user, ts);
             CREATE INDEX IF NOT EXISTS traffic_dst ON traffic(dst, ts);""")
         add_device(self.db, "traffic")
-        self.lock, self.who, self.clock, self.buffer, self.lost = threading.Lock(), who, clock, {}, 0
-        self.path, self.kinds = path, {}        # kinds: ユーザー -> [1 分の始まり, 宛先の種類の数]
-        self.recent = {}        # 直近 1 分に書いた行: 宛先など -> (id, 時刻)
+        self.lock, self.who, self.clock, self.lost, self.path = threading.Lock(), who, clock, 0, path
+        self.buffer: dict[Flow, list[float]] = {}       # 宛先など -> [最初の時刻, 回数]
+        self.kinds: dict[str, list[float]] = {}         # ユーザー -> [1 分の始まり, 宛先の種類の数]
+        self.recent: dict[Flow, tuple[int | None, float]] = {}  # 直近 1 分に書いた行: 宛先など -> (id, 時刻)
         # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
         self.reader, self.read_lock = self.db, self.lock
         if path != ":memory:":
@@ -154,15 +164,15 @@ class TrafficLog:
             self.reader.row_factory = sqlite3.Row
             self.reader.execute("PRAGMA query_only=ON")
 
-    def add(self, packet, _mark=0):
+    def add(self, packet: bytes, _mark: int = 0) -> None:
         flow = parse_packet(packet)
         if flow:
             self.add_flow(self.clock(), *flow)
 
-    def add_flow(self, ts, ip, dst, proto, port):
+    def add_flow(self, ts: float, ip: str, dst: str, proto: str, port: int | None) -> None:
         with self.lock:                 # 数秒以内の同じ宛先への通信は 1 行にまとめ、回数を数える
             who = self.who(ip)
-            key = (*who, ip, dst, proto, port)
+            key: Flow = (*who, ip, dst, proto, port)
             if key not in self.buffer and key not in self.recent:
                 now = self.clock()
                 kinds = self.kinds.get(who[0])
@@ -173,7 +183,7 @@ class TrafficLog:
                     key = (*who, ip, OTHERS, proto, None)
             self.buffer.setdefault(key, [ts, 0])[1] += 1
 
-    def flush(self):
+    def flush(self) -> None:
         """数秒ごとに書く。同じ宛先への通信は 1 分間は同じ行に足し、行数を抑える。"""
         with self.lock:
             rows, self.buffer = self.buffer, {}
@@ -200,18 +210,20 @@ class TrafficLog:
                 if self.db.in_transaction:
                     self.db.execute("ROLLBACK")
 
-    def rename(self, user, ip, since, device):
+    def rename(self, user: str, ip: str, since: float, device: str) -> None:
         """端末名は接続の数秒後に確定することがある。それまでに書いた分を直す。"""
         self.flush()
         with self.lock:
             self.db.execute("UPDATE traffic SET device=? WHERE user=? AND ts>=? AND ip=?", (device, user, since, ip))
             self.recent = {}
 
-    def prune(self, days):
+    def prune(self, days: int) -> None:
         with self.lock:
             self.db.execute("DELETE FROM traffic WHERE ts<?", (self.clock() - days * 86400,))
 
-    def search(self, user="", text="", device="", proto="", port=None, since=None, until=None, before=None, limit=200):
+    def search(self, user: str = "", text: str = "", device: str = "", proto: str = "", port: int | None = None,
+               since: float | None = None, until: float | None = None, before: int | None = None,
+               limit: int = 200) -> list[dict[str, Any]]:
         self.flush()
         with self.read_lock:
             rows = self.reader.execute(
@@ -221,5 +233,5 @@ class TrafficLog:
                  text, text, text, device, device, proto, proto, port, port, max(1, min(int(limit), 20000)))).fetchall()
         return [dict(r) | {"service": SERVICES.get((r["proto"], r["port"]), "")} for r in rows]
 
-    def lose(self):
+    def lose(self) -> None:
         self.lost += 1          # 定期処理が監査ログに残す

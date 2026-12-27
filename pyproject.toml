@@ -1,0 +1,22 @@
+# 型検査と静的検査の設定だけを置く。パッケージの作成には使わない (packaging/ を参照)
+[tool.mypy]
+files = ["monban_vpn"]
+python_version = "3.12"
+check_untyped_defs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_any_generics = true
+strict_equality = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = "gunicorn.*"
+ignore_missing_imports = true
+
+[tool.ruff]
+target-version = "py312"
+line-length = 160
+
+[tool.ruff.lint]
+select = ["F", "B", "E9"]

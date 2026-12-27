@@ -1,10 +1,14 @@
 """特権を持つ唯一の常駐プロセス。DB・nftables・RADIUS・認証待ち DNS を受け持つ。"""
+from __future__ import annotations
+
 import logging
 import os
 import signal
 import socket
 import threading
 import time
+from collections.abc import Callable
+from typing import Any
 
 from . import captive_dns, config, crypto, db, network, origin, radius, rpc, traffic, wpad
 from .engine import Engine
@@ -24,11 +28,11 @@ ADMIN_METHODS = ("list_users", "create_user", "update_user", "reset_password", "
 CONFIRMED = {"create_user", "update_user", "reset_password", "unlock_user", "delete_user"}
 
 
-def admin_api(engine):
-    def guarded(name):
+def admin_api(engine: Engine) -> dict[str, Callable[..., Any]]:
+    def guarded(name: str) -> Callable[..., Any]:
         func = getattr(engine, name)
 
-        def run(token, remote, **params):
+        def run(token: str, remote: str, **params: Any) -> Any:
             session = engine.admin_session(token, remote)
             if not session or not session["complete"]:
                 raise UserError("ログインし直してください")
@@ -46,22 +50,22 @@ def admin_api(engine):
     return api
 
 
-def portal_api(engine):
+def portal_api(engine: Engine) -> dict[str, Callable[..., Any]]:
     return {"status": engine.portal_status, "verify": engine.portal_verify,
             "resend": engine.portal_resend, "ca": engine.portal_ca, "pac": engine.portal_pac}
 
 
-def ppp_api(engine):
+def ppp_api(engine: Engine) -> dict[str, Callable[..., Any]]:
     return {"session_up": engine.session_up, "session_down": engine.session_down}
 
 
-def root_api(engine):
+def root_api(engine: Engine) -> dict[str, Callable[..., Any]]:
     return {"admin_set": engine.cli_admin_set, "admin_delete": engine.cli_admin_delete,
             "admin_code": engine.cli_admin_code, "access_reset": engine.cli_access_reset,
             "backup_event": engine.cli_backup_event}
 
 
-def watch_firewall(engine):
+def watch_firewall(engine: Engine) -> None:
     while True:
         try:
             engine.fw.watch(engine.check_firewall)
@@ -70,14 +74,14 @@ def watch_firewall(engine):
         time.sleep(1)
 
 
-def notify(state):
+def notify(state: str) -> None:
     path = os.environ.get("NOTIFY_SOCKET")
     if path:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
             s.sendto(state.encode(), "\0" + path[1:] if path[0] == "@" else path)
 
 
-def main():
+def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
     os.umask(0o077)
     cfg = config.load()

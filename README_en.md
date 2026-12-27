@@ -174,7 +174,10 @@ Install the latest package with `sudo dnf install ./monban_vpn-latest.el10.noarc
 packaging/build-rpm.sh                  # build the RPM into dist/ (works anywhere with podman)
 packaging/build-deb.sh                  # build the Ubuntu package into dist/ (same)
 python3 -m unittest discover -s tests   # unit tests (as root with nft and squid, configs are checked too)
+pip install -r tests/requirements-check.txt && mypy && ruff check   # type and static checks
 ```
+
+Every function in `monban_vpn/` must have type annotations. CI fails if they are missing or do not match.
 
 `tests/e2e/` makes real IPsec connections inside a throwaway VM, and `tests/e2e/load.py` connects 100 devices at once. They rewrite the network and firewall, so **never run them on a production machine**. See [docs/architecture.md](docs/architecture.md) (Japanese) for the design and [docs/HISTORY.md](docs/HISTORY.md) (Japanese and English) for the history.
 

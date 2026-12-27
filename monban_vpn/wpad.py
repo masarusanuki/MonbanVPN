@@ -4,23 +4,28 @@ VPN 端末からの DHCPINFORM に、自動設定ファイル (PAC) の場所を
 要求は nftables の NFLOG で受け取るので、UDP 67 番を開かず、同じサーバーの DHCP サーバーとも衝突しない。
 設定を無視する端末の通信も強制転送でプロキシを通るため、これは利便性のためのもので、強制の手段ではない。
 """
+from __future__ import annotations
+
 import ipaddress
 import socket
 import struct
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from . import proxy
 from .dhcp import ACK, MAGIC, _checksum
+from .network import Network
 
 GROUP = 30321
 INFORM = 8
 RULE = f"limit rate 20/second burst 50 packets log group {GROUP} snaplen 1500 queue-threshold 1"
 
 
-def url(net):
+def url(net: Network) -> str:
     return f"http://{net.gateway_ip}/wpad.dat"
 
 
-def pac(web, net):
+def pac(web: Mapping[str, Any], net: Network) -> str:
     """PAC。プロキシにつながらない間 (コード入力前など) は直接通信し、認証ページへ誘導される。"""
     if web["mode"] == "off":
         return 'function FindProxyForURL(url, host) { return "DIRECT"; }\n'
@@ -34,7 +39,7 @@ def pac(web, net):
 """
 
 
-def answer(packet, net):
+def answer(packet: bytes, net: Network) -> bytes | None:
     """DHCPINFORM の IP パケットに対する応答の IP パケット。対象外なら None。"""
     if len(packet) < 28 or packet[0] >> 4 != 4 or packet[9] != 17:
         return None
@@ -68,11 +73,11 @@ def answer(packet, net):
     return head[:10] + struct.pack("!H", _checksum(head)) + head[12:] + udp
 
 
-def responder(get_net):
+def responder(get_net: Callable[[], Network]) -> Callable[..., None]:
     """NFLOG で受け取ったパケットに答える関数を作る。"""
     sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW)
 
-    def handle(packet, _mark=0):
+    def handle(packet: bytes, _mark: int = 0) -> None:
         reply = answer(packet, get_net())
         if reply:
             try:

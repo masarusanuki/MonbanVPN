@@ -19,7 +19,7 @@ env = "PATH=/usr/sbin:/usr/bin GATE=/run/gate PATIENCE=100 POLLS=250 taskset -c 
 
 def each(func, items=names, workers=None):
     with cf.ThreadPoolExecutor(workers or max(1, len(items))) as ex:
-        return dict(zip(items, ex.map(func, items)))
+        return dict(zip(items, ex.map(func, items), strict=False))
 
 
 def usage(unit):
@@ -28,7 +28,7 @@ def usage(unit):
 
 
 def total():
-    return [sum(x) for x in zip(*(usage(u) for u in UNITS.split()))]
+    return [sum(x) for x in zip(*(usage(u) for u in UNITS.split()), strict=False)]
 
 
 def story(n):
@@ -174,5 +174,5 @@ sh("rm -f /tmp/mail/*"); round_("一斉再接続", 180)
 free = reach([n for n in names if n not in mfa])
 ok("再接続後も通信できる", all("LAN-OK" in x for x in free.values()), [n for n, x in free.items() if "LAN-OK" not in x])
 log = sh("journalctl -k --no-pager | grep -ciE 'out of memory|table full'"); ok("メモリー不足と接続追跡のあふれなし", log == "0", log)
-log = sh(f"journalctl -u monban_vpn_core --since '-20min' --no-pager | grep -c 'traffic.lost'"); ok("通信記録の取りこぼしなし", log == "0", log)
+log = sh("journalctl -u monban_vpn_core --since '-20min' --no-pager | grep -c 'traffic.lost'"); ok("通信記録の取りこぼしなし", log == "0", log)
 finish()

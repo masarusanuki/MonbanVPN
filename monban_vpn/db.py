@@ -1,6 +1,12 @@
 """SQLite 永続化。開くのは root で動く core だけ。"""
+from __future__ import annotations
+
 import os
 import sqlite3
+from typing import Any
+
+# 表の 1 行。書き込む前の行は dict のまま渡すことがある
+Row = sqlite3.Row | dict[str, Any]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
@@ -55,7 +61,7 @@ ALTER TABLE usage_new RENAME TO usage""",
 VERSION = 1 + len(MIGRATIONS)
 
 
-def migrate(con):
+def migrate(con: sqlite3.Connection) -> None:
     version = con.execute("PRAGMA user_version").fetchone()[0]
     if version > VERSION:
         raise RuntimeError(f"DB の版 {version} は、このパッケージ (版 {VERSION}) より新しいため開けません")
@@ -66,7 +72,7 @@ def migrate(con):
     con.execute(f"PRAGMA user_version={VERSION}")
 
 
-def connect(path):
+def connect(path: str) -> sqlite3.Connection:
     if path != ":memory:":
         os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
     con = sqlite3.connect(path, check_same_thread=False, isolation_level=None)

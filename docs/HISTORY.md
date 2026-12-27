@@ -6,6 +6,23 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 未公開 / Unreleased
+
+### 主な判断 / Key decisions
+
+**Rust に書き直す前に、型検査を入れた理由 / Why type checks came before any rewrite in Rust**
+- これまでの不具合 71 件を見直すと、Rust なら確実に防げたものは 3 件、可能性があるものを含めても 6 件ほどだった。多くは OS の設定や他のソフトとの組み合わせで起きていた。型の食い違いは Python のままでも公開前に見つけられるので、先に行う。Rust を使うかどうかは決めていない ([#75](https://github.com/masarusanuki/MonbanVPN/issues/75))。  
+  Of the 71 defects found so far, Rust would clearly have prevented 3, or about 6 counting the uncertain ones. Most came from OS settings or interaction with other software. Type mismatches can be caught before release while staying in Python, so that came first. Whether to use Rust is still undecided ([#75](https://github.com/masarusanuki/MonbanVPN/issues/75)).
+- 画面、コマンド、pppd のフックは core の操作を名前の文字列で呼ぶので、型検査が届かない。名前と引数が実際の定義と合うことを単体テストで確かめる。core が受け取る値の型は、実行時には保証されない。値の検査はこれまでどおり core で行う。  
+  The web pages, commands and pppd hook call core operations by name, which type checks cannot follow. A unit test compares those names and arguments with the real definitions. Annotations do not guarantee what core receives at run time, so core still validates the values itself.
+- 接続のたびに起動する pppd のフックには、型のためのモジュールを読み込ませない。  
+  The pppd hook starts on every connection, so it does not load modules needed only for typing.
+
+### 検証で見つけた不具合 / Defects found
+
+- 型検査の最初の指摘 21 件に、利用者に影響する不具合はなかった。全ての関数に型を書いた後に 1 件見つかった。切断の記録に失敗して、削除した利用者の接続だけが残っていると、プロキシ設定の保存が途中で止まった。  
+  None of the first 21 type errors affected users. One real defect appeared once every function was annotated: saving the proxy settings stopped halfway if a failed disconnect had left a deleted user's connection behind.
+
 ## 0.6.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
@@ -17,8 +34,8 @@ The initial commits were split by component after the first version was complete
 ### 主な判断 / Key decisions
 
 **名前を変え直した理由 / Why it was renamed again**
-- 0.5.0 の `secure_gate` に近い「Secure Gate VPN Shield」という VPN アプリが、すでに提供されていた。0.5.0 の前の調査では見落とした。「門番」は、確認コードを確かめてから通す働きに合い、GitHub、PyPI、.com ドメイン、Web 検索で同じ名前の製品は見つからなかった。商標は調べていない。  
-  A VPN app called "Secure Gate VPN Shield", close to the 0.5.0 name `secure_gate`, already existed; the check before 0.5.0 missed it. "Monban" means gatekeeper, which fits checking a code before letting anyone in. No product with this name was found on GitHub, PyPI, .com domains or the web. Trademarks were not checked.
+- 0.5.0 の `secure_gate` に近い「Secure Gate VPN Shield」という VPN アプリが、すでに提供されていた。0.5.0 の前の調査では見落とした。「門番」は、確認コードを確かめてから通す働きに合い、GitHub、PyPI、.com ドメイン、Web 検索で同じ名前の製品は見つからなかった。J-PlatPat で `MonbanVPN` を検索し、同じ名前の商標も見つからなかった。  
+  A VPN app called "Secure Gate VPN Shield", close to the 0.5.0 name `secure_gate`, already existed; the check before 0.5.0 missed it. "Monban" means gatekeeper, which fits checking a code before letting anyone in. No product with this name was found on GitHub, PyPI, .com domains or the web, and a J-PlatPat search for `MonbanVPN` found no trademark with the same name.
 
 **表示名と内部の名前 / Display name and internal names**
 - 文章と画面では MonbanVPN、コマンドや場所では `monban_vpn` とする。Linux のユーザー名やパッケージ名は、小文字にする決まりや慣習があるため。  

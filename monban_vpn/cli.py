@@ -1,4 +1,6 @@
 """monban_vpn_ctl: サーバーのコンソールで root が使う管理コマンド。"""
+from __future__ import annotations
+
 import argparse
 import getpass
 import json
@@ -9,9 +11,10 @@ import tempfile
 
 from . import config, rpc
 from .errors import UserError
+from .config import Config
 
 
-def passphrase(again):
+def passphrase(again: bool) -> str:
     """自動実行のときは、標準入力の 1 行目から読む。"""
     if not sys.stdin.isatty():
         return sys.stdin.readline().rstrip("\n")
@@ -21,7 +24,7 @@ def passphrase(again):
     return text
 
 
-def backup_or_restore(cfg, cmd, path):
+def backup_or_restore(cfg: Config, cmd: str, path: str) -> None:
     from . import backup
     if cmd == "restore":
         with open(path, "rb") as f:
@@ -49,7 +52,7 @@ def backup_or_restore(cfg, cmd, path):
     print(f"{path} に保存しました ({len(blob) / 1e6:.1f} MB)")
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(prog="monban_vpn_ctl")
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("admin-set", help="管理者の作成・パスワード再設定")

@@ -1,42 +1,47 @@
 """VPN 接続直後に表示する認証ページ。DB には触れず、core の portal.sock だけを使う。"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import urlsplit
 
-from flask import Flask, redirect, render_template, request, url_for
+from flask import Flask, Response, redirect, render_template, request, url_for
+from flask.typing import ResponseReturnValue
 
 from . import config, rpc
 from .errors import UserError
 
 
-def create_app(call=None):
+def create_app(call: Callable[..., Any] | None = None) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 4096
     if call is None:
         sock = config.load().run_dir + "/portal.sock"
 
-        def call(method, **params):
+        def call(method: str, **params: Any) -> Any:
             return rpc.call(sock, method, **params)
 
     @app.before_request
-    def only_portal_host():
+    def only_portal_host() -> ResponseReturnValue | None:
         if request.endpoint in ("static", "pac"):
             return None
         # 接続元 IP は VPN 内の実アドレス。X-Forwarded-For などのヘッダーは信用しない
-        request.vpn = call("status", ip=request.remote_addr)
-        want = urlsplit(request.vpn["url"])
-        if request.host_url != request.vpn["url"]:
-            return redirect(request.vpn["url"], 302)    # どのサイトを開いてもここへ来る
+        vpn = call("status", ip=request.remote_addr)
+        want = urlsplit(vpn["url"])
+        if request.host_url != vpn["url"]:
+            return redirect(vpn["url"], 302)    # どのサイトを開いてもここへ来る
         if request.method == "POST" and request.headers.get("Origin", "").rstrip("/") != \
                 f"{want.scheme}://{want.netloc}":
             return "不正な要求です", 403
         return None
 
     @app.errorhandler(OSError)
-    def core_down(_error):
+    def core_down(_error: OSError) -> ResponseReturnValue:
         app.logger.exception("core に接続できません")
         return render_template("unavailable.html"), 503, {"Retry-After": "5"}
 
     @app.after_request
-    def headers(resp):
+    def headers(resp: Response) -> Response:
         resp.headers["Content-Security-Policy"] = (
             "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; "
             "frame-ancestors 'none'; base-uri 'none'")
@@ -45,12 +50,12 @@ def create_app(call=None):
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
-    def page(error=None, status=200):
+    def page(error: str | None = None, status: int = 200) -> ResponseReturnValue:
         s = call("status", ip=request.remote_addr)
         return render_template("portal.html", s=s, error=error), status
 
     @app.post("/verify")
-    def verify():
+    def verify() -> ResponseReturnValue:
         try:
             call("verify", ip=request.remote_addr, code=request.form.get("code", "")[:64],
                  user_agent=request.headers.get("User-Agent", "")[:300],
@@ -60,7 +65,7 @@ def create_app(call=None):
         return redirect(url_for("index"), 303)
 
     @app.post("/resend")
-    def resend():
+    def resend() -> ResponseReturnValue:
         try:
             call("resend", ip=request.remote_addr)
         except UserError as e:
@@ -68,7 +73,7 @@ def create_app(call=None):
         return redirect(url_for("index"), 303)
 
     @app.get("/ca.crt")
-    def ca():
+    def ca() -> ResponseReturnValue:
         pem = call("ca", ip=request.remote_addr)
         if not pem:
             return redirect(url_for("index"), 302)
@@ -76,15 +81,15 @@ def create_app(call=None):
                           "Content-Disposition": "attachment; filename=vpn-ca.crt"}
 
     @app.get("/wpad.dat")
-    def pac():
+    def pac() -> ResponseReturnValue:
         return call("pac"), 200, {"Content-Type": "application/x-ns-proxy-autoconfig"}
 
     @app.get("/")
-    def index():
+    def index() -> ResponseReturnValue:
         return page()
 
     @app.get("/<path:_any>")
-    def other(_any):
+    def other(_any: str) -> ResponseReturnValue:
         return redirect(url_for("index"), 302)
 
     return app

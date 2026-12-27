@@ -1,4 +1,6 @@
 """管理画面。権限を持たず、全操作をログイントークン付きで core に依頼する。"""
+from __future__ import annotations
+
 import base64
 import csv
 import datetime
@@ -7,13 +9,19 @@ import hmac
 import io
 import json
 import os
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Any
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, url_for
+from flask.typing import ResponseReturnValue
+from werkzeug.wrappers import Response as BaseResponse
 
 from . import __version__
 from . import clients, config, distro, rpc
 from .traffic import PROTOCOLS
 from .errors import UserError
+
+View = Callable[..., ResponseReturnValue]
 
 COOKIE = "__Host-monban_vpn"
 EVENT_FIELDS = ["id", "ts", "severity", "kind", "actor", "remote", "detail", "mac"]
@@ -81,7 +89,7 @@ KIND_LABELS = {
 }
 
 
-def create_app(call=None):
+def create_app(call: Callable[..., Any] | None = None) -> Flask:
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=64 * 1024, SECRET_KEY=os.urandom(32),     # flash 表示専用
                       SESSION_COOKIE_NAME="__Host-flash", SESSION_COOKIE_SECURE=True,
@@ -90,47 +98,48 @@ def create_app(call=None):
         cfg = config.load()
         sock = cfg.run_dir + "/admin.sock"
 
-        def call(method, **params):
+        def call(method: str, **params: Any) -> Any:
             return rpc.call(sock, method, **params)
 
-    def api(method, **params):
+    def api(method: str, **params: Any) -> Any:
         return call(method, token=g.token, remote=request.remote_addr, **params)
 
     @app.template_filter("dt")
-    def dt(value):
+    def dt(value: float | None) -> str:
         return datetime.datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S") if value else "–"
 
     @app.template_filter("kind")
-    def kind_label(value):
+    def kind_label(value: str) -> str:
         return KIND_LABELS.get(value, value)
 
     @app.template_filter("size")
-    def size(value):
+    def size(value: float | None) -> str:
         if value is None:
             return "–"
-        for unit in ("B", "KB", "MB", "GB", "TB"):
-            if value < 1024 or unit == "TB":
+        for unit in ("B", "KB", "MB", "GB"):
+            if value < 1024:
                 return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
             value /= 1024
+        return f"{value:.1f} TB"
 
     @app.template_filter("speed")
-    def speed(value):
+    def speed(value: float) -> str:
         """回線速度と比べやすいよう、バイト/秒をビット/秒で表す。"""
         value *= 8
         return f"{value / 1e6:.1f} Mbps" if value >= 1e6 else f"{value / 1e3:.0f} kbps"
 
     @app.template_filter("detail")
-    def detail(text):
+    def detail(text: str) -> str:
         return "  ".join(f"{k}={v}" for k, v in json.loads(text).items()) if text else ""
 
     @app.template_filter("origin")
-    def origin(text):
+    def origin(text: str) -> str:
         info = json.loads(text or "{}")
         labels = (("hostname", "ホスト名"), ("ike_id", "端末側 IP"), ("device", "ブラウザー"), ("esp", "暗号"))
         return "、".join(f"{label}: {info[k]}" for k, label in labels if info.get(k))
 
     @app.before_request
-    def guard():
+    def guard() -> ResponseReturnValue | None:
         if not call("allowed", remote=request.remote_addr):
             abort(403)
         if request.endpoint == "static":
@@ -150,16 +159,16 @@ def create_app(call=None):
         return None
 
     @app.errorhandler(OSError)
-    def core_down(_error):
+    def core_down(_error: OSError) -> ResponseReturnValue:
         app.logger.exception("core に接続できません")
         return render_template("unavailable.html"), 503, {"Retry-After": "5"}
 
     @app.context_processor
-    def common():
+    def common() -> dict[str, Any]:
         return {"version": __version__, "session": g.get("session"), "kinds": KINDS}
 
     @app.after_request
-    def headers(resp):
+    def headers(resp: Response) -> Response:
         resp.headers["Content-Security-Policy"] = (
             "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; "
             "frame-ancestors 'none'; base-uri 'none'")
@@ -171,15 +180,15 @@ def create_app(call=None):
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
-    def set_cookie(resp, token):
+    def set_cookie(resp: BaseResponse, token: str) -> BaseResponse:
         resp.set_cookie(COOKIE, token, secure=True, httponly=True, samesite="Strict", path="/")
         return resp
 
-    def handles(target):
+    def handles(target: str) -> Callable[[View], View]:
         """core からの利用者向けエラーを画面上部に出して target へ戻す。"""
-        def deco(func):
+        def deco(func: View) -> View:
             @functools.wraps(func)
-            def wrapper(*args, **kw):
+            def wrapper(*args: Any, **kw: Any) -> ResponseReturnValue:
                 try:
                     return func(*args, **kw)
                 except UserError as e:
@@ -190,7 +199,7 @@ def create_app(call=None):
 
     # ---- ログイン ----
     @app.route("/login", methods=["GET", "POST"])
-    def login():
+    def login() -> ResponseReturnValue:
         error = None
         if request.method == "POST":
             try:
@@ -202,7 +211,7 @@ def create_app(call=None):
         return render_template("login.html", error=error), 401 if error else 200
 
     @app.route("/login/code", methods=["GET", "POST"])
-    def code():
+    def code() -> ResponseReturnValue:
         if not g.session:
             return redirect(url_for("login"))
         error = None
@@ -216,7 +225,7 @@ def create_app(call=None):
         return render_template("code.html", error=error), 401 if error else 200
 
     @app.post("/logout")
-    def logout():
+    def logout() -> ResponseReturnValue:
         call("logout", token=g.token)
         resp = redirect(url_for("login"), 303)
         resp.set_cookie(COOKIE, "", max_age=0, secure=True, httponly=True, samesite="Strict", path="/")
@@ -224,11 +233,11 @@ def create_app(call=None):
 
     # ---- 接続状況 ----
     @app.get("/")
-    def dashboard():
+    def dashboard() -> ResponseReturnValue:
         return render_template("dashboard.html", sessions=api("list_sessions"), net=api("get_network"), kernel_modules=distro.KERNEL_MODULES)
 
     @app.post("/sessions/<sid>/disconnect")
-    def disconnect(sid):
+    def disconnect(sid: str) -> ResponseReturnValue:
         try:
             api("disconnect", sid=sid)
             flash("切断しました", "ok")
@@ -237,14 +246,14 @@ def create_app(call=None):
         return redirect(url_for("dashboard"), 303)
 
     # ---- ユーザー ----
-    def user_form():
+    def user_form() -> dict[str, Any]:
         f = request.form
         return {"email": f.get("email", "").strip(), "mfa": "mfa" in f, "enabled": "enabled" in f,
                 "max_sessions": f.get("max_sessions", "5"), "note": f.get("note", ""),
                 "static_ip": f.get("static_ip", ""), "department": f.get("department", "")}
 
     @app.get("/users")
-    def users():
+    def users() -> ResponseReturnValue:
         rows, args = api("list_users"), {k: request.args.get(k, "").strip() for k in ("text", "department")}
         departments = sorted({u["department"] for u in rows if u["department"]})
         if args["department"]:
@@ -258,11 +267,11 @@ def create_app(call=None):
                                     "created", "last_login", "last_remote", "note"], rows)
         return render_template("users.html", users=rows, args=args, departments=departments)
 
-    def wanted_device():
+    def wanted_device() -> str:
         return request.args.get("device", "").strip()[:100]
 
     @app.get("/users/<name>/logs")
-    def user_logs(name):
+    def user_logs(name: str) -> ResponseReturnValue:
         user = next((u for u in api("list_users") if u["name"] == name), None) or abort(404)
         period, out, device = log_filter(), request.args.get("format"), wanted_device()
         period.pop("text")
@@ -276,7 +285,7 @@ def create_app(call=None):
                                events=api("list_events", user=name, limit=100, **period))
 
     @app.route("/users/new", methods=["GET", "POST"])
-    def user_new():
+    def user_new() -> ResponseReturnValue:
         form, error, notify = None, None, "none"
         if request.method == "POST":
             form = user_form() | {"name": request.form.get("name", "")}
@@ -292,7 +301,7 @@ def create_app(call=None):
         return render_template("user_form.html", user=form, new=True, error=error, notify=notify), 400 if error else 200
 
     @app.route("/users/<name>", methods=["GET", "POST"])
-    def user_edit(name):
+    def user_edit(name: str) -> ResponseReturnValue:
         user = next((u for u in api("list_users") if u["name"] == name), None) or abort(404)
         error = None
         if request.method == "POST":
@@ -307,21 +316,21 @@ def create_app(call=None):
 
     @app.post("/users/<name>/password")
     @handles("user_edit")
-    def user_password(name):
+    def user_password(name: str) -> ResponseReturnValue:
         out = api("reset_password", name=name, admin_password=request.form.get("admin_password", ""), password=request.form.get("password", ""), legacy="legacy" in request.form)
         return render_template("secret.html", title="パスワードを変更しました",
                                label=f"{name} の新しいパスワード", value=out["password"], back=url_for("users"))
 
     @app.post("/users/<name>/unlock")
     @handles("user_edit")
-    def user_unlock(name):
+    def user_unlock(name: str) -> ResponseReturnValue:
         api("unlock_user", name=name, admin_password=request.form.get("admin_password", ""))
         flash("ロックを解除しました", "ok")
         return redirect(url_for("user_edit", name=name), 303)
 
     @app.post("/users/<name>/delete")
     @handles("user_edit")
-    def user_delete(name):
+    def user_delete(name: str) -> ResponseReturnValue:
         if request.form.get("confirm") != name:
             raise UserError("削除するには確認欄にユーザー名を入力してください")
         api("delete_user", name=name, admin_password=request.form.get("admin_password", ""))
@@ -330,11 +339,11 @@ def create_app(call=None):
 
     # ---- アドレス割り当て ----
     @app.route("/network", methods=["GET", "POST"])
-    def network():
+    def network() -> ResponseReturnValue:
         net, error = api("get_network"), None
         if request.method == "POST":
             f = request.form
-            values = {k: f.get(k, "") for k in ("server_address", "public_ip", "pool", "gateway_ip", "range_start",
+            values: dict[str, str | bool] = {k: f.get(k, "") for k in ("server_address", "public_ip", "pool", "gateway_ip", "range_start",
                                                 "range_end", "dns1", "dns2", "allowed_networks",
                                                 "denied_networks", "mtu", "address_mode", "lan_iface")}
             values |= {k: k in f for k in ("masquerade", "client_to_client", "log_connections")}
@@ -349,7 +358,7 @@ def create_app(call=None):
 
     # ---- IP アドレスによるアクセス制限 ----
     @app.route("/access", methods=["GET", "POST"])
-    def access():
+    def access() -> ResponseReturnValue:
         acc, error = api("get_access"), None
         if request.method == "POST":
             values = {k: request.form.get(k, "") for k in ("vpn_allow", "vpn_deny", "admin_allow")}
@@ -363,7 +372,7 @@ def create_app(call=None):
 
     # ---- 通信記録 ----
     @app.get("/traffic")
-    def traffic():
+    def traffic() -> ResponseReturnValue:
         a = request.args
         filt = log_filter() | {"user": a.get("user", "").strip()[:64], "proto": a.get("proto", "")[:10],
                                "port": number(a.get("port")), "device": wanted_device()}
@@ -375,15 +384,15 @@ def create_app(call=None):
         return render_template("traffic.html", rows=out["rows"], on=out["on"], args=args,
                                protocols=PROTOCOLS.values())
 
-    def number(text):
+    def number(text: str | None) -> int | None:
         try:
-            return int(text) if 0 <= int(text) < 1 << 62 else None
-        except (TypeError, ValueError):
+            return int(text or "") if 0 <= int(text or "") < 1 << 62 else None
+        except ValueError:
             return None
 
     # ---- Web プロキシ ----
     @app.get("/web")
-    def web():
+    def web() -> ResponseReturnValue:
         filt = log_filter() | {"user": request.args.get("user", "").strip()[:64], "device": wanted_device()}
         csv_out = request.args.get("format") == "csv"
         try:
@@ -398,7 +407,7 @@ def create_app(call=None):
         return render_template("web.html", rows=out["rows"], top=out["top"], args=args, p=api("get_proxy"))
 
     @app.route("/web/settings", methods=["GET", "POST"])
-    def web_settings():
+    def web_settings() -> ResponseReturnValue:
         p, error = api("get_proxy"), None
         if request.method == "POST":
             values = {k: v.strip() for k, v in request.form.items() if k.startswith("proxy_")}
@@ -412,10 +421,10 @@ def create_app(call=None):
 
     # ---- 設定 ----
     @app.get("/settings")
-    def settings():
+    def settings() -> ResponseReturnValue:
         return render_template("settings.html", s=api("get_settings"))
 
-    def save_form():
+    def save_form() -> None:
         f = request.form
         values = {k: v.strip() for k, v in f.items() if k not in ("csrf", "password", "smtp_password")}
         if f.get("smtp_password"):
@@ -425,30 +434,30 @@ def create_app(call=None):
 
     @app.post("/settings")
     @handles("settings")
-    def settings_save():
+    def settings_save() -> ResponseReturnValue:
         save_form()
         return redirect(url_for("settings"), 303)
 
     # ---- メール ----
     @app.get("/mail")
-    def mail():
+    def mail() -> ResponseReturnValue:
         return render_template("mail.html", s=api("get_settings"), admins=api("list_admins"))
 
     @app.post("/mail")
     @handles("mail")
-    def mail_save():
+    def mail_save() -> ResponseReturnValue:
         save_form()
         return redirect(url_for("mail"), 303)
 
     @app.post("/mail/test")
     @handles("mail")
-    def mail_test():
+    def mail_test() -> ResponseReturnValue:
         flash(f"{api('test_mail', to=request.form.get('to', '').strip())['to']} にテストメールを送りました", "ok")
         return redirect(url_for("mail"), 303)
 
     @app.post("/mail/admins")
     @handles("mail")
-    def admin_add():
+    def admin_add() -> ResponseReturnValue:
         f = request.form
         api("add_admin", name=f.get("name", ""), email=f.get("email", ""),
             new_password=f.get("new_password", ""), password=f.get("password", ""))
@@ -456,7 +465,7 @@ def create_app(call=None):
         return redirect(url_for("mail"), 303)
 
     @app.route("/mail/admins/<name>", methods=["GET", "POST"])
-    def admin_edit(name):
+    def admin_edit(name: str) -> ResponseReturnValue:
         row = next((a for a in api("list_admins") if a["name"] == name), None) or abort(404)
         error, f = None, request.form
         if request.method == "POST":
@@ -474,14 +483,14 @@ def create_app(call=None):
 
     @app.post("/settings/psk/show")
     @handles("settings")
-    def psk_show():
+    def psk_show() -> ResponseReturnValue:
         out = api("show_psk", password=request.form.get("password", ""))
         return render_template("secret.html", title="共通フレーズ", label="事前共有キー (PSK)",
                                value=out["psk"] or "(未設定)", back=url_for("settings"))
 
     @app.post("/settings/backup")
     @handles("settings")
-    def backup():
+    def backup() -> ResponseReturnValue:
         phrase = request.form.get("passphrase", "")
         if phrase != request.form.get("passphrase2", ""):
             raise UserError("パスフレーズが一致しません")
@@ -491,7 +500,7 @@ def create_app(call=None):
 
     @app.post("/settings/psk/rotate")
     @handles("settings")
-    def psk_rotate():
+    def psk_rotate() -> ResponseReturnValue:
         out = api("rotate_psk", password=request.form.get("password", ""), psk=request.form.get("psk", ""), legacy="legacy" in request.form)
         return render_template("secret.html", title="共通フレーズを変更しました",
                                label="新しい事前共有キー (PSK)。全員の端末で設定変更が必要です",
@@ -499,7 +508,7 @@ def create_app(call=None):
 
     @app.post("/settings/admin-password")
     @handles("settings")
-    def admin_password():
+    def admin_password() -> ResponseReturnValue:
         if request.form.get("new_password") != request.form.get("new_password2"):
             raise UserError("新しいパスワードが一致しません")
         api("change_admin_password", password=request.form.get("password", ""),
@@ -508,8 +517,8 @@ def create_app(call=None):
         return redirect(url_for("login"), 303)
 
     # ---- ログ ----
-    def log_filter():
-        def day(key, plus=0):
+    def log_filter() -> dict[str, Any]:
+        def day(key: str, plus: int = 0) -> float | None:
             try:
                 d = datetime.date.fromisoformat(request.args.get(key, "")) + datetime.timedelta(days=plus)
                 return datetime.datetime.combine(d, datetime.time()).timestamp()
@@ -518,7 +527,7 @@ def create_app(call=None):
         return {"text": request.args.get("text", "").strip()[:100], "since": day("from"), "until": day("to", 1)}
 
     @app.get("/logs")
-    def logs():
+    def logs() -> ResponseReturnValue:
         filt = log_filter() | {"kind": request.args.get("kind", "")[:40],
                                "level": request.args.get("level", "")[:10]}
         if request.args.get("format") == "csv":
@@ -531,7 +540,7 @@ def create_app(call=None):
         return render_template("logs.html", events=api("list_events", before=before, **filt), args=args)
 
     @app.post("/logs/verify")
-    def logs_verify():
+    def logs_verify() -> ResponseReturnValue:
         out = api("verify_log")
         if out["ok"]:
             flash(f"{out['count']} 件を検査しました。改ざんは見つかりませんでした", "ok")
@@ -540,7 +549,7 @@ def create_app(call=None):
         return redirect(url_for("logs"), 303)
 
     @app.get("/history")
-    def history():
+    def history() -> ResponseReturnValue:
         csv_out = request.args.get("format") == "csv"
         rows = api("list_history", limit=5000 if csv_out else 200, device=wanted_device(), **log_filter())
         if csv_out:
@@ -549,8 +558,8 @@ def create_app(call=None):
         return render_template("history.html", rows=rows, args=args)
 
     @app.get("/usage")
-    def usage():
-        def day(key):
+    def usage() -> ResponseReturnValue:
+        def day(key: str) -> str:
             try:
                 return datetime.date.fromisoformat(request.args.get(key, "")).isoformat()
             except ValueError:
@@ -558,14 +567,14 @@ def create_app(call=None):
         out = api("list_usage", since=day("from"), until=day("to"), user=request.args.get("user", "").strip()[:64], device=wanted_device())
         if request.args.get("format") == "csv":
             return as_csv("usage", ["day", "user", "device", "up", "down"], out["days"])
-        totals = {}
+        totals: dict[str, list[int]] = {}
         for r in out["days"]:
             t = totals.setdefault(r["day"], [0, 0])
             t[0], t[1] = t[0] + r["up"], t[1] + r["down"]
         return render_template("usage.html", out=out, days=totals, args=request.args)
 
-    def as_csv(name, fields, rows):
-        def cell(key, value):
+    def as_csv(name: str, fields: Sequence[str], rows: Iterable[Mapping[str, Any]]) -> ResponseReturnValue:
+        def cell(key: str, value: Any) -> str:
             if key in ("ts", "started", "authorized", "ended", "created", "last_login"):
                 return datetime.datetime.fromtimestamp(value).astimezone().isoformat() if value else ""
             text = "" if value is None else str(value)
@@ -581,12 +590,12 @@ def create_app(call=None):
 
     # ---- 端末の設定 ----
     @app.get("/clients")
-    def client_page():
+    def client_page() -> ResponseReturnValue:
         return render_template("clients.html", info=api("client_info"))
 
     @app.get("/clients/<kind>")
     @handles("client_page")
-    def client_file(kind):
+    def client_file(kind: str) -> ResponseReturnValue:
         info = api("client_info")
         if not info["server"]:
             flash("先に「アドレス」画面でサーバーアドレスを設定してください", "error")

@@ -1,12 +1,17 @@
 """管理画面で設定するアドレス割り当てと到達範囲。検証と pppd/xl2tpd 設定の生成。"""
+from __future__ import annotations
+
 import ipaddress
 import json
 import os
 import re
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
+from .config import Config
 
-DEFAULTS = {
+DEFAULTS: dict[str, Any] = {
     "server_address": "", "public_ip": "", "address_mode": "local", "lan_iface": "", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1",
     "range_start": "10.99.0.10", "range_end": "10.99.0.250", "dns1": "", "dns2": "",
     "allowed_networks": "0.0.0.0/0", "denied_networks": "",
@@ -22,9 +27,9 @@ class Network:
     gateway_ip: ipaddress.IPv4Address
     range_start: ipaddress.IPv4Address
     range_end: ipaddress.IPv4Address
-    dns: tuple
-    allowed_networks: tuple
-    denied_networks: tuple
+    dns: tuple[ipaddress.IPv4Address, ...]
+    allowed_networks: tuple[ipaddress.IPv4Network, ...]
+    denied_networks: tuple[ipaddress.IPv4Network, ...]
     masquerade: bool
     client_to_client: bool
     log_connections: bool
@@ -35,33 +40,33 @@ class Network:
     lan_ip: ipaddress.IPv4Address | None = None
 
     @property
-    def dhcp(self):
+    def dhcp(self) -> bool:
         return self.address_mode == "dhcp"
 
-    def client_network(self):
+    def client_network(self) -> ipaddress.IPv4Network:
         """端末に割り当てる IP が属するネットワーク。"""
-        return self.lan_network if self.dhcp else self.pool
+        return self.lan_network if self.dhcp and self.lan_network else self.pool
 
-    def dynamic_ips(self):
+    def dynamic_ips(self) -> Iterator[str]:
         for n in range(int(self.range_start), int(self.range_end) + 1):
             ip = ipaddress.IPv4Address(n)
             if ip != self.gateway_ip:
                 yield str(ip)
 
-    def usable(self, ip):
+    def usable(self, ip: str | ipaddress.IPv4Address) -> bool:
         ip = ipaddress.IPv4Address(ip)
         return ip in self.pool and ip not in (self.gateway_ip, self.pool.network_address,
                                               self.pool.broadcast_address)
 
 
-def _addr(value, label):
+def _addr(value: object, label: str) -> ipaddress.IPv4Address:
     try:
         return ipaddress.IPv4Address(str(value).strip())
     except ValueError:
         raise ValueError(f"{label} は IPv4 アドレスで指定してください") from None
 
 
-def parse_nets(value, label):
+def parse_nets(value: object, label: str) -> tuple[ipaddress.IPv4Network, ...]:
     items = [v for v in re.split(r"[\s,]+", str(value).strip()) if v]
     if len(items) > 100:
         raise ValueError(f"{label} が多すぎます")
@@ -72,7 +77,7 @@ def parse_nets(value, label):
     return tuple(ipaddress.collapse_addresses(nets))
 
 
-def parse(raw, interfaces=None):
+def parse(raw: dict[str, Any], interfaces: list[dict[str, str]] | None = None) -> Network:
     raw = DEFAULTS | raw
     server = str(raw["server_address"]).strip()
     if server and not re.match(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z", server):
@@ -92,7 +97,8 @@ def parse(raw, interfaces=None):
         mtu = 0
     if not 1280 <= mtu <= 1400:
         raise ValueError("MTU は 1280〜1400 で指定してください")
-    mode, lan = raw["address_mode"], (None, None)
+    mode = raw["address_mode"]
+    lan: tuple[ipaddress.IPv4Network, ipaddress.IPv4Address] | tuple[None, None] = (None, None)
     if mode not in ("local", "dhcp"):
         raise ValueError("アドレスの割り当て方法が不正です")
     if mode == "dhcp":
@@ -122,7 +128,7 @@ def parse(raw, interfaces=None):
     return net
 
 
-def host_interfaces():
+def host_interfaces() -> list[dict[str, str]]:
     """サーバーの IPv4 インターフェース一覧。"""
     out = subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, text=True,
                          check=True, timeout=5).stdout
@@ -131,7 +137,7 @@ def host_interfaces():
             for a in link.get("addr_info", []) if "local" in a]
 
 
-def counters(ifname, ifindex):
+def counters(ifname: str, ifindex: int) -> tuple[int, int] | None:
     """ppp インターフェースの通信量 (利用者から見た上り, 下り)。番号が使い回されていたら None。"""
     try:
         base = f"/sys/class/net/{ifname}/"
@@ -141,7 +147,7 @@ def counters(ifname, ifindex):
         return None
 
 
-def apply_public_ip(net):
+def apply_public_ip(net: Network) -> None:
     """ルーターのグローバル IP をサーバー自身も持つ。
 
     Windows は、NAT の内側にあるサーバーへは標準設定で接続できない。nftables でルーターの NAT を打ち消し、
@@ -158,7 +164,7 @@ def apply_public_ip(net):
                        capture_output=True, timeout=5)
 
 
-def write_l2tp(net, cfg):
+def write_l2tp(net: Network, cfg: Config) -> None:
     """xl2tpd と pppd の設定を /run に生成する。IP は RADIUS 応答で core が割り当てる。"""
     d = os.path.join(cfg.run_dir, "l2tp")
     os.makedirs(d, mode=0o700, exist_ok=True)

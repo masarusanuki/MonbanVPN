@@ -1,5 +1,4 @@
 """結合テスト 3: IP アドレスによるアクセス制限。"""
-import re
 import time
 
 from lib import ADMIN, PW, curl, down, finish, login, ok, post, sh, ui, up

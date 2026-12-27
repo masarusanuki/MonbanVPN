@@ -1,5 +1,5 @@
 """LAN 側の擬似サーバー: HTTP (80), DNS (53), SMTPS (465, メールを /tmp/mail に保存), syslog (514/udp)"""
-import http.server, os, socket, socketserver, ssl, struct, sys, threading
+import http.server, os, socketserver, ssl, struct, sys, threading
 LIMIT, busy = threading.Semaphore(int(os.environ.get("SMTP_LIMIT", 1000))), []       # 同時接続を制限するメールサーバーの再現
 class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):

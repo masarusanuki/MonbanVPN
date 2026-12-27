@@ -3,23 +3,32 @@
 方針: ppp から来る通信は `authorized` に載るまで認証ページ以外すべて遮断する。
 core が停止してもテーブルは残すため、障害時は「新規は通れない」側に倒れる。
 """
+from __future__ import annotations
+
 import os
 import pwd
 import socket
 import struct
 import subprocess
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, cast
 
 from . import distro, origin, proxy, radius, traffic, wpad
 from .config import CAPTIVE_DNS, PORTAL_HTTP
+from .access import Access
+from .config import Config
+from .network import Network
+
+Pairs = Iterable[tuple[str, str]]       # (インターフェース, IP)
 
 TABLE = "inet monban_vpn"
 
 
-def _elements(nets):
+def _elements(nets: Iterable[object]) -> str:
     return ", ".join(str(n) for n in nets)
 
 
-def _source_rules(access):
+def _source_rules(access: Access) -> str:
     """VPN の接続元の制限。共通フレーズの確認より前に、IPsec の入口で捨てる。"""
     log = 'limit rate 5/second burst 20 packets log prefix "monban_vpn_source: " level warn'
     wrong = [f"ip saddr {{ {_elements(access.vpn_deny)} }}"] if access.vpn_deny else []
@@ -29,11 +38,12 @@ def _source_rules(access):
         ("udp dport { 500, 4500 }", log), ("udp dport { 500, 4500 }", "drop"), ("meta l4proto esp", "drop")))
 
 
-def ruleset(cfg, net, authorized=(), sessions=(), web=None, squid_uid=None, access=None):
-    gw, pool = net.gateway_ip, net.pool
+def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs = (),
+            web: Mapping[str, Any] | None = None, squid_uid: int | None = None, access: Access | None = None) -> str:
+    gw = net.gateway_ip
     portal = PORTAL_HTTP
 
-    def pairs(items):
+    def pairs(items: Pairs) -> str:
         text = ", ".join(f'"{ifname}" . {ip}' for ifname, ip in items)
         return f"elements = {{ {text} }}" if text else ""
 
@@ -250,38 +260,41 @@ table {TABLE} {{
 
 
 class Firewall:
-    def __init__(self, cfg, net=None, web=None):
-        self.cfg, self.net, self.web, self.access = cfg, net, web, None
+    def __init__(self, cfg: Config, net: Network | None = None, web: Mapping[str, Any] | None = None) -> None:
+        self.cfg, self.web = cfg, web
+        self.net = cast(Network, net)       # 作った後に Engine が必ず入れる
+        self.access: Access | None = None
+        self.squid_uid: int | None = None
         try:
             self.squid_uid = pwd.getpwnam(distro.PROXY_USER).pw_uid
         except KeyError:
-            self.squid_uid = None
+            pass
 
     @staticmethod
-    def _nft(script, check=True):
+    def _nft(script: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["nft", "-f", "-"], input=script, text=True,
                               capture_output=True, check=check, timeout=10)
 
-    def apply(self, authorized=(), sessions=()):
+    def apply(self, authorized: Pairs = (), sessions: Pairs = ()) -> None:
         self._nft(ruleset(self.cfg, self.net, authorized, sessions, self.web, self.squid_uid,
                           self.access))
         for _, ip in authorized:
             self._arp("replace", ip)
 
-    def present(self):
+    def present(self) -> bool:
         return subprocess.run(["nft", "list", "chain", "inet", "monban_vpn", "forward_vpn"],
                               capture_output=True, timeout=10).returncode == 0
 
-    def watch(self, callback):
+    def watch(self, callback: Callable[[], object]) -> None:
         """他のツールがテーブルを消したら、すぐ callback を呼ぶ (専用スレッドで動かす)。"""
         with subprocess.Popen(["nft", "monitor", "tables"], stdout=subprocess.PIPE,
                               text=True) as proc:
-            for line in proc.stdout:
+            for line in proc.stdout or ():
                 if TABLE in line and not self.present():
                     callback()
 
     @staticmethod
-    def forget_flows():
+    def forget_flows() -> None:
         """接続追跡を消す。NAT の規則は新しい流れにだけ効くので、残っていると再接続した端末が古い変換のままになる。"""
         with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12) as s:     # NETLINK_NETFILTER
             s.settimeout(5)
@@ -291,20 +304,20 @@ class Firewall:
         if error:
             raise OSError(-error, os.strerror(-error))
 
-    def add_session(self, ifname, ip):
+    def add_session(self, ifname: str, ip: str) -> None:
         self._nft(f'add element {TABLE} sessions {{ "{ifname}" . {ip} }}')
 
-    def _arp(self, action, ip):
+    def _arp(self, action: str, ip: str) -> None:
         """DHCP モード: LAN 内からの ARP に、端末の代わりにサーバーが応答する。"""
         if self.net.dhcp:
             subprocess.run(["ip", "neigh", action, "proxy", ip, "dev", self.net.lan_iface],
                            capture_output=True, timeout=5, check=action == "replace")
 
-    def authorize(self, ifname, ip):
+    def authorize(self, ifname: str, ip: str) -> None:
         self._arp("replace", ip)
         self._nft(f'add element {TABLE} authorized {{ "{ifname}" . {ip} }}')
 
-    def remove(self, ifname, ip):
+    def remove(self, ifname: str, ip: str) -> None:
         self._arp("del", ip)
         for name in ("authorized", "sessions"):
             self._nft(f'add element {TABLE} {name} {{ "{ifname}" . {ip} }}\n'

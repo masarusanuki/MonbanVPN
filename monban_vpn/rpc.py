@@ -3,6 +3,8 @@
 ソケットごとに呼べる操作を分ける。認証ページのプロセスが乗っ取られても
 管理操作は呼べず、管理画面のプロセスもログイン済みトークンなしには何もできない。
 """
+from __future__ import annotations
+
 import json
 import os
 import socket
@@ -10,10 +12,16 @@ import time
 
 from .errors import UserError
 
+TYPE_CHECKING = False       # typing を読み込まずに済ませる (接続のたびに起動する pppd のフックを軽くするため)
+if TYPE_CHECKING:
+    import socketserver
+    from collections.abc import Callable, Mapping
+    from typing import Any
+
 MAX = 1 << 20
 
 
-def _connect(path, patience):
+def _connect(path: str, patience: float) -> socket.socket:
     """patience 秒までは、混雑や core の再起動が済むのを待つ。"""
     limit = time.monotonic() + patience
     while True:
@@ -29,7 +37,7 @@ def _connect(path, patience):
             time.sleep(0.2)
 
 
-def call(path, method, patience=2, **params):
+def call(path: str, method: str, patience: float = 2, **params: Any) -> Any:
     with _connect(path, patience) as s:
         try:
             s.sendall(json.dumps({"method": method, "params": params}).encode() + b"\n")
@@ -45,7 +53,8 @@ def call(path, method, patience=2, **params):
     return reply["result"]
 
 
-def serve(path, methods, group=None, limit=None, deadline=10):
+def serve(path: str, methods: Mapping[str, Callable[..., Any]], group: str | None = None, limit: int | None = None,
+          deadline: float = 10) -> socketserver.BaseServer:
     """limit は同時に受け付ける接続の数。権限の低いプロセスが、ほかのソケットまで止めるのを防ぐ。"""
     # 接続のたびに起動する pppd のフックを軽くするため、サーバー側だけで使うものはここで読み込む
     import logging
@@ -58,7 +67,7 @@ def serve(path, methods, group=None, limit=None, deadline=10):
     class Handler(socketserver.StreamRequestHandler):
         timeout = 10
 
-        def handle(self):
+        def handle(self) -> None:
             try:
                 with limits.deadline(self.connection, deadline):
                     line = self.rfile.readline(MAX)

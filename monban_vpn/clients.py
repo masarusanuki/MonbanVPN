@@ -1,6 +1,10 @@
 """端末側の設定ファイルを生成する。共通フレーズは含めず、端末上で入力してもらう。"""
+from __future__ import annotations
+
 import re
 import uuid
+from collections.abc import Mapping
+from typing import Any
 from xml.sax.saxutils import escape
 
 WINDOWS = r"""# VPN 接続の追加 (Windows 10 / 11)
@@ -137,9 +141,9 @@ MAC_CA = """<dict>
   </dict>"""
 
 
-def build(kind, info):
+def build(kind: str, info: Mapping[str, Any]) -> tuple[str, bytes] | None:
     """値は network.py / config.py の検証済み (ホスト名・IP・URL の文字だけ)。"""
-    def fill(text):
+    def fill(text: str) -> str:
         return text.replace("@SITE@", info["site"]).replace("@SERVER@", info["server"]).replace("@PORTAL@", info["portal"]) \
                    .replace("@GATEWAY@", info["gateway"]).replace("@PAC@", info.get("pac", ""))
     ca = info.get("ca", "").strip()

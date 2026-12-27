@@ -3,6 +3,8 @@
 失敗しても何も許可されない (core が登録するまで nftables が全て遮断する)。
 接続のたびに起動するので、重いモジュールは読み込まない。
 """
+from __future__ import annotations
+
 import os
 import signal
 import sys
@@ -12,7 +14,7 @@ from . import rpc
 SOCKET = "/run/monban_vpn/ppp/hook.sock"
 
 
-def main():
+def main() -> None:
     event, ifname = sys.argv[1], sys.argv[2]
     pid = int(os.environ.get("PPPD_PID") or os.getppid())
     if event == "up":

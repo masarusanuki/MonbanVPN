@@ -1,5 +1,4 @@
 """結合テスト 6: バックアップと復元、点検で見つかった問題の再現 (0.2.0)。"""
-import os
 import re
 import time
 

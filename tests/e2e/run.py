@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-from lib import ADMIN, DEBIAN, PSK, PW, SWANCTL, curl, down, fails, finish, login, mail, ok, post, sh, ui, up, verify
+from lib import ADMIN, DEBIAN, PSK, PW, SWANCTL, curl, down, finish, mail, ok, post, sh, ui, up, verify
 
 for unit in ("strongswan", "monban_vpn_core", "monban_vpn_l2tp", "monban_vpn_portal", "monban_vpn_admin", "ufw" if DEBIAN else "firewalld"):
     ok(f"service {unit}", sh(f"systemctl is-active {unit}") == "active")
@@ -14,7 +14,7 @@ code = sh("monban_vpn_ctl admin-code boss")
 ui("/login", {"name": "boss", "password": ADMIN})
 ok("管理画面: コードなしでは入れない", "HTTP=302" in ui("/users"))
 ok("管理画面: ログイン", "HTTP=303" in post("/login/code", {"code": code}))
-ok("管理画面: 許可外から遮断", "HTTP=000" in sh(f"ip netns exec c3 curl -sk -m 3 -w 'HTTP=%{{http_code}}' https://203.0.113.1:8443/login"))
+ok("管理画面: 許可外から遮断", "HTTP=000" in sh("ip netns exec c3 curl -sk -m 3 -w 'HTTP=%{http_code}' https://203.0.113.1:8443/login"))
 net = {"address_mode": "local", "server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
        "range_end": "10.99.0.250", "dns1": "192.168.50.10", "allowed_networks": "0.0.0.0/0", "denied_networks": "192.168.50.66/32",
        "mtu": "1350", "masquerade": "on", "log_connections": "on", "password": ADMIN}

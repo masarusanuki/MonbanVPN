@@ -1,4 +1,6 @@
 """接続元の詳しい情報を集める (端末名、IKE SA、逆引きホスト名、認証ページを開いた端末)。"""
+from __future__ import annotations
+
 import ipaddress
 import re
 import socket
@@ -6,8 +8,12 @@ import struct
 import subprocess
 import threading
 import time
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, Generic, TypeVar, cast
 
 from . import distro
+
+T = TypeVar("T")
 
 GROUP = 30322
 SNAPLEN = 512
@@ -15,7 +21,7 @@ SNAPLEN = 512
 RULE = f"limit rate 100/second burst 300 packets log group {GROUP} snaplen {SNAPLEN} queue-threshold 1"
 
 
-def parse_hostname(packet):
+def parse_hostname(packet: bytes) -> tuple[str, str] | None:
     """L2TP の接続要求 (SCCRQ) の IP パケットから、(接続元 IP, 端末名) を読む。違うものなら None。"""
     if len(packet) < 40 or packet[0] >> 4 != 4 or packet[9] != 17:
         return None
@@ -37,7 +43,7 @@ def parse_hostname(packet):
     return (str(ipaddress.IPv4Address(packet[12:16])), clean_name(name)) if kind == b"\0\1" else None
 
 
-def clean_name(raw):
+def clean_name(raw: bytes) -> str:
     """端末の自己申告なので、表示を乱す文字を除いて短くする。日本語の Windows の文字コードも読む。"""
     try:
         text = raw.decode()
@@ -49,10 +55,11 @@ def clean_name(raw):
 class Names:
     """接続要求で届いた端末名。IPsec の接続ごとの mark で、どの VPN 接続のものかを特定する。"""
 
-    def __init__(self, clock=time.time):
-        self.clock, self.lock, self.seen = clock, threading.Lock(), {}      # mark -> (IP, 端末名, 時刻)。接続と結び付いたら時刻を 0 にする
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self.clock, self.lock = clock, threading.Lock()
+        self.seen: dict[int, tuple[str, str, float]] = {}       # mark -> (IP, 端末名, 時刻)。接続と結び付いたら時刻を 0 にする
 
-    def add(self, packet, mark=0):
+    def add(self, packet: bytes, mark: int = 0) -> None:
         got = parse_hostname(packet)
         if got and mark:
             with self.lock:
@@ -61,7 +68,7 @@ class Names:
                 while len(self.seen) > 5000:
                     del self.seen[next(iter(self.seen))]
 
-    def by_mark(self, mark):
+    def by_mark(self, mark: int) -> str:
         """その接続の端末名。同じ IP から次に来る端末の候補にならないよう、済みの印を付ける。"""
         with self.lock:
             ip, name, _ = self.seen.get(mark, ("", "", 0))
@@ -69,7 +76,7 @@ class Names:
                 self.seen[mark] = ip, name, 0
             return name
 
-    def guess(self, remote):
+    def guess(self, remote: str) -> str:
         """mark を調べ終わる前の見込み。直前の 1 分に同じ IP から来て、まだどの接続とも
         結び付いていない端末が 1 台だけなら、その名前。"""
         with self.lock:
@@ -82,7 +89,7 @@ class Names:
             return name
 
 
-def label(info, remote=""):
+def label(info: Mapping[str, Any], remote: str = "") -> str:
     """記録に付ける端末名。申告がない端末は、OS と端末側の IP で見分ける。"""
     if info.get("device_name"):
         return info["device_name"]
@@ -91,17 +98,19 @@ def label(info, remote=""):
     return (info.get("device", "").split(" / ")[0] or "名前なし") + (f" ({inner})" if inner else "")
 
 
-class Shared:
+class Shared(Generic[T]):
     """重い照会の結果を、同時に待っている全員で使う。
 
     100 人が一斉に接続しても、照会は人数分ではなく数回で済む。自分が頼むより前に始まった照会の結果は、
     自分の接続を含まないかもしれないので使わない。gather 秒だけ待つと、その間に来た人の分も 1 回にまとまる。
     """
 
-    def __init__(self, func, gather=0):
-        self.func, self.gather, self.lock, self.began, self.value = func, gather, threading.Lock(), 0, None
+    def __init__(self, func: Callable[[], T], gather: float = 0) -> None:
+        self.func, self.gather, self.lock = func, gather, threading.Lock()
+        self.began: float = 0
+        self.value: T | None = None
 
-    def __call__(self):
+    def __call__(self) -> T:
         asked = time.monotonic()
         with self.lock:
             if self.began < asked:
@@ -110,24 +119,24 @@ class Shared:
                 began = time.monotonic()
                 self.value = self.func()
                 self.began = began
-            return self.value
+            return cast(T, self.value)
 
 
-def _run(*cmd):
+def _run(*cmd: str) -> str:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=True).stdout
 
 
-def _read(path):
+def _read(path: str) -> str:
     with open(path) as f:
         return f.read()
 
 
-def _flows():
+def _flows() -> list[str]:
     """接続追跡のうち L2TP の行だけ。"""
     return _run(*distro.L2TP_FLOWS).splitlines()
 
 
-def find_tunnel(text, ifname):
+def find_tunnel(text: str, ifname: str) -> int | None:
     """/proc/net/pppol2tp から、その ppp インターフェースの L2TP トンネル ID を得る。"""
     tunnel = None
     for line in text.splitlines():
@@ -139,7 +148,7 @@ def find_tunnel(text, ifname):
     return None
 
 
-def find_mark(lines, ip, port):
+def find_mark(lines: Iterable[str], ip: str, port: int) -> int | None:
     """conntrack から、その L2TP の流れに付いた IPsec SA の mark を得る。"""
     for line in lines:
         if f" dst={ip} sport=1701 dport={port} " in line:
@@ -148,7 +157,7 @@ def find_mark(lines, ip, port):
     return None
 
 
-def find_peer(text, tunnel):
+def find_peer(text: str, tunnel: int) -> tuple[str, int] | None:
     """`ip l2tp show tunnel` から、そのトンネルの接続元 (IP, ポート) を得る。"""
     m = re.search(rf"^Tunnel {tunnel}, .*?(?=^Tunnel |\Z)", text, re.M | re.S)
     ip = m and re.search(r"From \S+ to (\d+\.\d+\.\d+\.\d+)", m[0])
@@ -160,7 +169,7 @@ tunnels = Shared(lambda: (_read("/proc/net/pppol2tp"), _run("ip", "l2tp", "show"
 associations = Shared(lambda: (_flows(), _run("swanctl", "--list-sas", "--raw")), gather=3)
 
 
-def peer(ifname):
+def peer(ifname: str) -> tuple[str, int] | None:
     """ppp インターフェースの接続元 (IP, L2TP のポート)。端末の申告値は使わない。"""
     try:
         sessions, listing = tunnels()
@@ -170,7 +179,7 @@ def peer(ifname):
     return find_peer(listing, tunnel) if tunnel is not None else None
 
 
-def parse_sas(text, remote, mark=None):
+def parse_sas(text: str, remote: str, mark: int | None = None) -> dict[str, Any]:
     """`swanctl --list-sas --raw` から該当する IKE SA を選ぶ。
 
     mark が分かれば SA を一意に特定できる。なければ接続元 IP が一致する最新のもの。
@@ -190,7 +199,7 @@ def parse_sas(text, remote, mark=None):
         return {}
     _, ike, child = max(found, key=lambda x: x[0])
 
-    def algs(sa, *keys):
+    def algs(sa: Mapping[str, str], *keys: str) -> str:
         return "/".join(sa[k] for k in keys if sa.get(k))
     info = {"port": ike.get("remote-port"), "ike_id": ike.get("remote-id"),
             "nat": ike.get("nat-remote") == "yes",
@@ -201,7 +210,7 @@ def parse_sas(text, remote, mark=None):
     return {k: v for k, v in info.items() if v not in (None, "")}
 
 
-def probe(remote, port=None):
+def probe(remote: str, port: int | None = None) -> dict[str, Any]:
     """接続後に別スレッドで調べる。接続追跡の表は大きくなるので、認証の途中では読まない。"""
     info = {}
     try:
@@ -217,9 +226,9 @@ def probe(remote, port=None):
     return info
 
 
-def device(user_agent):
+def device(user_agent: str) -> str:
     """User-Agent から OS とブラウザを推定する (自己申告なので参考情報)。"""
-    def first(table):
+    def first(table: Iterable[tuple[str, str]]) -> str:
         return next((name for key, name in table if key in user_agent), "")
     os_name = first((("Windows NT", "Windows"), ("iPhone", "iPhone"), ("iPad", "iPad"), ("Mac OS X", "macOS"),
                      ("Android", "Android"), ("Linux", "Linux")))

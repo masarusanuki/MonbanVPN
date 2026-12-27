@@ -3,6 +3,8 @@
 モード: off = 使わない / log = 接続先を記録 (HTTPS は復号しない) / inspect = HTTPS も復号して URL まで記録
 本文・フォームの入力値・Cookie・URL の ? 以降は、どのモードでも記録しない。
 """
+from __future__ import annotations
+
 import datetime
 import ipaddress
 import json
@@ -14,6 +16,8 @@ import sqlite3
 import subprocess
 import threading
 import time
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -22,11 +26,13 @@ from cryptography.x509.oid import NameOID
 
 from . import distro, traffic
 from .network import parse_nets
+from .config import Config
+from .network import Network
 
 log = logging.getLogger("monban_vpn.proxy")
 HTTP_PORT, HTTPS_PORT, LOG_PORT, FORWARD_PORT, EXPLICIT_PORT = 575, 576, 574, 577, 578
 MODES = ("off", "log", "inspect")
-DEFAULTS = {
+DEFAULTS: dict[str, Any] = {
     "proxy_mode": "off",
     "proxy_no_decrypt": ".go.jp .mufg.jp .smbc.co.jp .mizuhobank.co.jp .jp-bank.japanpost.jp .resonabank.co.jp "
                         ".rakuten-bank.co.jp .apple.com .icloud.com .windowsupdate.com .update.microsoft.com",
@@ -38,7 +44,7 @@ FORMAT = ('{"ts":%ts.%03tu,"ip":"%>a","method":"%"rm","url":"%"ru","sni":"%"ssl:
           '"dst":"%<a","dport":"%<p","lport":"%>lp"}')
 
 
-def domains(text):
+def domains(text: object) -> list[str]:
     out = []
     for d in re.split(r"[\s,]+", str(text).strip().lower()):
         if d:
@@ -50,13 +56,13 @@ def domains(text):
     # Squid は .example.jp と www.example.jp の重複をエラーにするので、広い方だけを残す
     wide = {d for d in out if d.startswith(".")}
 
-    def covered(d):
+    def covered(d: str) -> bool:
         labels = d.lstrip(".").split(".")
         return any("." + ".".join(labels[i:]) in wide - {d} for i in range(len(labels)))
     return sorted({d for d in out if not covered(d)})
 
 
-def parse(raw):
+def parse(raw: dict[str, Any]) -> dict[str, Any]:
     conf = DEFAULTS | raw
     if conf["proxy_mode"] not in MODES:
         raise ValueError("プロキシのモードが不正です")
@@ -74,7 +80,7 @@ def parse(raw):
             "days": days, "notice": notice}
 
 
-def squid_conf(p, net, cfg):
+def squid_conf(p: Mapping[str, Any], net: Network, cfg: Config) -> str:
     d = os.path.join(cfg.run_dir, "proxy")
     ca = os.path.join(cfg.etc_dir, "proxy", "ca.pem")
     tls = f"generate-host-certificates=on dynamic_cert_mem_cache_size=16MB tls-cert={ca}"
@@ -137,7 +143,7 @@ http_access deny all
 """
 
 
-def ensure_ca(cfg):
+def ensure_ca(cfg: Config) -> None:
     """HTTPS 復号用の CA。サーバーごとに作り、秘密鍵は Squid だけが読める。"""
     path = os.path.join(cfg.etc_dir, "proxy", "ca.pem")
     import shutil
@@ -164,13 +170,13 @@ def ensure_ca(cfg):
     os.replace(path + ".tmp", path)
 
 
-def ca_certificate(cfg):
+def ca_certificate(cfg: Config) -> str:
     """配布用に証明書だけを返す (秘密鍵は決して含めない)。"""
     with open(os.path.join(cfg.etc_dir, "proxy", "ca.pem"), "rb") as f:
         return x509.load_pem_x509_certificate(f.read()).public_bytes(serialization.Encoding.PEM).decode()
 
 
-def write(p, net, cfg):
+def write(p: Mapping[str, Any], net: Network, cfg: Config) -> None:
     d = os.path.join(cfg.run_dir, "proxy")
     os.makedirs(d, mode=0o755, exist_ok=True)
     os.chmod(d, 0o755)
@@ -183,7 +189,7 @@ def write(p, net, cfg):
         os.replace(os.path.join(d, name + ".tmp"), os.path.join(d, name))
 
 
-def service(action):
+def service(action: str) -> None:
     subprocess.run(["systemctl", "--no-block", action, "monban_vpn_proxy.service"], check=True,
                    capture_output=True, timeout=15)
 
@@ -191,7 +197,8 @@ def service(action):
 class WebLog:
     """閲覧記録。件数が多いので監査ログとは別の DB に、数秒ごとにまとめて書く。"""
 
-    def __init__(self, path, who, clock=time.time, on_flow=lambda *a: None):
+    def __init__(self, path: str, who: Callable[[str], tuple[str, str]], clock: Callable[[], float] = time.time,
+                 on_flow: Callable[..., object] = lambda *a: None) -> None:
         if path != ":memory:":
             os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
@@ -204,7 +211,8 @@ class WebLog:
             CREATE INDEX IF NOT EXISTS web_ts ON web(ts);
             CREATE INDEX IF NOT EXISTS web_user ON web(user, ts);""")
         traffic.add_device(self.db, "web")
-        self.lock, self.who, self.clock, self.buffer = threading.Lock(), who, clock, []
+        self.lock, self.who, self.clock = threading.Lock(), who, clock
+        self.buffer: list[tuple[Any, ...]] = []
         self.on_flow, self.path, self.lost = on_flow, path, 0
         # 大きな検索や CSV 出力の間も記録を止めないよう、読み取りは別の接続で行う
         self.reader, self.read_lock = self.db, self.lock
@@ -213,7 +221,7 @@ class WebLog:
             self.reader.row_factory = sqlite3.Row
             self.reader.execute("PRAGMA query_only=ON")
 
-    def add(self, line):
+    def add(self, line: str) -> None:
         try:
             r = json.loads(line)
             ip = str(ipaddress.IPv4Address(r["ip"]))
@@ -240,7 +248,7 @@ class WebLog:
             # DB に書けない文字 (単独のサロゲート) で、まとめて書く分を全て失わないようにする
             self.buffer.append(tuple(v.encode("utf-8", "replace").decode() if isinstance(v, str) else v for v in row))
 
-    def flush(self):
+    def flush(self) -> None:
         with self.lock:
             rows, self.buffer = self.buffer, []
             if rows and not traffic.has_room(self.path):
@@ -257,16 +265,17 @@ class WebLog:
                     if self.db.in_transaction:
                         self.db.execute("ROLLBACK")
 
-    def rename(self, user, ip, since, device):
+    def rename(self, user: str, ip: str, since: float, device: str) -> None:
         self.flush()
         with self.lock:
             self.db.execute("UPDATE web SET device=? WHERE user=? AND ts>=? AND ip=?", (device, user, since, ip))
 
-    def prune(self, days):
+    def prune(self, days: int) -> None:
         with self.lock:
             self.db.execute("DELETE FROM web WHERE ts<?", (self.clock() - days * 86400,))
 
-    def search(self, user="", text="", device="", since=None, until=None, before=None, limit=200):
+    def search(self, user: str = "", text: str = "", device: str = "", since: float | None = None,
+               until: float | None = None, before: int | None = None, limit: int = 200) -> list[dict[str, Any]]:
         self.flush()
         with self.read_lock:
             return [dict(r) for r in self.reader.execute(
@@ -275,7 +284,8 @@ class WebLog:
                 (int(before) if before else 1 << 62, float(since or 0), float(until or 1e12), user, user,
                  text, text, text, device, device, max(1, min(int(limit), 20000))))]
 
-    def top(self, user="", device="", since=None, until=None):
+    def top(self, user: str = "", device: str = "", since: float | None = None,
+            until: float | None = None) -> list[dict[str, Any]]:
         self.flush()
         with self.read_lock:
             return [dict(r) for r in self.reader.execute(
@@ -283,11 +293,11 @@ class WebLog:
                 "(?='' OR user=?) AND (?='' OR device=?) GROUP BY host ORDER BY n DESC LIMIT 20",
                 (float(since or 0), float(until or 1e12), user, user, device, device))]
 
-    def server(self):
+    def server(self) -> socketserver.BaseServer:
         outer = self
 
         class Handler(socketserver.StreamRequestHandler):
-            def handle(self):
+            def handle(self) -> None:
                 for line in self.rfile:
                     outer.add(line.decode("utf-8", "replace"))
 

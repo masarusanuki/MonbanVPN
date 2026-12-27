@@ -3,13 +3,17 @@
 全ての A 問い合わせに認証ページの IP を返す。外部へは一切転送しないので、
 未認証のまま DNS トンネルで通信したり内部ホスト名を調べたりできない。
 """
+from __future__ import annotations
+
 import socketserver
 import struct
+from collections.abc import Callable
+from ipaddress import IPv4Address
 
 from . import limits
 
 
-def answer(query, ip):
+def answer(query: bytes, ip: bytes) -> bytes | None:
     if len(query) < 12:
         return None
     qid, flags, qd, _, _, _ = struct.unpack("!6H", query[:12])
@@ -33,10 +37,10 @@ def answer(query, ip):
     return struct.pack("!6H", qid, rflags, 1, 0, 0, 0) + query[12:end]
 
 
-def make_servers(gateway, port):
+def make_servers(gateway: Callable[[], IPv4Address], port: int) -> list[socketserver.BaseServer]:
     """gateway は現在のゲートウェイ IP を返す関数 (管理画面から変わり得る)。"""
     class UDP(socketserver.BaseRequestHandler):
-        def handle(self):
+        def handle(self) -> None:
             data, sock = self.request
             reply = answer(data, gateway().packed)
             if reply:
@@ -45,14 +49,14 @@ def make_servers(gateway, port):
     class TCP(socketserver.StreamRequestHandler):
         timeout = 5
 
-        def handle(self):
+        def handle(self) -> None:
             try:
                 with limits.deadline(self.connection, self.timeout):
                     self.reply()
             except OSError:
                 pass
 
-        def reply(self):
+        def reply(self) -> None:
             head = self.rfile.read(2)
             if len(head) == 2:
                 reply = answer(self.rfile.read(min(struct.unpack("!H", head)[0], 1024)),

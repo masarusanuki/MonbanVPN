@@ -1,6 +1,8 @@
 """単体テスト: python3 -m unittest discover -s tests"""
+import ast
 import base64
 import dataclasses
+import inspect
 import ipaddress
 import json
 import logging
@@ -21,7 +23,7 @@ import unittest.mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from monban_vpn import access, admin, audit, backup, captive_dns, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
+from monban_vpn import access, admin, audit, backup, captive_dns, cli, clients, config, core, crypto, db, dhcp, engine, firewall, network, origin, portal, ppp_hook, proxy, radius, rpc, traffic, wpad  # noqa: E402,E501
 from monban_vpn.errors import UserError  # noqa: E402
 
 logging.disable(logging.CRITICAL)
@@ -484,6 +486,17 @@ class Proxy(Base):
         ip = self.up(ifname="ppp1", pid=101)
         self.assertFalse(self.e.portal_status(ip)["need_consent"], "同意は一度でよい")
 
+    def test_session_without_user_does_not_stop_the_change(self):
+        """利用者の行だけが消えていても、残りの接続の切断とプロキシへの反映を最後まで行う。"""
+        self.e.create_user("boss", "", "bob", "bob@example.jp", password=PW)
+        self.up()
+        self.up("bob", ifname="ppp1", pid=101)
+        self.db.execute("DELETE FROM users WHERE name='alice'")
+        self.services.clear()
+        self.enable()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM sessions").fetchone()[0], 0)
+        self.assertEqual(self.services, ["restart"])
+
     def test_no_mfa_user_still_sees_notice(self):
         self.enable()
         self.e.update_user("boss", "", "alice", "alice@example.jp", False, True, 1)
@@ -770,6 +783,47 @@ def sccrq(name, src="203.0.113.5", tunnel=0, kind=1):
     head = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 28 + len(body), 0, 0, 64, 17, 0,
                        ipaddress.IPv4Address(src).packed, ipaddress.IPv4Address("203.0.113.1").packed)
     return head + struct.pack("!4H", 1701, 1701, 8 + len(body), 0) + body
+
+
+class Calls(Base):
+    """画面、コマンド、pppd のフックは core の操作を名前の文字列で呼ぶので、型検査が届かない。ここで突き合わせる。"""
+
+    def calls(self, module, func):
+        with open(module.__file__) as f:
+            tree = ast.parse(f.read())
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", "")) == func:
+                names = [a.value for a in n.args if isinstance(a, ast.Constant)]
+                if names:
+                    yield names[0], [k.arg for k in n.keywords if k.arg], any(k.arg is None for k in n.keywords)
+
+    def check(self, module, func, methods, given=()):
+        found = list(self.calls(module, func))
+        self.assertTrue(found)
+        for name, keywords, open_ended in found:
+            with self.subTest(module=module.__name__, method=name):
+                self.assertIn(name, methods)
+                args = dict.fromkeys([*given, *keywords])
+                if name in core.CONFIRMED and func == "api":
+                    self.assertIn("admin_password", args)
+                args.pop("patience", None)
+                args.pop("admin_password", None)
+                signature = inspect.signature(methods[name])
+                (signature.bind_partial if open_ended else signature.bind)(**args)
+
+    def test_names_and_arguments_exist(self):
+        self.check(admin, "api", {n: getattr(self.e, n) for n in core.ADMIN_METHODS}, ("actor", "remote"))
+        self.check(admin, "call", {k: v for k, v in core.admin_api(self.e).items() if k not in core.ADMIN_METHODS})
+        self.check(portal, "call", core.portal_api(self.e))
+        self.check(cli, "call", core.root_api(self.e))
+        self.check(ppp_hook, "call", core.ppp_api(self.e))
+
+    def test_hook_stays_light(self):
+        """接続のたびに起動するので、型のためのモジュールを読み込まない。"""
+        code = "import sys, monban_vpn.ppp_hook; print([m for m in ('typing', 'socketserver', 'logging') if m in sys.modules])"
+        out = subprocess.run([sys.executable, "-S", "-c", code], cwd=os.path.join(os.path.dirname(__file__), ".."),
+                             capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.strip(), "[]")
 
 
 class Version(unittest.TestCase):

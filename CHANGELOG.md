@@ -6,6 +6,18 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## 未公開 / Unreleased
+
+### 修正 / Fixed
+
+- ディスク不足などで切断の記録に失敗し、削除した利用者の接続だけが残っていると、プロキシ設定の保存が途中で止まることがありました。その場合も、残りの利用者の切断とプロキシへの反映を最後まで行います。  
+  Saving the proxy settings could stop halfway if a deleted user's connection was still recorded, for example after the disk filled up. The remaining users are now disconnected and the proxy is updated in that case too.
+
+### 内部 / Internal
+
+- 全ての関数に型を書き、CI で型検査 (mypy) と静的検査 (ruff) を行うようにしました。  
+  Every function now has type annotations, and CI runs type checks (mypy) and static checks (ruff).
+
 ## [0.6.0] - 2026-12-27
 
 ### 変更 / Changed

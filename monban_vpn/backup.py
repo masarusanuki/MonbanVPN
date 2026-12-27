@@ -2,6 +2,8 @@
 
 鍵を含むので、必ずパスフレーズで暗号化する。通信記録と Web 記録は大きくなるため含めない。
 """
+from __future__ import annotations
+
 import grp
 import hashlib
 import io
@@ -14,11 +16,13 @@ import subprocess
 import tarfile
 import tempfile
 import time
+from collections.abc import Callable, Mapping
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from . import __version__, config, db, distro
+from .config import Config
 from .errors import UserError
 
 MAGIC = b"VPNGATE-BACKUP-1\n"
@@ -28,7 +32,7 @@ OLD_DATABASES = ("secure_gate.db", "vpngate_secure.db", "vpngate.db")      # 0.5
 SERVICES = ["monban_vpn_l2tp", "monban_vpn_portal", "monban_vpn_admin", "monban_vpn_core"]
 
 
-def _files(cfg):
+def _files(cfg: Config) -> dict[str, tuple[str, int, str | None]]:
     """バックアップ内の名前 -> (場所, 権限, グループ)。復元で書くのは、ここにある場所だけ。"""
     return {
         "master.key": (f"{cfg.etc_dir}/master.key", 0o600, None),
@@ -42,16 +46,16 @@ def _files(cfg):
     }
 
 
-def _key(passphrase, salt):
+def _key(passphrase: str, salt: bytes) -> bytes:
     return hashlib.scrypt(passphrase.encode(), salt=salt, n=1 << 16, r=8, p=1, maxmem=128 << 20, dklen=32)
 
 
-def check_passphrase(passphrase):
+def check_passphrase(passphrase: str) -> None:
     if len(str(passphrase)) < MIN_PASSPHRASE or len(set(str(passphrase))) < 6:
         raise UserError(f"バックアップのパスフレーズは {MIN_PASSPHRASE} 文字以上で、同じ文字の繰り返しでないものにしてください")
 
 
-def snapshot(source, folder):
+def snapshot(source: sqlite3.Connection, folder: str) -> bytes:
     """動いている DB から、途中の書き込みを含まない写しを作る。"""
     path = os.path.join(folder, DATABASE)
     copy = sqlite3.connect(path)
@@ -64,13 +68,13 @@ def snapshot(source, folder):
         return f.read()
 
 
-def create(cfg, database, passphrase, now=None):
+def create(cfg: Config, database: bytes, passphrase: str, now: float | None = None) -> bytes:
     """暗号化したバックアップの中身を返す。database は snapshot() の結果。"""
     check_passphrase(passphrase)
     now = now or time.time()
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w:gz") as tar:
-        def add(name, body):
+        def add(name: str, body: bytes) -> None:
             info = tarfile.TarInfo(name)
             info.size, info.mode, info.mtime = len(body), 0o600, int(now)
             tar.addfile(info, io.BytesIO(body))
@@ -86,7 +90,7 @@ def create(cfg, database, passphrase, now=None):
     return MAGIC + salt + nonce + AESGCM(_key(passphrase, salt)).encrypt(nonce, data.getvalue(), MAGIC)
 
 
-def read(blob, passphrase, cfg):
+def read(blob: bytes, passphrase: str, cfg: Config) -> dict[str, bytes]:
     """復号して検査し、{名前: 中身} を返す。知らない名前は捨てる。"""
     if not blob.startswith(MAGIC):
         raise UserError("MonbanVPN のバックアップではありません")
@@ -97,7 +101,7 @@ def read(blob, passphrase, cfg):
         raise UserError("パスフレーズが違うか、ファイルが壊れています") from None
     names = {"manifest.json", DATABASE, *OLD_DATABASES, *_files(cfg)}
     with tarfile.open(fileobj=io.BytesIO(plain), mode="r:gz") as tar:
-        out = {m.name: tar.extractfile(m).read() for m in tar if m.isreg() and m.name in names}
+        out = {m.name: f.read() for m in tar if m.isreg() and m.name in names and (f := tar.extractfile(m)) is not None}
     for old in OLD_DATABASES:
         if old in out:
             out.setdefault(DATABASE, out.pop(old))
@@ -121,7 +125,7 @@ def read(blob, passphrase, cfg):
     return out
 
 
-def _check_secrets(out):
+def _check_secrets(out: dict[str, bytes]) -> None:
     """root の設定として読まれるものは、値だけを取り出して作り直す。細工したファイルから設定や命令を入れさせない。"""
     psk = config.find_psk(out["psk.conf"].decode("utf-8", "replace"))
     if not psk or not re.fullmatch(r"(?!0[xs])[!#-\[\]-z|~]{6,128}", psk) or len(out["master.key"]) != 32:
@@ -133,7 +137,7 @@ def _check_secrets(out):
         out["radius/secret"], out["radius/servers"] = secret, b"127.0.0.1 " + secret + b"\n"
 
 
-def _stage(path, body, mode, group=None):
+def _stage(path: str, body: bytes, mode: int, group: str | None = None) -> tuple[str, str]:
     """横に書いておき、名前の付け替えだけで反映できるようにする。"""
     temp = path + ".restore"
     if os.path.lexists(temp):
@@ -150,11 +154,12 @@ def _stage(path, body, mode, group=None):
     return temp, path
 
 
-def systemctl(*args):
+def systemctl(*args: str) -> None:
     subprocess.run(["systemctl", *args], check=True, timeout=120)
 
 
-def restore(cfg, parts, service=systemctl, now=None):
+def restore(cfg: Config, parts: Mapping[str, bytes], service: Callable[..., None] = systemctl,
+            now: float | None = None) -> tuple[str, list[str]]:
     """サービスを止め、今の状態を別の場所に残してから書き戻す。戻り値は、残した場所と知らせること。"""
     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
     keep = os.path.join(cfg.state_dir, f"before-restore-{stamp}")
