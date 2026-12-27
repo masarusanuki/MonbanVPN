@@ -8,6 +8,12 @@ The initial commits were split by component after the first version was complete
 
 ## 0.8.0 (2026-12-27)
 
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 39 | ファームウェアの更新がなかなか当たらない RTX の代わりにする | Take over from an RTX whose firmware updates are hard to apply |
+
 ### 主な判断 / Key decisions
 
 **囲いを作る前に、core の権限の抜け道をなくした理由 / Why the ways out were closed before confining core**

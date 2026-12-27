@@ -7,6 +7,8 @@ Users connect with a shared phrase, a user name and a password, then enter a cod
 
 Multi-factor authentication is hard to do with an RTX alone, so **an ordinary Linux server placed behind the RTX** takes over that job. Switching over takes only a change to the NAT settings of the RTX, and the settings on users' devices stay the same. Multi-factor authentication can be turned on or off for each account.
 
+Router firmware updates tend to be put off because they interrupt the whole network. With the Internet-facing VPN moved to a server, **the VPN can be updated with `dnf` or `apt` without taking the office network down**. The RTX remains as the router, so it still needs its own updates.
+
 ![Network diagram](docs/images/topology.svg)
 
 - Protocol: L2TP/IPsec (IKEv1, pre-shared key, MS-CHAPv2)
