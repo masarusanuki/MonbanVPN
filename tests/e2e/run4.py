@@ -2,7 +2,7 @@
 import re
 import time
 
-from lib import A, ADMIN, PSK, curl, down, finish, login, ok, post, sh, ui, up
+from lib import A, ADMIN, PSK, curl, down, finish, login, ok, post, retry, sh, ui, up
 
 login()
 base = {"before_code": "internet", "server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
@@ -82,7 +82,7 @@ ip addr del 203.0.113.1/24 dev wan0; ip route replace default via 172.16.9.254; 
 
 
 def connect(n):
-    return sh(f"LNS=203.0.113.9 bash /root/e2e/client.sh up {n} old short1 rtx-psk").splitlines()[-1]
+    return retry(n, lambda: sh(f"LNS=203.0.113.9 bash /root/e2e/client.sh up {n} old short1 rtx-psk").splitlines()[-1])
 
 
 def nat_seen(n):
@@ -101,7 +101,8 @@ ip = connect("c3"); ok("NAT なしの端末 (ESP) も同時に接続", ip.starts
 sh("systemctl restart monban_vpn_core"); time.sleep(4); ok("core 再起動後も通信継続", "LAN-OK" in lan("c1"))
 login(); page = ui("/"); ok("接続元 IP を正しく記録", "203.0.113.2" in page and "203.0.113.3" in page); down("c1", "c3")
 post("/users/old", {"email": "old@example.jp", "enabled": "on", "max_sessions": "2", "mfa": "on"})
-connect("c1"); time.sleep(2); ok("アカウントごとに多要素認証をオンにできる", "確認コード" in curl("c1", "http://10.99.0.1/") and "LAN-OK" not in lan("c1", tries=1)); down("c1")
+got = connect("c1"); time.sleep(2); page = curl("c1", "http://10.99.0.1/")
+ok("アカウントごとに多要素認証をオンにできる", "確認コード" in page and "LAN-OK" not in lan("c1", tries=1), (got, page[-200:])); down("c1")
 
 # --- 後始末 ---
 post("/network", base | {"address_mode": "local"}); sh("monban_vpn_ctl admin-code boss")

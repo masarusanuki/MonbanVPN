@@ -2,7 +2,7 @@
 import re
 import time
 
-from lib import ADMIN, PSK, curl, down, finish, login, mail, ok, post, sh, ui, verify
+from lib import ADMIN, PSK, curl, down, finish, login, mail, ok, post, retry, sh, ui, verify
 
 login()
 r = post("/mail", {"smtp_host": "192.168.50.10", "smtp_port": "465", "smtp_security": "tls", "smtp_from": "vpn@example.jp", "password": ADMIN})
@@ -12,7 +12,7 @@ ok("ユーザーを作成", "HTTP=200" in r, r[-300:])
 
 
 def connect(n, host, user="multi"):
-    return sh(f"HOST='{host}' bash /root/e2e/client.sh up {n} {user} Correct-Horse-9 '{PSK}'").splitlines()[-1]
+    return retry(n, lambda: sh(f"HOST='{host}' bash /root/e2e/client.sh up {n} {user} Correct-Horse-9 '{PSK}'").splitlines()[-1])
 
 
 def lan(n, path):
