@@ -36,8 +36,8 @@ The first stable release: requirements 1-47, a real Windows PC connecting, and t
 
 ### 検証 / Verification
 
-- 単体試験 193 件 (壊れたパケットを当てる試験を含む) と、Ubuntu 24.04・26.04・Rocky Linux 10 の使い捨て VM での 9 組の結合試験 + 更新試験 (315〜316 項目) を行った。0.9.2 からの更新も 3 つの OS で確かめた。試験一式は `tests/vm/vm.sh test` の 1 コマンドで動き、GitHub でも変更のたびに動く。  
-  193 unit tests (including one that throws malformed packets at the parsers), and nine end-to-end suites plus the update test on throwaway virtual machines running Ubuntu 24.04, 26.04 and Rocky Linux 10 (315-316 checks). Updating from 0.9.2 was checked on all three. One command runs the whole set, and GitHub runs it on every change.
+- 単体試験 193 件 (壊れたパケットを当てる試験を含む) と、Ubuntu 24.04・26.04・Rocky Linux 10 の使い捨て VM での 9 組の結合試験 + 更新試験 (319〜320 項目) を行った。0.9.2 からの更新も 3 つの OS で確かめた。試験一式は `tests/vm/vm.sh test` の 1 コマンドで動き、GitHub でも変更のたびに動く。  
+  193 unit tests (including one that throws malformed packets at the parsers), and nine end-to-end suites plus the update test on throwaway virtual machines running Ubuntu 24.04, 26.04 and Rocky Linux 10 (319-320 checks). Updating from 0.9.2 was checked on all three. One command runs the whole set, and GitHub runs it on every change.
 - 公開の前に、**試験そのもの**も点検した。「守りを外しても通ってしまう」試験が 5 件見つかり、直した。例: HTTP/3 の遮断は、受け手がいないだけでも通っていた。番号の総当たり対策は、IPsec の有無で落ちていても通っていた。拒否の記録を調べる仕組みは、壊れていても通っていた。  
   The tests themselves were reviewed before the release. Five of them would have passed with the defence removed and were fixed. For example, the HTTP/3 block passed merely because nothing was listening; the L2TP id-guessing limit passed even when the packets died one rule earlier; and the check for confinement denials passed even if the detector was broken.
 - 実機の Windows では、接続して確認コードを入力できることを確かめた (0.9.2 で利用者が確認)。**Windows 用の設定パッケージ (ZIP) は、実機ではまだ試していない。** macOS と RTX の実機、実際のメールサーバーでも試していない。  
