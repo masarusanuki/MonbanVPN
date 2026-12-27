@@ -15,6 +15,8 @@ RTX の標準機能だけでは手間のかかる多要素認証を、**RTX の�
 - 対応 OS: Rocky Linux / AlmaLinux / RHEL などの 10 系 (EPEL が必要) と、Ubuntu Server 24.04 / 26.04 LTS。CPU の種類は問いません。SELinux や AppArmor は有効のまま使え、root で動く部分を専用の方針で制限します。Fedora は xl2tpd が配布されていないため対象外です
 - 使っている部品: strongSwan、xl2tpd、pppd、nftables、Squid
 
+使いみちは、社員のリモートアクセスのほか、機器の[保守用の回線](docs/install.md#保守用の回線として使う)も想定しています。
+
 ## 手引き
 
 - [導入と設定の手引き](docs/install.md) (管理者向け)

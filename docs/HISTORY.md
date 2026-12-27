@@ -13,6 +13,7 @@ The initial commits were split by component after the first version was complete
 | # | 日本語 | English |
 |---|---|---|
 | 39 | ファームウェアの更新がなかなか当たらない RTX の代わりにする | Take over from an RTX whose firmware updates are hard to apply |
+| 40 | 保守回線のような用途にも使えるようにする | Also suit uses such as a maintenance line |
 
 ### 主な判断 / Key decisions
 

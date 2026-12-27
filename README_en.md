@@ -15,6 +15,8 @@ Router firmware updates tend to be put off because they interrupt the whole netw
 - Supported systems: Rocky Linux, AlmaLinux, RHEL and other EL10 systems (with EPEL), and Ubuntu Server 24.04 and 26.04 LTS. The packages work on any CPU type. SELinux or AppArmor stays on and confines the parts that run as root. Fedora is not supported because it does not ship xl2tpd
 - Built on strongSwan, xl2tpd, pppd, nftables and Squid
 
+Besides remote access for staff, it can serve as a maintenance line for outside contractors: one account per person, enabled only while work is under way, with connections and destinations logged. Allowed destinations are shared by all users, so use a separate server if contractors must be kept apart from staff.
+
 **The web console, the sign-in page and the detailed guides are in Japanese only.** This page gives the Japanese names of the screens where you need them.
 
 - [Installation and configuration guide](docs/install.md) (Japanese, for administrators)

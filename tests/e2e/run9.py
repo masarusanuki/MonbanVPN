@@ -5,6 +5,7 @@ from lib import DEBIAN, finish, ok, sh
 
 UNIT, PROBE, OUT = "/run/systemd/system/monban_vpn_probe.service", "/usr/libexec/monban_vpn/probe", "/run/monban_vpn/l2tp/probe.out"
 L2TP = "/run/monban_vpn/l2tp"
+EVIL = "/var/lib/monban_vpn/evil.so"        # /run は、OS によっては実行禁止なので使わない
 
 
 def denials():
@@ -62,17 +63,17 @@ ok("要る操作はできる", len(needed) == 4 and all(r == "できた" for _, 
 
 # 奪われた core が、pppd の設定にプログラムや部品を書いた場合。囲いを外すと成功することも確かめ、試験の空振りを防ぐ
 plugin = sh("find /usr/lib/pppd /usr/lib64/pppd -name radius.so 2>/dev/null").split()[0]
-sh(f"install -m755 {plugin} {L2TP}/evil.so")
+sh(f"install -m755 {plugin} {EVIL}")
 for confined in (False, True):
-    for what, option, mark in (("プログラムを動かす", f"pty 'echo x > {L2TP}/evil.txt'", ""), ("用意した部品を読み込ませる", f"plugin {L2TP}/evil.so nosuchoption", "Plugin")):
+    for what, option, mark in (("プログラムを動かす", f"pty 'echo x > {L2TP}/evil.txt'", ""), ("用意した部品を読み込ませる", f"plugin {EVIL} nosuchoption", "Plugin")):
         sh(f"rm -f {L2TP}/evil.txt")
 
         def change(u, option=option, confined=confined):
             u = re.sub(r"(?m)^ExecStart=.*", f'ExecStart=/usr/sbin/pppd nodetach noauth {option}', u)
             return u if confined else re.sub(r"(?m)^(SELinuxContext|AppArmorProfile)=.*\n", "", u)
         out = run_as("monban_vpn_l2tp", change)
-        done = f"{L2TP}/evil.so loaded" in out if mark else sh(f"ls {L2TP}/evil.txt").startswith("/run")
+        done = f"{EVIL} loaded" in out if mark else sh(f"ls {L2TP}/evil.txt").startswith("/run")
         ok(("奪われた core が、pppd の設定で" if confined else "(囲いなしなら成功する) pppd の設定で") + what + ("ことはできない" if confined else ""), done != confined, out[-300:])
-sh(f"rm -f {UNIT} {PROBE} {OUT} {L2TP}/evil.*; systemctl daemon-reload")
+sh(f"rm -f {UNIT} {PROBE} {OUT} {L2TP}/evil.* {EVIL}; systemctl daemon-reload")
 ok("試した後も core と l2tp は動いている", sh("systemctl is-active monban_vpn_core monban_vpn_l2tp").split() == ["active"] * 2)
 finish()

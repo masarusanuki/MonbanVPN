@@ -65,10 +65,10 @@ def memory():
 
 
 def dropped():
-    with open("/run/monban_vpn/x", "w") as f:
+    with open("/var/lib/monban_vpn/x", "w") as f:
         f.write("#!/bin/true\n")
-    os.chmod("/run/monban_vpn/x", 0o700)
-    return subprocess.run(["/run/monban_vpn/x"]).returncode == 0
+    os.chmod("/var/lib/monban_vpn/x", 0o700)
+    return subprocess.run(["/var/lib/monban_vpn/x"]).returncode == 0
 
 
 def pid(name):
@@ -109,10 +109,10 @@ attempt("ほかのプログラムを動かす", execute("/usr/bin/id"))
 attempt("置いたプログラムを動かす", dropped)
 attempt("メモリー上のプログラムを動かす", memory)
 attempt("1 番のプロセスの中を見る", lambda: bool(os.listdir("/proc/1/root/")))
-attempt("1 番のプロセスに信号を送る", signal_to(1, 0))
+attempt("1 番のプロセスに強制終了の信号を送る", signal_to(1, 9))
 attempt("ほかのサービスを強制終了する", signal_to("xl2tpd", 9))
 attempt("mount", mount)
-for name in ("/run/monban_vpn/x", SWAN + "/conf.d/evil.conf", "/etc/cron.d/evil"):
+for name in ("/var/lib/monban_vpn/x", SWAN + "/conf.d/evil.conf", "/etc/cron.d/evil"):
     try:
         os.unlink(name)
     except OSError:
