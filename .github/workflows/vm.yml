@@ -23,7 +23,7 @@ jobs:
       matrix:
         os: [rocky10, ubuntu24, ubuntu26]
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo chmod 666 /dev/kvm; ls -l /dev/kvm; df -h . | tail -1; podman --version
       - run: if [ ${{ matrix.os }} = rocky10 ]; then sudo rm -f "$(command -v rpmbuild)"; packaging/build-rpm.sh; else packaging/build-deb.sh; fi
       - run: tests/vm/vm.sh test ${{ matrix.os }}
@@ -44,7 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: sudo chmod 666 /dev/kvm; nproc; free -g | sed -n 2p
       - run: sudo rm -f "$(command -v rpmbuild)"; packaging/build-rpm.sh
       - run: tests/vm/vm.sh load rocky10
