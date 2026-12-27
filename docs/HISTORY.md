@@ -6,6 +6,24 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.9.0 (2026-12-27)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 43 | VPN で接続した端末から管理画面を開けるようにする。初期状態でも開けておく | Let devices on the VPN open the console, by default |
+
+### 主な判断 / Key decisions
+
+**VPN からの管理画面の許可を、利用者の名前で決める理由 / Why console access over the VPN is granted by user name**
+- IP アドレスではなく、認証を終えた接続の利用者で見分ける。固定 IP を割り当てなくても絞れ、同じ IP が後で別の人に渡っても許可は移らない。VPN の端末は、`admin_allow` の範囲に入るアドレスを持っていても、この設定だけに従う。  
+  Access follows the user of a signed-in connection, not an IP address. No fixed IP is needed, and access does not pass to whoever gets the address next. VPN devices follow only this setting, even when their address falls within `admin_allow`.
+- 初期値は、利用者の希望により全員 (`*`) とした。管理しない人もログイン画面までは届くので、手引きでは管理する人だけに絞ることを勧めている。確認コードの入力前の端末からは開けない。  
+  The default is everyone (`*`), as requested. People who are not administrators can then reach the login page, so the guide recommends limiting it to those who manage the server. Devices that have not yet entered their code cannot open it.
+- 開くのはゲートウェイ IP の管理画面のポートだけで、SSH など、サーバーのほかの口は閉じたままにした。  
+  Only the console's port on the gateway IP opens. SSH and the server's other ports stay closed.
+
 ## 0.8.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived

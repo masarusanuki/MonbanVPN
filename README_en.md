@@ -20,6 +20,7 @@ Besides remote access for staff, it can serve as a maintenance line for outside 
 **The web console, the sign-in page and the detailed guides are in Japanese only.** This page gives the Japanese names of the screens where you need them.
 
 - [Installation and configuration guide](docs/install.md) (Japanese, for administrators)
+- [Worked example](docs/example.md) (Japanese, with a network diagram and commands with sample IP addresses)
 - [How to connect](docs/connect.md) (Japanese, for users)
 - [Changelog](CHANGELOG.md) (Japanese and English)
 

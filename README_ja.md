@@ -20,6 +20,7 @@ RTX の標準機能だけでは手間のかかる多要素認証を、**RTX の�
 ## 手引き
 
 - [導入と設定の手引き](docs/install.md) (管理者向け)
+- [設定例](docs/example.md) (ネットワークの図と、IP アドレスを入れたコマンド)
 - [VPN の接続方法](docs/connect.md) (利用者向け)
 - [変更履歴](CHANGELOG.md) (日本語・英語)
 
