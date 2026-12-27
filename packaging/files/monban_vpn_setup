@@ -147,6 +147,7 @@ cat <<M
 
 ブラウザーを使わない場合は、次のコマンドで利用者を作れば VPN を使えます:
     monban_vpn_ctl set network server_address=ホスト名かIP dns1=社内のDNS
+    (ルーターの内側に置く場合は、public_ip=ルーターのグローバルIP も付けます。ないと Windows から接続できません)
     monban_vpn_ctl user-add ユーザー名 メールアドレス --mfa off
   確認コードも使うには、メールを設定して --mfa off を外します。全てのコマンドは monban_vpn_ctl --help で見られます。
   共通フレーズ (事前共有キー) は monban_vpn_ctl psk-show で表示します。
