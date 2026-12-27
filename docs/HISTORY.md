@@ -55,6 +55,11 @@ Nine findings were gaps in earlier fixes, eight were new, and one known issue wa
 17. **[軽] 同時に使える端末の数を減らしても、接続中の端末が残る / [Low] Lowering the device limit left extra devices connected** — 減らした数を超える分を、新しくつないだものから切るようにした。 / Devices over the new limit are now disconnected, newest first.
 18. **[軽] 配布と手引きの改善 / [Low] Distribution and documentation** — CI で使う外部の部品を固定し、公開用のパッケージはタグの中身だけから作るようにした。脆弱性の連絡方法を SECURITY.md に書いた。手引きの定期バックアップの例は、cron からコマンドを見つけられず動かないおそれがあったので直した。`wan_iface` には ppp で始まる名前を全て使えないようにした。 / External CI components are pinned, release packages are built only from the tag, and SECURITY.md explains how to report problems. The scheduled backup example in the guide might not have found its command under cron; it is fixed. `wan_iface` now refuses every name starting with ppp.
 
+### 検証で見つけた不具合 / Defects found during verification
+
+1. **一般ユーザーのなりすましを防ぐ規則が、認証ページの返事まで止めた / A rule against impersonation also blocked the sign-in page** — カーネルが L2TP で包んだパケットには、中身を送ったプロセスの持ち主が残る。対象を制御メッセージだけにした。公開前に直した。 / Packets wrapped by the kernel keep the owner of the process that sent the contents. The rule now covers control messages only. Fixed before release.
+2. **復元で CA が替わると、HTTPS の復号で警告が出続ける / Certificate warnings after a restore replaced the CA** — プロキシが、前の CA で署名した証明書を使い回していた。起動のたびに作り直すようにした。 / The proxy kept reusing certificates signed by the previous CA. They are now recreated at every start.
+
 ### 主な判断 / Key decisions
 
 **内部用のポートは 570〜578 / Internal ports are 570-578**
