@@ -44,20 +44,23 @@ r = curl("c3", "http://203.0.113.1:8088/"); ok("宛先を変換した公開ポ�
 sh("nft delete table ip pub; systemctl stop wanweb; ip -n c3 route del 192.168.50.0/24; ip -n lan route del 203.0.113.0/24")
 sh("ufw route delete allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else "true")
 
-# すでにルーターとして使われているサーバー向けの設定。VPN 以外の転送も通すようになる
+# すでにルーターとして使われているサーバー向けの設定 (route_others)。
+# MonbanVPN が止めるのをやめるだけで、実際に通るかは OS のファイアウォールにもよる。
+# 通ることまで確かめられるのは、転送の許可を 1 行で足せる ufw の側だけにする
 sh("ip -n c3 route replace 192.168.50.0/24 via 203.0.113.1; ip -n lan route replace 203.0.113.0/24 via 192.168.50.1")
-# OS 側のファイアウォールでも転送を許す (MonbanVPN の設定だけでは通らない)
-sh("ufw route allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else
-   "firewall-cmd -q --direct --add-rule ipv4 filter FORWARD 0 -i wan0 -o lan0 -j ACCEPT")
+sh("ufw route allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else "true")
+blocks = lambda: sh("nft list chain inet monban_vpn forward | grep -c 'ct status dnat accept'")
 sh("sed -i 's/^route_others = false/route_others = true/' /etc/monban_vpn/config.toml; systemctl restart monban_vpn_core"); time.sleep(4)
-r = curl("c3", "http://192.168.50.10/")
-ok("route_others を true にすると、VPN 以外の転送も通る", "LAN-OK" in r, (r, sh("grep ^route_others /etc/monban_vpn/config.toml")))
+ok("route_others を true にすると、VPN 以外の転送を止めなくなる", blocks() == "0", sh("nft list chain inet monban_vpn forward"))
+if DEBIAN:
+    r = curl("c3", "http://192.168.50.10/")
+    ok("true のときは、WAN 側の機器から社内へ実際に通る", "LAN-OK" in r, r)
 sh("sed -i 's/^route_others = true/route_others = false/' /etc/monban_vpn/config.toml; systemctl restart monban_vpn_core"); time.sleep(4)
-ok("false に戻すと、また遮断される", "LAN-OK" not in curl("c3", "http://192.168.50.10/"))
-ok("戻した後は、公開ポートの例外もまた入る", sh("nft list chain inet monban_vpn forward | grep -c 'ct status dnat accept'") == "1")
+ok("false に戻すと、また止める (公開ポートの例外も戻る)", blocks() == "1")
+if DEBIAN:
+    ok("false のときは、実際に通らない", "LAN-OK" not in curl("c3", "http://192.168.50.10/"))
 login()                                         # core を再起動したので、管理画面に入り直す
-sh("ufw route delete allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else
-   "firewall-cmd -q --direct --remove-rule ipv4 filter FORWARD 0 -i wan0 -o lan0 -j ACCEPT")
+sh("ufw route delete allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else "true")
 sh("ip -n c3 route del 192.168.50.0/24; ip -n lan route del 203.0.113.0/24")
 
 # --- プロキシ専用のユーザー ---

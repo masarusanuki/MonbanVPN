@@ -59,7 +59,7 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 | プロキシを踏み台にして、許可外の宛先へ出る | プロキシから出る通信にも同じ制限をかける | 結合 2「プロキシからサーバー自身へは届かない」「拒否した宛先はプロキシ経由でも遮断」、結合 4「プロキシで許可外のポートへは出られない」 | — |
 | 確認コードの前に、記録に残らない通信をする | 入力前に通すのは、設定した DNS サーバーへの UDP だけ。それも通信の記録に残す | 結合 1「コード入力前: 設定した DNS サーバーは使える」「通信記録の取りこぼしなし」 | 記録には残るが、DNS の問い合わせ自体は止めていない |
 | 記録を避けてプロキシを迂回する | 自動設定に従わない通信も回す。HTTP/3 (UDP 443) は遮断 | 結合 2「HTTP/3 (UDP 443) は遮断」「プロキシ停止時は素通しにならない」、結合 4「設定を無視した端末もプロキシを通る」 | [#93](https://github.com/masarusanuki/MonbanVPN/issues/93) プロキシの記録には抜け道がある |
-| WAN 側の隣の機器から、社内へ抜ける | VPN 以外の転送を遮断 (公開ポートと返事を除く) | 結合 7「WAN 側の隣の機器から LAN へ抜けられない」「宛先を変換した公開ポートは通る」「route_others を true にすると、VPN 以外の転送も通る」「false に戻すと、また遮断される」 | `route_others = true` にすると通る。すでにルーターとして使っているサーバーでは、`monban_vpn_setup` がこれを自動で有効にし、画面に知らせる |
+| WAN 側の隣の機器から、社内へ抜ける | VPN 以外の転送を遮断 (公開ポートと返事を除く) | 結合 7「WAN 側の隣の機器から LAN へ抜けられない」「宛先を変換した公開ポートは通る」「route_others を true にすると、VPN 以外の転送を止めなくなる」「false に戻すと、また止める (公開ポートの例外も戻る)」 | `route_others = true` にすると通る。すでにルーターとして使っているサーバーでは、`monban_vpn_setup` がこれを自動で有効にし、画面に知らせる |
 | core を落として素通しにする | 既定で遮断。ルールが消えたら作り直す。ルールを変えられなくても接続は切る | 結合 1「core 異常終了後も接続継続」「消えた遮断ルールを自動復旧」、単体 `Audit030.test_session_ends_even_if_the_firewall_fails`、`Audited.test_full_disk_still_disconnects` | — |
 | ディスクを一杯にして、遮断を失敗させる | 記録に失敗しても遮断を先に行う | 単体 `Audited.test_full_disk_still_disconnects`、`Audited.test_traffic_log_survives_write_errors` | — |
 | 1 人で全ての IP を占有する | 同時に使える台数の上限。予約は期限切れで戻す | 単体 `Audited.test_one_user_cannot_hold_all_addresses`、`Vpn.test_max_sessions` | — |
