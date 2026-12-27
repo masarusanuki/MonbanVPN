@@ -292,6 +292,8 @@ sudo monban_vpn_ctl set network server_address=vpn.example.jp dns1=192.168.10.1
 sudo monban_vpn_ctl user-add taro taro@example.jp --mfa off
 ```
 
+`server_address` は利用者の端末が接続する先で、ルーターのグローバル IP か、それを指すホスト名です。サーバー自身の社内の IP ではありません。**RTX などのルーターの内側に置く場合は、`public_ip=203.0.113.1` のように、ルーターのグローバル IP も一緒に指定します。** 指定しないと、Windows は標準の設定のままでは接続できません。
+
 2 つ目のコマンドは、本人に渡すサーバーアドレス、共通フレーズ、ユーザー名、パスワードをまとめて表示します。これを端末に設定すれば、VPN を使えます。
 
 `--mfa off` を付けた利用者は、メールの確認コードなしで、パスワードだけで通信できます。確認コードを使うには、先にメールを設定し、`--mfa off` を付けずに追加します。
