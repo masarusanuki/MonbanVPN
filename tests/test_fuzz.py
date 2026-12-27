@@ -86,7 +86,9 @@ class Fuzz(unittest.TestCase):
         self.hammer("traffic.parse_packet", traffic.parse_packet, [ip + bytes([0, 80, 0, 80]) + bytes(12), ip])
 
     def test_traffic_netlink(self):
-        self.hammer("traffic.packets", lambda d: list(traffic.packets(d)), [bytes(40), bytes(16) + b"\x08\x00\x0b\x00" + bytes(4)])
+        # NFLOG の受信データはカーネルからしか来ない。エラー通知は OSError で上げ、receive が開き直す
+        self.hammer("traffic.packets", lambda d: list(traffic.packets(d)), [bytes(40), bytes(16) + b"\x08\x00\x0b\x00" + bytes(4)],
+                    expected=(OSError,))
 
     def test_captive_dns(self):
         query = bytes([0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]) + b"\x03www\x07example\x03com\x00" + bytes([0, 1, 0, 1])

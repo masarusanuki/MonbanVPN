@@ -28,6 +28,8 @@ from .errors import UserError
 MAGIC = b"VPNGATE-BACKUP-1\n"
 MIN_PASSPHRASE = 12
 DATABASE = "monban_vpn.db"
+MAX_MEMBER = 256 * 1024 * 1024      # バックアップ 1 ファイルの上限
+MAX_TOTAL = 512 * 1024 * 1024       # 合計の上限
 OLD_DATABASES = ("secure_gate.db", "vpngate_secure.db", "vpngate.db")      # 0.5.0、0.4.0、0.3.1 までのバックアップの中での名前
 SERVICES = ["monban_vpn_l2tp", "monban_vpn_portal", "monban_vpn_admin", "monban_vpn_core"]
 
@@ -100,8 +102,16 @@ def read(blob: bytes, passphrase: str, cfg: Config) -> dict[str, bytes]:
     except (InvalidTag, ValueError):
         raise UserError("パスフレーズが違うか、ファイルが壊れています") from None
     names = {"manifest.json", DATABASE, *OLD_DATABASES, *_files(cfg)}
+    out, total = {}, 0
     with tarfile.open(fileobj=io.BytesIO(plain), mode="r:gz") as tar:
-        out = {m.name: f.read() for m in tar if m.isreg() and m.name in names and (f := tar.extractfile(m)) is not None}
+        for m in tar:
+            if not (m.isreg() and m.name in names):
+                continue
+            total += m.size                     # 展開するとメモリーを使い切るファイルを、先に断る
+            if m.size > MAX_MEMBER or total > MAX_TOTAL:
+                raise UserError("バックアップの中身が大きすぎます")
+            if (f := tar.extractfile(m)) is not None:
+                out[m.name] = f.read()
     for old in OLD_DATABASES:
         if old in out:
             out.setdefault(DATABASE, out.pop(old))

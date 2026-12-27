@@ -101,7 +101,8 @@
 (allow monban_vpn_core_t init_t (unix_dgram_socket (sendto)))
 (allow monban_vpn_core_t kernel_t (unix_dgram_socket (sendto)))
 (allow monban_vpn_core_t init_t (unix_stream_socket (getattr read write ioctl getopt)))
-(allow monban_vpn_core_t unconfined_service_t (unix_stream_socket (connectto)))
+; ops の口は systemd が受けるので、つなぐ先は init_t。ほかのサービスの口にはつながせない
+(allow monban_vpn_core_t init_t (unix_stream_socket (connectto)))
 (allow monban_vpn_core_t self (unix_dgram_socket (create connect getattr getopt setopt ioctl read write)))
 (allow monban_vpn_core_t self (unix_stream_socket (create bind listen accept connect connectto getattr getopt setopt shutdown ioctl read write)))
 

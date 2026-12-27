@@ -189,6 +189,14 @@ class Crypto(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 crypto.Vault.from_file(d + "/k")
 
+    def test_vault_does_not_follow_a_link(self):
+        """master.key がほかのファイルへのリンクに差し替えられていたら使わない。"""
+        with tempfile.TemporaryDirectory() as d:
+            crypto.Vault.from_file(d + "/real")
+            os.symlink(d + "/real", d + "/k")
+            with self.assertRaises(OSError):
+                crypto.Vault.from_file(d + "/k")
+
     def test_password_check(self):
         h = crypto.hash_password("x")
         self.assertTrue(crypto.check_password(h, "x"))
@@ -1576,6 +1584,16 @@ class Backup(Base):
         with self.assertRaisesRegex(UserError, "12 文字"):
             self.e.create_backup("boss", "", ADMIN_PW, "short")
         with unittest.mock.patch.object(db, "VERSION", db.VERSION - 1), self.assertRaisesRegex(UserError, "新しい版"):
+            backup.read(blob, self.PHRASE, self.cfg)
+
+    def test_huge_contents_are_refused(self):
+        """展開するとメモリーを使い切るバックアップを、読む前に断る。"""
+        blob = self.make()
+        with unittest.mock.patch.object(backup, "MAX_MEMBER", 8), \
+                self.assertRaisesRegex(UserError, "大きすぎます"):
+            backup.read(blob, self.PHRASE, self.cfg)
+        with unittest.mock.patch.object(backup, "MAX_TOTAL", 40), \
+                self.assertRaisesRegex(UserError, "大きすぎます"):
             backup.read(blob, self.PHRASE, self.cfg)
 
     def test_restore(self):

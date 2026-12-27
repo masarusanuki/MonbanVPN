@@ -101,9 +101,11 @@ class Vault:
         else:
             with os.fdopen(fd, "wb") as f:
                 f.write(os.urandom(32))
-        with open(path, "rb") as f:
-            if os.fstat(f.fileno()).st_mode & 0o077:
-                raise PermissionError(f"{path} の権限が緩すぎます (0600 にしてください)")
+        # リンクをたどらない。他人のファイルに差し替えられていたら使わない
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+            st = os.fstat(f.fileno())
+            if st.st_mode & 0o077 or st.st_uid != os.getuid():
+                raise PermissionError(f"{path} の権限か持ち主が正しくありません (自分のものにして 0600 にしてください)")
             return cls(f.read())
 
     def seal(self, data: bytes, context: str) -> bytes:
