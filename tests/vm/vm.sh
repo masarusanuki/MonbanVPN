@@ -19,6 +19,12 @@ name() { echo "monbanvpn-test-$1"; }
 kind() { case $1 in rocky*) echo rpm;; ubuntu*) echo deb;; *) echo "OS は $ALL のどれかです: $1" >&2; exit 2;; esac; }
 package() { case $(kind "$1") in rpm) echo "$ROOT/dist/monban_vpn-$V-1.el10.noarch.rpm";; deb) echo "$ROOT/dist/monban-vpn_${V}_all.deb";; esac; }
 
+fresh() {   # 古いパッケージを試して、直したはずの不具合を見てしまわないように
+    local pkg=$1 newer
+    newer=$(find "$ROOT/monban_vpn" "$ROOT/packaging" -newer "$pkg" -name '*.py' -o -newer "$pkg" -path '*packaging/files/*' 2>/dev/null | head -3)
+    [ -z "$newer" ] || { say "注意: $(basename "$pkg") より新しいファイルがあります。作り直してください:"; echo "$newer"; return 1; }
+}
+
 # VM の中の agent.py に渡す。$2 は送り先のパス (/x なら実行)
 send() {
     podman exec -i "$(name "$1")" bash -c 'T=$(mktemp); cat > $T; exec 3<>/dev/tcp/127.0.0.1/2222
@@ -104,6 +110,7 @@ judge() {   # 記録... 途中で落ちた試験も失敗とみなす
 suites() {
     local os=$1 i logs=() list=${SUITES:-1 2 3 4 5 6 7 8 9}; OUT=$DIR/$os/results; mkdir -p "$OUT"
     [ -e "$(package "$os")" ] || { echo "先に packaging/build-$(kind "$os").sh で作ってください: $(package "$os")"; return 1; }
+    fresh "$(package "$os")" || return 1
     prepare "$os" "$(package "$os")" || return 1
     say "$os: 結合試験を始めます"
     wait_for "$os" 7200 "for i in $list; do [ \$i = 1 ] && i=; python3 run\$i.py > /root/run\$i.log 2>&1; done"
