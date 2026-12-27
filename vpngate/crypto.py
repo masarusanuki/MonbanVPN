@@ -6,7 +6,7 @@ import secrets
 import struct
 
 from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHashError, VerificationError
+from argon2.exceptions import InvalidHash, VerificationError
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -125,7 +125,7 @@ def check_password(stored, password):
     """stored が None でも同じ時間をかけ、アカウントの有無を漏らさない。"""
     try:
         ok = _hasher.verify(stored or _DUMMY, password)
-    except (VerificationError, InvalidHashError):
+    except (VerificationError, InvalidHash):
         return False
     return ok and stored is not None
 

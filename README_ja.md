@@ -10,7 +10,7 @@ RTX の標準機能だけでは手間のかかる多要素認証を、**RTX の�
 ![構成図](docs/images/topology.svg)
 
 - 方式: L2TP/IPsec (IKEv1、事前共有キー、MS-CHAPv2)
-- 対応 OS: Rocky Linux / AlmaLinux / RHEL などの 10 系 (EPEL が必要)。CPU の種類を問わない noarch パッケージで、SELinux は有効のまま使えます。Fedora は xl2tpd が配布されていないため対象外です
+- 対応 OS: Rocky Linux / AlmaLinux / RHEL などの 10 系 (EPEL が必要) と、Ubuntu Server 24.04 / 26.04 LTS。CPU の種類は問いません。SELinux や AppArmor は有効のまま使えます。Fedora は xl2tpd が配布されていないため対象外です
 - 使っている部品: strongSwan、xl2tpd、pppd、nftables、Squid
 
 ## 手引き
@@ -23,12 +23,24 @@ RTX の標準機能だけでは手間のかかる多要素認証を、**RTX の�
 
 ## インストール
 
-RPM は [最新版のダウンロード](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm) で配布しています (閲覧の権限を持つ GitHub アカウントでログインが必要です)。**先に入れておくソフトの一覧と、1 つずつの手順は [導入と設定の手引き](docs/install.md#3-インストール) にあります。** 要点だけを示すと、次のとおりです。
+RPM は [最新版のダウンロード](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm) で配布しています。**先に入れておくソフトの一覧と、1 つずつの手順は [導入と設定の手引き](docs/install.md#3-インストール) にあります。** 要点だけを示すと、次のとおりです。
+
+Rocky Linux / AlmaLinux:
 
 ```bash
 sudo dnf upgrade && sudo reboot                 # カーネルと L2TP の部品の版をそろえる
 sudo dnf install epel-release                   # strongSwan、xl2tpd などの配布元
+curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm
 sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
+sudo vpngate-setup --admin 管理者名 --email 管理者のメールアドレス
+```
+
+Ubuntu ([最新版の deb](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb)):
+
+```bash
+sudo apt update && sudo apt upgrade && sudo reboot
+curl -fLO https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb
+sudo apt install ./vpngate-secure-latest_all.deb
 sudo vpngate-setup --admin 管理者名 --email 管理者のメールアドレス
 ```
 
@@ -39,7 +51,7 @@ sudo vpngate-setup --admin 管理者名 --email 管理者のメールアドレ�
 
 ルーターの内側に置く場合は、**UDP 500 と UDP 4500** をこのサーバーへ転送します。UDP 1701 は転送しないでください。使用するプロトコルの一覧は [手引き](docs/install.md#使用するプロトコル) にあります。
 
-`kernel-modules-extra` が、動作中のカーネルと同じ版で必要です。`vpngate-setup` が確認します。
+カーネルの L2TP の部品が必要です。RHEL 系では `kernel-modules-extra` を動作中のカーネルと同じ版で入れ、Ubuntu では標準のカーネル (`linux-image-generic`) を使います。`vpngate-setup` が確認します。
 
 ## 接続の流れ
 
@@ -145,17 +157,18 @@ sudo vpngate-ctl restore /root/vpngate.backup    # 復元 (接続中の利用者
 
 ## 版の管理
 
-版の番号は `主.副.修正` (セマンティックバージョニング) です。1.0.0 より前は、互換性のない変更か機能の追加で「副」を、不具合の修正だけなら「修正」を上げます。公開した版の RPM は差し替えません。直すときは、必ず新しい番号で出します。
+版の番号は `主.副.修正` (セマンティックバージョニング) です。1.0.0 より前は、互換性のない変更か機能の追加で「副」を、不具合の修正だけなら「修正」を上げます。公開した版のパッケージは差し替えません。直すときは、必ず新しい番号で出します。
 
 1. 変更と一緒に、`CHANGELOG.md` へ書きます。1 つの項目の中に、日本語、英語の順で続けます。
 2. `packaging/vpngate_secure.spec` の `Version` と `%changelog`、`vpngate/__init__.py` の `__version__` を新しい番号にします。食い違うと単体テストが失敗します。
 3. 単体テストと結合テストを通し、`main` に反映します。
-4. `v0.2.0` のようなタグを付け、GitHub Releases に RPM と変更履歴を載せます。同じ RPM を `vpngate_secure-latest.el10.noarch.rpm` という名前でも載せます (最新版への固定リンクのため)。
+4. `v0.2.0` のようなタグを付け、GitHub Releases に RPM、deb と変更履歴を載せます。同じものを `vpngate_secure-latest.el10.noarch.rpm` と `vpngate-secure-latest_all.deb` という名前でも載せます (最新版への固定リンクのため)。
 
 ## 開発
 
 ```bash
 packaging/build-rpm.sh                  # RPM を dist/ に作る (podman があればどこでも可)
+packaging/build-deb.sh                  # Ubuntu 用の deb を dist/ に作る (同じ)
 python3 -m unittest discover -s tests   # 単体テスト (root と nft、squid があれば設定の検証も行う)
 ```
 

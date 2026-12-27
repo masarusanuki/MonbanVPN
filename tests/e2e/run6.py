@@ -3,7 +3,7 @@ import os
 import re
 import time
 
-from lib import ADMIN, PW, curl, down, finish, login, mail, ok, post, sh, ui, up, verify
+from lib import ADMIN, FLOWS, PW, curl, down, finish, login, mail, ok, post, sh, ui, up, verify
 
 login()
 base = {"server_address": "203.0.113.1", "pool": "10.99.0.0/24", "gateway_ip": "10.99.0.1", "range_start": "10.99.0.10",
@@ -32,7 +32,7 @@ for proto, ports in ((17, (500, 4500)), (50, (0,))):
     for p in ports:
         for _ in range(3): s.sendto(struct.pack("!4H", p, p, 12, 0) + b"evil", ("203.0.113.3", 0))
 """))
-flows = sh("grep 'dst=203.0.113.3' /proc/net/nf_conntrack | grep 'src=" + ip + "'")
+flows = sh(FLOWS + " | grep 'dst=203.0.113.3' | grep 'src=" + ip + "'")
 ok("サーバーのポート 500 と 4500 は変換に使わない", "dport=4500" in flows and not re.search(r"dst=203\.0\.113\.1 sport=\d+ dport=(500|4500) ", flows), flows)
 got = up("c3", "victim"); ok("横取りの準備をされた後でも、被害役は接続できる", got.startswith("10.99."), got)
 

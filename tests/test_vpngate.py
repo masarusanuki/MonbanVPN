@@ -1639,6 +1639,33 @@ class Generated(Base):
             bad = [ln for ln in r.stderr.splitlines() if "ERROR" in ln or "FATAL" in ln or "WARNING" in ln]
             self.assertEqual((r.returncode, bad), (0, []), r.stderr[-1500:])
 
+    def test_find_mark_in_both_listings(self):
+        """RHEL 系は /proc、Ubuntu は conntrack コマンドの出力から読む。"""
+        flow = ("src=203.0.113.2 dst=203.0.113.1 sport=1701 dport=1701 zone-orig=6011 src=203.0.113.1 dst=203.0.113.2 "
+                "sport=1701 dport=37000 [ASSURED] mark=2 ")
+        for line in (f"ipv4     2 udp      17 72 {flow}secctx=system_u:object_r:unlabeled_t:s0 use=2", f"udp      17 72 {flow}use=1"):
+            self.assertEqual(origin.find_mark([line], "203.0.113.2", 37000), 2)
+            self.assertIsNone(origin.find_mark([line], "203.0.113.2", 1701))
+
+    def test_package_layout(self):
+        """RPM と deb に入るファイル。OS ごとの値が全て置き換わり、deb の設定ファイルの一覧と食い違わない。"""
+        root = os.path.join(os.path.dirname(__file__), "..")
+        both = {}
+        for family in ("rhel", "debian"):
+            out = os.path.join(self.tmp.name, family)
+            subprocess.run(["bash", root + "/packaging/install.sh", out, family], check=True)
+            both[family] = {os.path.join(d, f)[len(out):] for d, _, names in os.walk(out) for f in names}
+            for name in both[family]:
+                if name.endswith((".service", ".conf")):
+                    with open(out + name) as f:
+                        self.assertNotRegex(f.read(), r"@[A-Z_]+@", name)
+        only = {f: sorted(n for n in both[f] if n not in both["debian" if f == "rhel" else "rhel"]) for f in both}
+        self.assertEqual(only, {"rhel": ["/etc/strongswan/strongswan.d/vpngate.conf", "/etc/strongswan/swanctl/conf.d/vpngate.conf"],
+                                "debian": ["/etc/strongswan.d/vpngate.conf", "/etc/swanctl/conf.d/vpngate.conf"]})
+        with open(root + "/packaging/debian/conffiles") as f:
+            listed = set(f.read().split())
+        self.assertEqual(listed, {n for n in both["debian"] if n.startswith("/etc/")} - {"/etc/vpngate/config.toml"})
+
     def test_client_files_have_no_psk(self):
         info = {"site": "社内 VPN", "server": "vpn.example.jp", "portal": "http://10.99.0.1/", "gateway": "10.99.0.1"}
         import plistlib

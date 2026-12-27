@@ -1,6 +1,9 @@
 #!/bin/bash
 # client.sh up|down 名前 ユーザー パスワード PSK [IKE 提案] [ESP 提案]
 # Windows/macOS と同じ L2TP/IPsec を strongSwan + xl2tpd + pppd で再現する
+S=/etc/strongswan/strongswan.d; [ -d $S ] || S=/etc/strongswan.d
+# Ubuntu では AppArmor がサーバー用の場所しか許さないので、端末役は写しを使う
+if [ -e /etc/debian_version ]; then [ -x /root/e2e/swanctl ] || cp /usr/sbin/swanctl /root/e2e/swanctl; swanctl() { /root/e2e/swanctl "$@"; }; fi
 N=$2; D=/run/cl-$N; E="ip netns exec $N"
 down() { [ -d $D ] || return 0; for p in xl2tpd charon; do [ -s $D/$p.pid ] && kill $(cat $D/$p.pid) 2>/dev/null; done
   # 古い ppp が残っていると、次の接続で経路をそちらへ向けてしまう
@@ -9,7 +12,7 @@ down; [ "$1" = down ] && exit 0
 mkdir -p $D/swanctl
 cat > $D/strongswan.conf <<C
 charon-systemd { load_modular = yes
- plugins { include /etc/strongswan/strongswan.d/charon/*.conf
+ plugins { include $S/charon/*.conf
   vici { socket = unix://$D/vici } }
  filelog { l { path = $D/charon.log
  flush_line = yes

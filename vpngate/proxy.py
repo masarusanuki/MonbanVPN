@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from . import traffic
+from . import distro, traffic
 from .network import parse_nets
 
 log = logging.getLogger("vpngate.proxy")
@@ -95,7 +95,7 @@ https_port 0.0.0.0:{HTTPS_PORT} intercept ssl-bump {tls}
 http_port 127.0.0.1:{FORWARD_PORT}
 # 自動設定 (PAC) を使う端末用
 http_port 0.0.0.0:{EXPLICIT_PORT} ssl-bump {tls}
-sslcrtd_program /usr/lib64/squid/security_file_certgen -s /var/lib/vpngate-proxy/ssl_db -M 16MB
+sslcrtd_program {distro.SQUID_LIB}/security_file_certgen -s /var/lib/vpngate-proxy/ssl_db -M 16MB
 sslcrtd_children 8 startup=1 idle=1
 tls_outgoing_options min-version=1.2
 visible_hostname vpngate
@@ -115,7 +115,7 @@ request_header_access X-Forwarded-For deny all
 strip_query_terms on
 httpd_suppress_version_string on
 shutdown_lifetime 2 seconds
-logformat vpngate {FORMAT}
+{distro.SQUID_CONF}logformat vpngate {FORMAT}
 access_log tcp://127.0.0.1:{LOG_PORT} logformat=vpngate on-error=drop
 acl vpn src {net.client_network()}
 acl server src {" ".join(sorted({str(i) for i in (net.gateway_ip, net.lan_ip) if i}))}
@@ -158,7 +158,7 @@ def ensure_ca(cfg):
     with os.fdopen(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
         f.write(data)
     import shutil
-    shutil.chown(path + ".tmp", group="squid")
+    shutil.chown(path + ".tmp", group=distro.SQUID_USER)
     os.chmod(path + ".tmp", 0o640)
     os.replace(path + ".tmp", path)
 

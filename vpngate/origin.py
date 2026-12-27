@@ -7,6 +7,8 @@ import subprocess
 import threading
 import time
 
+from . import distro
+
 GROUP = 30322
 SNAPLEN = 512
 # 共通フレーズを知っている端末からしか届かないが、大量に送られても core が詰まらないようにする
@@ -121,8 +123,8 @@ def _read(path):
 
 
 def _flows():
-    """接続追跡のうち L2TP の行だけ。表は数万件になり得るので、認証を妨げないよう別のプロセスで絞り込む。"""
-    return _run("sed", "-n", "/ sport=1701 /p", "/proc/net/nf_conntrack").splitlines()
+    """接続追跡のうち L2TP の行だけ。"""
+    return _run(*distro.L2TP_FLOWS).splitlines()
 
 
 def find_tunnel(text, ifname):

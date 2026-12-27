@@ -1,5 +1,5 @@
 Name:           vpngate_secure
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        L2TP/IPsec remote access VPN with e-mail MFA and a web console
 License:        Proprietary
@@ -29,30 +29,7 @@ Windows / macOS の標準 VPN 機能 (事前共有キーを使う L2TP/IPsec) �
 %build
 
 %install
-# Python のバージョンが違うディストリビューションでも同じ RPM を使えるよう、共通の場所に置く
-install -d %{buildroot}%{_datadir}/vpngate/python
-cp -r vpngate %{buildroot}%{_datadir}/vpngate/python/
-cd packaging/files
-install -Dpm644 config.toml %{buildroot}%{_sysconfdir}/vpngate/config.toml
-install -d -m755 %{buildroot}%{_sysconfdir}/vpngate/tls
-install -d -m700 %{buildroot}%{_sysconfdir}/vpngate/radius
-install -pm600 radiusclient.conf %{buildroot}%{_sysconfdir}/vpngate/radius/radiusclient.conf
-install -pm600 radius-dictionary %{buildroot}%{_sysconfdir}/vpngate/radius/dictionary
-install -m600 /dev/null %{buildroot}%{_sysconfdir}/vpngate/radius/port-id-map
-install -Dpm600 strongswan-vpngate.conf %{buildroot}%{_sysconfdir}/strongswan/swanctl/conf.d/vpngate.conf
-install -Dpm644 charon-vpngate.conf %{buildroot}%{_sysconfdir}/strongswan/strongswan.d/vpngate.conf
-install -Dpm755 ip-up %{buildroot}%{_libexecdir}/vpngate/ip-up
-install -Dpm755 ip-down %{buildroot}%{_libexecdir}/vpngate/ip-down
-install -Dpm755 core %{buildroot}%{_libexecdir}/vpngate/core
-install -Dpm755 vpngate-ctl %{buildroot}%{_sbindir}/vpngate-ctl
-install -Dpm755 vpngate-setup %{buildroot}%{_sbindir}/vpngate-setup
-install -Dpm644 gunicorn-admin.py %{buildroot}%{_datadir}/vpngate/gunicorn-admin.py
-install -Dpm644 vpngate.sysusers %{buildroot}%{_sysusersdir}/vpngate.conf
-install -Dpm644 vpngate.logrotate %{buildroot}%{_sysconfdir}/logrotate.d/vpngate
-install -d -m750 %{buildroot}%{_sysconfdir}/vpngate/proxy
-for u in core l2tp portal admin proxy; do
-  install -Dpm644 vpngate-$u.service %{buildroot}%{_unitdir}/vpngate-$u.service
-done
+bash packaging/install.sh %{buildroot} rhel
 
 %post
 %systemd_post vpngate-core.service vpngate-l2tp.service vpngate-portal.service vpngate-admin.service
@@ -94,6 +71,9 @@ fi
 %{_unitdir}/vpngate-*.service
 
 %changelog
+* Sun Dec 27 2026 vpngate developers <noreply@github.com> - 0.3.0-1
+- Ubuntu 用の deb と、設置の手順を共通にした / Share the file layout with the new Ubuntu package
+
 * Sun Dec 27 2026 vpngate developers <noreply@github.com> - 0.2.0-1
 - パッケージ名を vpngate_secure に変更。複数端末の同時接続、端末ごとの記録、バックアップに対応。セキュリティの修正
 - 詳しくは CHANGELOG.md / Renamed; several devices per account; per-device records; backups; security fixes

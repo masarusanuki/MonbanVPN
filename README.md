@@ -11,7 +11,7 @@ A remote-access VPN with e-mail code authentication that works with the VPN clie
 | | 日本語 | English |
 |---|---|---|
 | 概要 / Overview | [README_ja.md](README_ja.md) | [README_en.md](README_en.md) |
-| ダウンロード / Download | [最新版の RPM](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm) | [Latest RPM](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm) |
+| ダウンロード / Download | [RHEL 系 (RPM)](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm)、[Ubuntu (deb)](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb) | [EL10 (RPM)](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate_secure-latest.el10.noarch.rpm), [Ubuntu (deb)](https://github.com/masarusanuki/vpngate_secure/releases/latest/download/vpngate-secure-latest_all.deb) |
 | 導入と設定 / Installation | [docs/install.md](docs/install.md) | [Summary](README_en.md#installation) |
 | 利用者の接続方法 / Connecting | [docs/connect.md](docs/connect.md) | [Summary](README_en.md#connecting-from-a-device) |
 | 変更履歴 / Changelog | [CHANGELOG.md](CHANGELOG.md) | [CHANGELOG.md](CHANGELOG.md) |

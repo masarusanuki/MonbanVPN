@@ -4,9 +4,9 @@ import os
 import re
 import time
 
-from lib import ADMIN, PSK, PW, curl, down, fails, finish, login, mail, ok, post, sh, ui, up, verify
+from lib import ADMIN, DEBIAN, PSK, PW, SWANCTL, curl, down, fails, finish, login, mail, ok, post, sh, ui, up, verify
 
-for unit in ("strongswan", "vpngate-core", "vpngate-l2tp", "vpngate-portal", "vpngate-admin", "firewalld"):
+for unit in ("strongswan", "vpngate-core", "vpngate-l2tp", "vpngate-portal", "vpngate-admin", "ufw" if DEBIAN else "firewalld"):
     ok(f"service {unit}", sh(f"systemctl is-active {unit}") == "active")
 
 # --- 管理画面 (LAN から HTTPS で) ---
@@ -84,7 +84,7 @@ sh("systemctl kill -s KILL vpngate-core"); time.sleep(8)
 ok("core 異常終了後も接続継続", sh("systemctl is-active vpngate-core") == "active" and all("LAN-OK" in curl(n, "http://192.168.50.10/") for n in ("c1", "c2")))
 sh("nft delete table inet vpngate"); time.sleep(1.5)
 ok("消えた遮断ルールを自動復旧", "authorized" in sh("nft list table inet vpngate"))
-sh("firewall-cmd --reload"); ok("firewalld 再読み込み後も通信可", "LAN-OK" in curl("c2", "http://192.168.50.10/"))
+sh("ufw reload" if DEBIAN else "firewall-cmd --reload"); ok("ファイアウォールの再読み込み後も通信可", "LAN-OK" in curl("c2", "http://192.168.50.10/"))
 code = sh("vpngate-ctl admin-code boss"); ui("/login", {"name": "boss", "password": ADMIN}); post("/login/code", {"code": code})
 dash = ui("/"); sid = re.search(r"/sessions/(\w+)/disconnect", dash[dash.index("alice"):])
 ok("接続元 IP を記録", "203.0.113.2" in dash and "203.0.113.3" in dash)
@@ -108,5 +108,5 @@ page = ui("/traffic?user=alice&proto=UDP"); ok("DNS も利用者ごとに記録"
 ok("通信記録の取りこぼしなし", "通信記録の取りこぼし" not in ui("/logs?kind=traffic."))
 ok("syslog 転送", "vpn.auth_ok" in open("/tmp/syslog", errors="replace").read())
 ok("ログに秘密情報なし", not any(x in sh("cat /var/log/vpngate/audit.jsonl; journalctl -b --no-pager") for x in (PW, ADMIN, PSK)))
-ok("初期設定の再実行で鍵が変わらない", sh("a=$(cat /etc/vpngate/master.key /etc/strongswan/swanctl/conf.d/vpngate-secrets.conf|sha256sum); echo 'Admin-Battery-77' | vpngate-setup --admin boss --email boss@example.jp --wan wan0 >/dev/null 2>&1; echo $?; [ \"$a\" = \"$(cat /etc/vpngate/master.key /etc/strongswan/swanctl/conf.d/vpngate-secrets.conf|sha256sum)\" ] && echo same") == "0\nsame")
+ok("初期設定の再実行で鍵が変わらない", sh(f"F='/etc/vpngate/master.key {SWANCTL}/conf.d/vpngate-secrets.conf'; a=$(cat $F|sha256sum); echo 'Admin-Battery-77' | vpngate-setup --admin boss --email boss@example.jp --wan wan0 >/dev/null 2>&1; echo $?; [ \"$a\" = \"$(cat $F|sha256sum)\" ] && echo same") == "0\nsame")
 finish()

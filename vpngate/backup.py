@@ -17,7 +17,7 @@ import time
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from . import __version__, db
+from . import __version__, db, distro
 from .errors import UserError
 
 MAGIC = b"VPNGATE-BACKUP-1\n"
@@ -35,7 +35,7 @@ def _files(cfg):
         "radius/servers": (f"{cfg.etc_dir}/radius/servers", 0o600, None),
         "tls/admin.crt": (f"{cfg.etc_dir}/tls/admin.crt", 0o644, None),
         "tls/admin.key": (f"{cfg.etc_dir}/tls/admin.key", 0o640, "vpngate-admin"),
-        "proxy/ca.pem": (f"{cfg.etc_dir}/proxy/ca.pem", 0o640, "squid"),
+        "proxy/ca.pem": (f"{cfg.etc_dir}/proxy/ca.pem", 0o640, distro.SQUID_USER),
         "psk.conf": (cfg.psk_file, 0o600, None),
     }
 

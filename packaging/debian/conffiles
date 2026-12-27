@@ -1,0 +1,6 @@
+/etc/vpngate/radius/radiusclient.conf
+/etc/vpngate/radius/dictionary
+/etc/vpngate/radius/port-id-map
+/etc/swanctl/conf.d/vpngate.conf
+/etc/strongswan.d/vpngate.conf
+/etc/logrotate.d/vpngate
