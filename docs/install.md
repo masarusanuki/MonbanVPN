@@ -1,11 +1,11 @@
 # 導入と設定の手引き (管理者向け)
 
-secure_gate を新しいサーバーに入れ、最初の利用者が接続できるようにするまでの手順です。
+MonbanVPN を新しいサーバーに入れ、最初の利用者が接続できるようにするまでの手順です。
 利用者に渡す接続方法は [connect.md](connect.md) にあります。
 
 ## 1. この製品の使い方
 
-Yamaha RTX の標準機能だけで多要素認証を行うのは、設定も運用も手間がかかります。secure_gate は、**RTX の下に標準的な Linux サーバーを 1 台置き、多要素認証をそのサーバーに受け持たせる**ためのものです。
+Yamaha RTX の標準機能だけで多要素認証を行うのは、設定も運用も手間がかかります。MonbanVPN は、**RTX の下に標準的な Linux サーバーを 1 台置き、多要素認証をそのサーバーに受け持たせる**ためのものです。
 
 - RTX は、これまでどおり社内ネットワークの入口として使います。
 - 切り替えは、**ネットワーク管理者が RTX の NAT 設定を変えるだけ**です。サーバーアドレス、共通フレーズ、ユーザー名、パスワードを引き継げば、利用者の端末の設定は変わらず、切り替えの通知も要りません。
@@ -18,7 +18,7 @@ RTX がない環境でも、インターネットから届くサーバーがあ�
 
 ![切り替え前と切り替え後の構成図](images/topology.svg)
 
-利用者の通信は、RTX を通って secure_gate に届きます。secure_gate がパスワードと確認コードを確かめてから、社内のサーバーへ通します。
+利用者の通信は、RTX を通って MonbanVPN に届きます。MonbanVPN がパスワードと確認コードを確かめてから、社内のサーバーへ通します。
 
 ### 使用するプロトコル
 
@@ -26,16 +26,16 @@ RTX がない環境でも、インターネットから届くサーバーがあ�
 
 | 区間 | プロトコル | 用途 | RTX での転送 |
 |---|---|---|---|
-| 端末 → secure_gate | UDP 500 | IKE (暗号化の鍵の交換) | **必要** |
-| 端末 → secure_gate | UDP 4500 | IKE と ESP (暗号化した通信の本体) を UDP で包んだもの | **必要** |
-| 端末 → secure_gate | ESP (IP プロトコル番号 50) | 暗号化した通信の本体。端末が自分でグローバル IP を持つ場合だけ使われる | 「ルーターのグローバル IP」を設定した場合に必要 |
+| 端末 → MonbanVPN | UDP 500 | IKE (暗号化の鍵の交換) | **必要** |
+| 端末 → MonbanVPN | UDP 4500 | IKE と ESP (暗号化した通信の本体) を UDP で包んだもの | **必要** |
+| 端末 → MonbanVPN | ESP (IP プロトコル番号 50) | 暗号化した通信の本体。端末が自分でグローバル IP を持つ場合だけ使われる | 「ルーターのグローバル IP」を設定した場合に必要 |
 | IPsec の内側 | UDP 1701 | L2TP。ESP で暗号化されて運ばれる | **しない** |
-| 端末 → secure_gate (VPN の内側) | TCP 80、UDP/TCP 53 | 確認コードの入力ページと、そのための DNS | しない |
-| 管理者の端末 → secure_gate | TCP 8443 (HTTPS) | 管理画面。社内からだけ開く | **しない** |
-| secure_gate → メールサーバー | TCP 587 か 465 | 確認コードと通知のメール | しない |
-| secure_gate → DNS サーバー | UDP/TCP 53 | 名前解決 | しない |
-| secure_gate → DHCP サーバー | UDP 67 | LAN の DHCP から端末のアドレスを取る場合だけ | しない |
-| secure_gate → syslog サーバー | TCP 6514 など | ログを転送する場合だけ | しない |
+| 端末 → MonbanVPN (VPN の内側) | TCP 80、UDP/TCP 53 | 確認コードの入力ページと、そのための DNS | しない |
+| 管理者の端末 → MonbanVPN | TCP 8443 (HTTPS) | 管理画面。社内からだけ開く | **しない** |
+| MonbanVPN → メールサーバー | TCP 587 か 465 | 確認コードと通知のメール | しない |
+| MonbanVPN → DNS サーバー | UDP/TCP 53 | 名前解決 | しない |
+| MonbanVPN → DHCP サーバー | UDP 67 | LAN の DHCP から端末のアドレスを取る場合だけ | しない |
+| MonbanVPN → syslog サーバー | TCP 6514 など | ログを転送する場合だけ | しない |
 
 **ESP は必ず使います。** 通信の中身を暗号化するのが ESP です。ただし、自宅やモバイル回線の端末はルーター (NAT) の内側にいるので、ESP はそのままではなく UDP 4500 に包まれて届きます。
 
@@ -55,7 +55,7 @@ RTX がない環境でも、インターネットから届くサーバーがあ�
 
 Ubuntu の場合は、[Ubuntu での手順](#ubuntu-での手順)へ進んでください。ここからは Rocky Linux / AlmaLinux / RHEL の手順です。
 
-作業は 4 段階です。**先に手順 1〜3 で必要なソフトを入れ、最後に secure_gate を入れます。** コマンドは全てサーバーで実行します。
+作業は 4 段階です。**先に手順 1〜3 で必要なソフトを入れ、最後に MonbanVPN を入れます。** コマンドは全てサーバーで実行します。
 
 ### 手順 1. OS を最新にして再起動する
 
@@ -118,32 +118,32 @@ rpm -q strongswan xl2tpd ppp squid nftables iproute openssl logrotate kmod \
     python3-flask python3-gunicorn python3-argon2-cffi python3-cryptography
 ```
 
-### 手順 4. secure_gate を入れる
+### 手順 4. MonbanVPN を入れる
 
-secure_gate の本体は、`secure_gate` という名前のパッケージです。ファイル名は `secure_gate-latest.el10.noarch.rpm` です。**GitHub のリリースページ**で配布しています。OS のリポジトリや EPEL にはありません。
+MonbanVPN の本体は、`monban_vpn` という名前のパッケージです。ファイル名は `monban_vpn-latest.el10.noarch.rpm` です。**GitHub のリリースページ**で配布しています。OS のリポジトリや EPEL にはありません。
 
-- **最新版を直接ダウンロード**: <https://github.com/masarusanuki/secure_gate/releases/latest/download/secure_gate-latest.el10.noarch.rpm>
-- 最新版の説明と変更点: <https://github.com/masarusanuki/secure_gate/releases/latest>
-- 以前の版: <https://github.com/masarusanuki/secure_gate/releases>
+- **最新版を直接ダウンロード**: <https://github.com/masarusanuki/MonbanVPN/releases/latest/download/monban_vpn-latest.el10.noarch.rpm>
+- 最新版の説明と変更点: <https://github.com/masarusanuki/MonbanVPN/releases/latest>
+- 以前の版: <https://github.com/masarusanuki/MonbanVPN/releases>
 
-`latest` の付いたリンクとファイル名は、いつも最新版を指します。入れたあとの版は `rpm -q secure_gate` で確かめられます。
+`latest` の付いたリンクとファイル名は、いつも最新版を指します。入れたあとの版は `rpm -q monban_vpn` で確かめられます。
 
 サーバーで、ダウンロードして入れます。
 
 ```bash
-curl -fLO https://github.com/masarusanuki/secure_gate/releases/latest/download/secure_gate-latest.el10.noarch.rpm
-sudo dnf install ./secure_gate-latest.el10.noarch.rpm
+curl -fLO https://github.com/masarusanuki/MonbanVPN/releases/latest/download/monban_vpn-latest.el10.noarch.rpm
+sudo dnf install ./monban_vpn-latest.el10.noarch.rpm
 ```
 
 サーバーがインターネットに出られない場合は、手元のパソコンのブラウザーで上のリンクから保存し、サーバーへコピーしてから、2 行目を実行します。
 
 ```bash
-scp secure_gate-latest.el10.noarch.rpm ユーザー名@サーバーの IP:
+scp monban_vpn-latest.el10.noarch.rpm ユーザー名@サーバーの IP:
 ```
 
 ダウンロードしたファイルは、`sha256sum` の値がリリースページの SHA-256 と同じか確かめてください。
 
-手順 3 が済んでいれば、入るのは secure_gate の 1 つだけです。インターネットに出られないサーバーでも、手順 3 まで済んでいれば手順 4 は実行できます。
+手順 3 が済んでいれば、入るのは MonbanVPN の 1 つだけです。インターネットに出られないサーバーでも、手順 3 まで済んでいれば手順 4 は実行できます。
 
 ### Ubuntu での手順
 
@@ -177,28 +177,28 @@ Ubuntu Server 24.04 LTS と 26.04 LTS で使えます。必要なソフトは全
        python3-flask gunicorn python3-argon2 python3-cryptography
    ```
 
-   Ubuntu では、xl2tpd と squid が入れただけで動き出します。secure_gate は自分の設定で別に起動するので、標準のものは `secure_gate_setup` が止めます。`/etc/squid/` の設定を変えて使っている squid は止めず、注意を表示します。
+   Ubuntu では、xl2tpd と squid が入れただけで動き出します。MonbanVPN は自分の設定で別に起動するので、標準のものは `monban_vpn_setup` が止めます。`/etc/squid/` の設定を変えて使っている squid は止めず、注意を表示します。
 
-4. secure_gate を入れます。ファイル名は `secure-gate-latest_all.deb` です (deb の名前には下線を使えないため、`secure-gate` としています)。
+4. MonbanVPN を入れます。ファイル名は `monban-vpn-latest_all.deb` です (deb の名前には下線を使えないため、`monban-vpn` としています)。
 
-   - **最新版を直接ダウンロード**: <https://github.com/masarusanuki/secure_gate/releases/latest/download/secure-gate-latest_all.deb>
+   - **最新版を直接ダウンロード**: <https://github.com/masarusanuki/MonbanVPN/releases/latest/download/monban-vpn-latest_all.deb>
 
    ```bash
    cd "$(mktemp -d)" && chmod 755 .
-   curl -fLO https://github.com/masarusanuki/secure_gate/releases/latest/download/secure-gate-latest_all.deb
-   sudo apt install ./secure-gate-latest_all.deb
+   curl -fLO https://github.com/masarusanuki/MonbanVPN/releases/latest/download/monban-vpn-latest_all.deb
+   sudo apt install ./monban-vpn-latest_all.deb
    ```
 
-   サーバーがインターネットに出られない場合のコピーのしかたと、SHA-256 の確認は、[手順 4](#手順-4-secure_gate_を入れる) と同じです。入れたあとの版は `dpkg -l secure-gate` で確かめられます。
+   サーバーがインターネットに出られない場合のコピーのしかたと、SHA-256 の確認は、[手順 4](#手順-4-monbanvpn-を入れる) と同じです。入れたあとの版は `dpkg -l monban-vpn` で確かめられます。
 
 IPsec を別の方法 (`strongswan-starter` パッケージの `ipsec.conf`) で使っているサーバーには入れられません。同じポートを取り合うためです。
 
-ufw を使っている場合は、必要なポートを `secure_gate_setup` が開けます。ufw をオフにしている場合は、何も変えません。あとで ufw をオンにしたときは、`secure_gate_setup` をもう一度実行してください。
+ufw を使っている場合は、必要なポートを `monban_vpn_setup` が開けます。ufw をオフにしている場合は、何も変えません。あとで ufw をオンにしたときは、`monban_vpn_setup` をもう一度実行してください。
 
 ## 4. 初期設定
 
 ```bash
-sudo secure_gate_setup --admin 管理者名 --email 管理者のメールアドレス
+sudo monban_vpn_setup --admin 管理者名 --email 管理者のメールアドレス
 ```
 
 管理者パスワード (12 文字以上) を決めて入力します。鍵、共通フレーズ、管理画面の証明書が自動で作られ、ファイアウォールの設定とサービスの起動まで行われます。
@@ -222,7 +222,7 @@ sudo secure_gate_setup --admin 管理者名 --email 管理者のメールアド�
 3. 確認コードの画面で、サーバーで次のコマンドを実行して出たコードを入力します。10 分間、1 回だけ使えます。
 
 ```bash
-sudo secure_gate_ctl admin-code 管理者名
+sudo monban_vpn_ctl admin-code 管理者名
 ```
 
 次の「メール」の設定が終わると、コードはメールで届くようになります。
@@ -241,7 +241,7 @@ sudo secure_gate_ctl admin-code 管理者名
 | アドレスの割り当て方法 | 迷ったら「このサーバーが発行する」。端末を LAN と同じアドレス帯にしたいときは「LAN の DHCP サーバーから取得する」を選び、LAN 側インターフェースも指定します |
 | VPN アドレス帯、割り当て開始・終了 | 初期値のままで 240 台分あります。社内と重なる場合だけ変えます |
 | DNS サーバー 1、2 | 社内の DNS サーバー。**初期値は空なので、必ず入力します** |
-| ルーターのグローバル IP | RTX などの内側に置く場合に、そのルーターのグローバル IP を入れます。Windows は標準の設定では NAT の内側にあるサーバーへ接続しませんが、入れておくと端末の設定を変えずに接続できます。設定後は、secure_gate サーバー自身からその IP へは通信できません。同じ IP で公開しているメールサーバーなどは、社内の IP で指定します |
+| ルーターのグローバル IP | RTX などの内側に置く場合に、そのルーターのグローバル IP を入れます。Windows は標準の設定では NAT の内側にあるサーバーへ接続しませんが、入れておくと端末の設定を変えずに接続できます。設定後は、MonbanVPN サーバー自身からその IP へは通信できません。同じ IP で公開しているメールサーバーなどは、社内の IP で指定します |
 | 接続を許可する宛先 | 初期値の `0.0.0.0/0` は、インターネットを含む全てです。社内だけに限るなら `192.168.10.0/24` のように指定します |
 | 接続を拒否する宛先 | 許可した範囲のうち、届かせたくないサーバー |
 
@@ -310,7 +310,7 @@ sudo secure_gate_ctl admin-code 管理者名
 
 ### 切り替え (ネットワーク管理者)
 
-変更するのは **RTX の設定だけ**です。RTX が自分で受けていた VPN を止め、同じ通信を secure_gate サーバーへ転送します。
+変更するのは **RTX の設定だけ**です。RTX が自分で受けていた VPN を止め、同じ通信を MonbanVPN サーバーへ転送します。
 
 > コマンドは [Yamaha のコマンドリファレンス](http://www.rtpro.yamaha.co.jp/RT/manual/rt-common/) と公式の設定例に沿っていますが、**実機では確認していません**。お使いの機種とファームウェアの資料で確かめてから入力してください。
 
@@ -319,7 +319,7 @@ sudo secure_gate_ctl admin-code 管理者名
 - **社内の LAN から作業します。** RTX の VPN を通して作業すると、途中で自分の接続が切れます。
 - 接続中の VPN 利用者は切れます。利用の少ない時間に行います。
 - 確認が終わるまで `save` を実行しません。保存していなければ、RTX の再起動で元の設定に戻ります。
-- **拠点間 VPN を同じ RTX で使っている場合は、この手順を実行しないでください。** 拠点間の IPsec も UDP 500 と ESP を使うため、接続が切れます。secure_gate に別のグローバル IP を割り当てるなど、先に受け口を分ける必要があります。
+- **拠点間 VPN を同じ RTX で使っている場合は、この手順を実行しないでください。** 拠点間の IPsec も UDP 500 と ESP を使うため、接続が切れます。MonbanVPN に別のグローバル IP を割り当てるなど、先に受け口を分ける必要があります。
 
 #### 例で使う値
 
@@ -328,14 +328,14 @@ sudo secure_gate_ctl admin-code 管理者名
 | 項目 | 例 | 今の設定での見つけ方 |
 |---|---|---|
 | RTX の LAN 側 IP | `192.168.10.1` | `ip lan1 address` の行 |
-| secure_gate サーバーの IP | `192.168.10.5` | サーバーに固定で割り当てた IP |
+| MonbanVPN サーバーの IP | `192.168.10.5` | サーバーに固定で割り当てた IP |
 | インターネット側 | `pp 1` (PPPoE) | `pp select 1` の下に `pppoe use` がある。PPPoE でなければ `lan2` など |
 | NAT ディスクリプター番号 | `1` | `ip pp nat descriptor 1` か `ip lan2 nat descriptor 1` の行 |
 | 静的 IP マスカレードの番号 | `1`〜`3` | `nat descriptor masquerade static 1 <番号> …` の行 |
 | リモート接続用のトンネル | `1`〜`20` | `pp select anonymous` の下の `pp bind tunnel1-tunnel20` |
 | フィルター番号 | `200080`〜`200083` | `ip pp secure filter in …` に並ぶ番号のうち、`esp` と `udp * 500` などを通しているもの |
 
-secure_gate サーバーのデフォルトゲートウェイは、RTX の LAN 側 IP にしておきます。
+MonbanVPN サーバーのデフォルトゲートウェイは、RTX の LAN 側 IP にしておきます。
 
 #### 手順 1. 今の設定を控える
 
@@ -384,7 +384,7 @@ ipsec use off
 
 設定は消さずに止めるだけなので、すぐに戻せます。
 
-#### 手順 3. 転送先を secure_gate サーバーに変える
+#### 手順 3. 転送先を MonbanVPN サーバーに変える
 
 RTX 自身を指していた 3 行を消し、サーバーの IP で入れ直します。
 
@@ -550,9 +550,9 @@ pp enable anonymous
 警告を出さないようにするには、正式な証明書に差し替えます。
 
 ```bash
-sudo install -m 644 サーバー証明書.pem /etc/secure_gate/tls/admin.crt
-sudo install -m 640 -o root -g secure_gate_admin 秘密鍵.pem /etc/secure_gate/tls/admin.key
-sudo systemctl restart secure_gate_admin
+sudo install -m 644 サーバー証明書.pem /etc/monban_vpn/tls/admin.crt
+sudo install -m 640 -o root -g monban_vpn_admin 秘密鍵.pem /etc/monban_vpn/tls/admin.key
+sudo systemctl restart monban_vpn_admin
 ```
 
 ### 同時接続数
@@ -572,22 +572,22 @@ sudo systemctl restart secure_gate_admin
 この試験は、CPU をソフトウェアで模擬した仮想マシンで行いました。実際のサーバーより大幅に遅い環境なので、接続にかかる時間は短くなる見込みです。一方、**100 人が同時に大きなデータを流したときの速度は測っていません**。速度は、回線と、CPU の AES 命令の有無でほぼ決まります。
 
 - まれに (100 人が接続中で、新しい 1 接続あたり約 0.15%)、2 台の内部番号が重なり、その 2 台の通信が止まります。L2TP を受け持つ xl2tpd の制約です。つなぎ直すと直ります。
-- 100 人が毎朝同じ時刻に接続するなら、送信数の制限が緩いメールサーバーを使ってください。制限に達すると、secure_gate は間隔をあけて送り直すので、コードの到着が遅れます。
+- 100 人が毎朝同じ時刻に接続するなら、送信数の制限が緩いメールサーバーを使ってください。制限に達すると、MonbanVPN は間隔をあけて送り直すので、コードの到着が遅れます。
 - **HTTPS の復号**を 100 人で使うのは、2 コアのサーバーでは勧めません。4 コア、メモリー 4 GB 以上を用意し、実際の通信で確かめてください。
 - 100 人が 1 日 100 万件の宛先へ通信すると、通信記録は 1 日に約 140 MB 増えます。保存期間は「設定」で変えられます (初期値 90 日)。
 
 ### 設定ファイル
 
-手で編集するのは `/etc/secure_gate/config.toml` だけです。インターネット側のインターフェース、管理画面のポート、管理画面を開けるネットワークを変えられます。変更後に反映します。
+手で編集するのは `/etc/monban_vpn/config.toml` だけです。インターネット側のインターフェース、管理画面のポート、管理画面を開けるネットワークを変えられます。変更後に反映します。
 
 ```bash
-sudo systemctl restart secure_gate_core secure_gate_admin secure_gate_portal
+sudo systemctl restart monban_vpn_core monban_vpn_admin monban_vpn_portal
 ```
 
-インターフェースかポートを変える場合は、ファイアウォールの設定も必要です。上の再起動の代わりに、`secure_gate_setup` をもう一度実行します。`--wan` を省略すると、インターフェースは自動検出の結果に戻ります。
+インターフェースかポートを変える場合は、ファイアウォールの設定も必要です。上の再起動の代わりに、`monban_vpn_setup` をもう一度実行します。`--wan` を省略すると、インターフェースは自動検出の結果に戻ります。
 
 ```bash
-sudo secure_gate_setup --admin 管理者名 --email 管理者のメールアドレス --wan IF名
+sudo monban_vpn_setup --admin 管理者名 --email 管理者のメールアドレス --wan IF名
 ```
 
 ## 11. 日常の運用
@@ -597,9 +597,9 @@ sudo secure_gate_setup --admin 管理者名 --email 管理者のメールアド�
 | 退職者が出た | 「ユーザー」でその人を無効にするか削除し、「設定」で共通フレーズを変更します。全員の端末で共通フレーズの入れ直しが必要です |
 | 利用者がロックされた | 15 分で自動的に解除されます。急ぐ場合は、ユーザーの画面で「ロックを解除」を押します。過去 30 日に使えていた場所からは、よそでの失敗が原因なら制限されません |
 | 確認メールが届かない | 「ログ」で「確認コードの送信失敗」を確認し、「メール」画面でテスト送信をします |
-| 管理者がパスワードを忘れた | `sudo secure_gate_ctl admin-set 管理者名 メールアドレス` |
-| メールが使えず、管理画面に入れない | `sudo secure_gate_ctl admin-code 管理者名` |
-| アクセス制限で管理画面が開けない | `sudo secure_gate_ctl access-reset` |
+| 管理者がパスワードを忘れた | `sudo monban_vpn_ctl admin-set 管理者名 メールアドレス` |
+| メールが使えず、管理画面に入れない | `sudo monban_vpn_ctl admin-code 管理者名` |
+| アクセス制限で管理画面が開けない | `sudo monban_vpn_ctl access-reset` |
 
 ### バックアップ
 
@@ -609,7 +609,7 @@ sudo secure_gate_setup --admin 管理者名 --email 管理者のメールアド�
 - **コマンドで**:
 
 ```bash
-sudo secure_gate_ctl backup /root/secure_gate_$(date +%Y%m%d).backup
+sudo monban_vpn_ctl backup /root/monban_vpn_$(date +%Y%m%d).backup
 ```
 
 パスフレーズを忘れると復元できません。ファイルとは別の場所に控えてください。ファイルは、このサーバー以外の場所に置いてください。
@@ -619,10 +619,10 @@ sudo secure_gate_ctl backup /root/secure_gate_$(date +%Y%m%d).backup
 定期的に作るには、パスフレーズを root だけが読めるファイルに置き、標準入力から渡します。
 
 ```bash
-sudo install -d -m 700 /root/secure_gate_backup
-sudo install -m 600 /dev/null /root/secure_gate_backup/phrase
-sudoedit /root/secure_gate_backup/phrase       # パスフレーズを 1 行で書く
-echo '30 3 * * * root /usr/sbin/secure_gate_ctl backup /root/secure_gate_backup/$(date +\%Y\%m\%d).backup < /root/secure_gate_backup/phrase' | sudo tee /etc/cron.d/secure_gate_backup
+sudo install -d -m 700 /root/monban_vpn_backup
+sudo install -m 600 /dev/null /root/monban_vpn_backup/phrase
+sudoedit /root/monban_vpn_backup/phrase       # パスフレーズを 1 行で書く
+echo '30 3 * * * root /usr/sbin/monban_vpn_ctl backup /root/monban_vpn_backup/$(date +\%Y\%m\%d).backup < /root/monban_vpn_backup/phrase' | sudo tee /etc/cron.d/monban_vpn_backup
 ```
 
 古いファイルは自動では消えません。
@@ -630,24 +630,24 @@ echo '30 3 * * * root /usr/sbin/secure_gate_ctl backup /root/secure_gate_backup/
 #### 復元
 
 ```bash
-sudo secure_gate_ctl restore /root/secure_gate_20261227.backup
+sudo monban_vpn_ctl restore /root/monban_vpn_20261227.backup
 ```
 
-サービスを止めて書き戻し、もう一度起動します。接続中の利用者は切断されます。復元する前の状態は `/var/lib/secure_gate/before-restore-日時` に残ります。鍵を含むので、不要になったら消してください。
+サービスを止めて書き戻し、もう一度起動します。接続中の利用者は切断されます。復元する前の状態は `/var/lib/monban_vpn/before-restore-日時` に残ります。鍵を含むので、不要になったら消してください。
 
-**別のサーバーへ移す場合**は、先に secure_gate の導入と `secure_gate_setup` まで済ませてから、復元します。`config.toml` はインターフェース名がサーバーごとに違うため上書きせず、バックアップのものを `config.toml.backup` として横に置きます。管理者と共通フレーズは、バックアップのときのものに戻ります。RHEL 系と Ubuntu の間でも移せます。
+**別のサーバーへ移す場合**は、先に MonbanVPN の導入と `monban_vpn_setup` まで済ませてから、復元します。`config.toml` はインターフェース名がサーバーごとに違うため上書きせず、バックアップのものを `config.toml.backup` として横に置きます。管理者と共通フレーズは、バックアップのときのものに戻ります。RHEL 系と Ubuntu の間でも移せます。
 
 ### 更新
 
 ```bash
-sudo dnf install ./secure_gate-latest.el10.noarch.rpm     # Ubuntu: sudo apt install ./secure-gate-latest_all.deb
+sudo dnf install ./monban_vpn-latest.el10.noarch.rpm     # Ubuntu: sudo apt install ./monban-vpn-latest_all.deb
 ```
 
-最新版は[手順 4](#手順-4-secure_gate_を入れる) と同じリンクからダウンロードします。設定、利用者、ログは引き継がれます。先に[変更履歴](../CHANGELOG.md)を読み、バックアップを取ってください。今の版は、管理画面の一番下に表示されます。
+最新版は[手順 4](#手順-4-monbanvpn-を入れる) と同じリンクからダウンロードします。設定、利用者、ログは引き継がれます。先に[変更履歴](../CHANGELOG.md)を読み、バックアップを取ってください。今の版は、管理画面の一番下に表示されます。
 
-更新では、接続中の利用者を切らないよう、L2TP と strongSwan を再起動しません。変更履歴に再起動が必要と書いてある版では、都合のよいときに `sudo systemctl restart strongswan secure_gate_l2tp` を実行するか、サーバーを再起動してください。
+更新では、接続中の利用者を切らないよう、L2TP と strongSwan を再起動しません。変更履歴に再起動が必要と書いてある版では、都合のよいときに `sudo systemctl restart strongswan monban_vpn_l2tp` を実行するか、サーバーを再起動してください。
 
-0.4.0 以前 (`vpngate_secure` と `vpngate`) からも、同じ手順で更新できます。前のパッケージは自動で入れ替わり、設定やデータは新しい名前の場所へ移ります。このときは、接続中の利用者が切れます。
+0.5.0 以前 (`secure_gate`、`vpngate_secure`、`vpngate`) からも、同じ手順で更新できます。前のパッケージは自動で入れ替わり、設定やデータは新しい名前の場所へ移ります。このときは、接続中の利用者が切れます。
 
 ### 端末ごとの記録
 
@@ -663,25 +663,25 @@ sudo dnf install ./secure_gate-latest.el10.noarch.rpm     # Ubuntu: sudo apt ins
 ### 削除
 
 ```bash
-sudo dnf remove secure_gate
+sudo dnf remove monban_vpn
 ```
 
-遮断ルール、IP 転送の設定、firewalld の `secure_gate` ゾーンは一緒に消えます。IP 転送は、次に再起動したときに元に戻ります。設定、利用者、ログ、鍵は残ります。もう使わない場合は、次のものも片付けてください (Ubuntu はその下)。
+遮断ルール、IP 転送の設定、firewalld の `monban_vpn` ゾーンは一緒に消えます。IP 転送は、次に再起動したときに元に戻ります。設定、利用者、ログ、鍵は残ります。もう使わない場合は、次のものも片付けてください (Ubuntu はその下)。
 
 ```bash
 sudo firewall-cmd --permanent --remove-port={500/udp,4500/udp,1701/udp,8443/tcp} --remove-protocol=esp
 sudo firewall-cmd --reload
 sudo systemctl disable --now strongswan     # ほかで使っていない場合
-sudo rm -r /etc/secure_gate /var/lib/secure_gate /var/log/secure_gate /etc/strongswan/swanctl/conf.d/secure_gate_secrets.conf
+sudo rm -r /etc/monban_vpn /var/lib/monban_vpn /var/log/monban_vpn /etc/strongswan/swanctl/conf.d/monban_vpn_secrets.conf
 ```
 
 Ubuntu:
 
 ```bash
-sudo apt remove secure-gate
+sudo apt remove monban-vpn
 for r in 500/udp 4500/udp 1701/udp 8443/tcp "proto esp from any to any"; do sudo ufw delete allow $r; done
 sudo systemctl disable --now strongswan     # ほかで使っていない場合
-sudo rm -r /etc/secure_gate /var/lib/secure_gate /var/log/secure_gate /etc/swanctl/conf.d/secure_gate_secrets.conf
+sudo rm -r /etc/monban_vpn /var/lib/monban_vpn /var/log/monban_vpn /etc/swanctl/conf.d/monban_vpn_secrets.conf
 ```
 
 1 行目で、遮断ルール、IP 転送の設定、VPN の端末を通す ufw の許可は消えます。`apt purge` でも、監査ログを誤って失わないよう、設定、利用者、ログ、鍵は残します。
@@ -693,14 +693,14 @@ sudo rm -r /etc/secure_gate /var/lib/secure_gate /var/log/secure_gate /etc/swanc
 まず、サービスの状態と直近のログを確認します。
 
 ```bash
-systemctl status strongswan secure_gate_core secure_gate_l2tp secure_gate_portal secure_gate_admin
-sudo journalctl -u 'secure_gate_*' -u strongswan --since '-10min'
-sudo journalctl -k -g secure_gate_ --since '-10min'      # 遮断した通信
+systemctl status strongswan monban_vpn_core monban_vpn_l2tp monban_vpn_portal monban_vpn_admin
+sudo journalctl -u 'monban_vpn_*' -u strongswan --since '-10min'
+sudo journalctl -k -g monban_vpn_ --since '-10min'      # 遮断した通信
 ```
 
 | 症状 | 確認すること |
 |---|---|
-| 「接続状況」に「カーネルモジュールが読み込まれていない」と出る、`secure_gate_setup` が `l2tp_ppp を読み込めません` で止まる | 表示された `dnf install` か `apt install` のコマンドを実行するか、更新後のカーネルで再起動します |
+| 「接続状況」に「カーネルモジュールが読み込まれていない」と出る、`monban_vpn_setup` が `l2tp_ppp を読み込めません` で止まる | 表示された `dnf install` か `apt install` のコマンドを実行するか、更新後のカーネルで再起動します |
 | 管理画面が開かない | 端末が、許可したネットワークにいるか。`https://` で始まり、ポート 8443 を付けているか |
 | どの端末も接続できず、管理画面の「ログ」にも何も出ない | ルーターが UDP 500 と 4500 を転送しているか。端末の共通フレーズが合っているか。「アクセス制限」で拒否していないか |
 | 「ログ」に「パスワード認証 失敗」が出る | ユーザー名とパスワード。無効にしたユーザーでないか |

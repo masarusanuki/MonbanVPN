@@ -1,7 +1,7 @@
-# secure_gate の基本設定。変更後: systemctl restart secure_gate_core secure_gate_admin secure_gate_portal
+# monban_vpn の基本設定。変更後: systemctl restart monban_vpn_core monban_vpn_admin monban_vpn_portal
 # アドレス割り当て・メール・共通フレーズなどは管理画面で設定します。
 
-# インターネット側 (または LAN 側) のインターフェース。secure_gate_setup が自動で書き換えます
+# インターネット側 (または LAN 側) のインターフェース。monban_vpn_setup が自動で書き換えます
 wan_iface = "eth0"
 
 # 管理画面 (https://サーバー:8443/) と、接続を許可するネットワーク

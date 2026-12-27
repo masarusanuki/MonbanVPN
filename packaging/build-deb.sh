@@ -6,12 +6,12 @@ if ! command -v dpkg-deb >/dev/null; then
     exec podman run --rm -v "$PWD:/src:Z" docker.io/library/ubuntu:24.04 /src/packaging/build-deb.sh
 fi
 umask 022
-V=$(sed -n 's/^Version: *//p' packaging/secure_gate.spec)
+V=$(sed -n 's/^Version: *//p' packaging/monban_vpn.spec)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 chmod 755 "$T"
 bash packaging/install.sh "$T" debian
-mv "$T/etc/secure_gate/config.toml" "$T/usr/share/secure_gate/config.toml"
-DOC=$T/usr/share/doc/secure-gate
+mv "$T/etc/monban_vpn/config.toml" "$T/usr/share/monban_vpn/config.toml"
+DOC=$T/usr/share/doc/monban-vpn
 mkdir -p "$DOC" "$T/DEBIAN" dist
 cp -r README.md README_ja.md README_en.md CHANGELOG.md docs "$DOC/"
 install -m644 LICENSE "$DOC/copyright"
@@ -22,5 +22,5 @@ sed -i -e '/^@RENAME_POST@$/{r packaging/files/rename-post.sh' -e 'd}' "$T/DEBIA
 chmod 755 "$T/DEBIAN/preinst"
 sed "s/@VERSION@/$V/" packaging/debian/control > "$T/DEBIAN/control"
 echo "Installed-Size: $(du -sk --exclude=DEBIAN "$T" | cut -f1)" >> "$T/DEBIAN/control"
-dpkg-deb --root-owner-group -Zxz --build "$T" "dist/secure-gate_${V}_all.deb"
+dpkg-deb --root-owner-group -Zxz --build "$T" "dist/monban-vpn_${V}_all.deb"
 ls -l dist/*.deb

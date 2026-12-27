@@ -1,0 +1,7 @@
+#!/usr/bin/python3 -I
+import sys
+
+sys.path.insert(0, "/usr/share/monban_vpn/python")
+from monban_vpn.cli import main  # noqa: E402
+
+main()

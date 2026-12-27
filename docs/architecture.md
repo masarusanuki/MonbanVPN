@@ -1,24 +1,24 @@
 # 構成
 
 ```
-端末 ──IKE/ESP──> strongSwan ──> xl2tpd ──> pppd ──RADIUS(127.0.0.1)──> secure_gate_core
+端末 ──IKE/ESP──> strongSwan ──> xl2tpd ──> pppd ──RADIUS(127.0.0.1)──> monban_vpn_core
                    (カーネル内で復号・転送)          └─ ip-up/ip-down ──> hook.sock ─┤
-ブラウザー ──> secure_gate_portal ──────────────────────────────> portal.sock ─┤
-管理者 ─────> secure_gate_admin  ──────────────────────────────> admin.sock ──┤
+ブラウザー ──> monban_vpn_portal ──────────────────────────────> portal.sock ─┤
+管理者 ─────> monban_vpn_admin  ──────────────────────────────> admin.sock ──┤
                                                    nftables / SQLite / DHCP / Squid 設定
 ```
 
 | プロセス | 権限 | 役割 |
 |---|---|---|
-| secure_gate_core | root (systemd にサービスの起動を頼むので、実質的に完全な root) | 認証、セッション、アドレス割り当て、nftables、DB、ログ |
-| secure_gate_portal | 専用ユーザー | 認証ページ。DB にも管理操作にも触れない |
-| secure_gate_admin | 専用ユーザー | 管理画面。操作ごとにログイントークンを core が検証する |
-| secure_gate_l2tp | root (systemd などの口、デバイス、カーネルの設定は見えない) | xl2tpd と pppd |
-| secure_gate_proxy | 専用ユーザー | 強制プロキシ (有効時だけ core が起動) |
+| monban_vpn_core | root (systemd にサービスの起動を頼むので、実質的に完全な root) | 認証、セッション、アドレス割り当て、nftables、DB、ログ |
+| monban_vpn_portal | 専用ユーザー | 認証ページ。DB にも管理操作にも触れない |
+| monban_vpn_admin | 専用ユーザー | 管理画面。操作ごとにログイントークンを core が検証する |
+| monban_vpn_l2tp | root (systemd などの口、デバイス、カーネルの設定は見えない) | xl2tpd と pppd |
+| monban_vpn_proxy | 専用ユーザー | 強制プロキシ (有効時だけ core が起動) |
 
 ## 設計上の要点
 
-- **既定で遮断**: nftables の `authorized` に「インターフェース + IP」が載るまで転送しない。通知の失敗、メール不通、core の停止は、どれも遮断側に倒れる。`secure_gate_l2tp` は遮断ルールがないと起動しない。
+- **既定で遮断**: nftables の `authorized` に「インターフェース + IP」が載るまで転送しない。通知の失敗、メール不通、core の停止は、どれも遮断側に倒れる。`monban_vpn_l2tp` は遮断ルールがないと起動しない。
 - **L2TP の番号の総当たり対策**: カーネルは L2TP の番号だけで利用者を見分けるので、IPsec の接続 (mark) ごとに、使ったことのある番号の組を nftables の集合に持ち、新しい組を試せる回数を抑える。正しい端末が使う組は数個だけ。
 - **同じ NAT の内側から複数台**: Windows も macOS も送信元が UDP 1701 固定なので、普通は 2 台目で混線する。strongSwan で SA ごとに mark を付け、conntrack の zone を分け、INPUT の NAT で送信元ポートを変えて区別している。zone のハッシュの seed は必ず固定すること (変わると既存接続が切れる)。
 - **接続元の特定**: pppd は接続元を知らないので、RADIUS の NAS-Port → pppN → L2TP トンネル → `ip l2tp` の接続元とたどって IP を得る。特定できない接続は拒否する。詳しい情報 (IPsec SA) は、接続後に conntrack の mark から調べる。
@@ -31,8 +31,8 @@
 - **カーネルへの依存**: IPsec、L2TP、PPP、nftables は OS 標準のカーネル機能を使い、独自のモジュールはない。`kernel-modules-extra` に入っているのは L2TP の部品だけで、カーネルと同じ版が必要。
 - **同じグローバル IP からの多人数接続**: 接続を 65,535 個の zone にハッシュで分ける。100 人が 1 つの IP を共有すると、約 7% の確率でどこかの 2 台が重なり、後の 1 台が接続に失敗し得る。つなぎ直せば別の zone になる。
 - **トンネル番号の重複**: xl2tpd は 16 ビットのトンネル番号を乱数で決め、使用中の番号と重なっても気付かない。重なった 2 台は通信できなくなり、つなぎ直すと直る。100 人が接続していると、新しい 1 接続あたり約 0.15%。xl2tpd の制約なので、このパッケージでは直せない。
-- **SELinux と AppArmor**: RHEL と Ubuntu の標準の方針のまま、有効にした状態で動く。独自の方針は追加しないので、secure_gate のプロセスは個別には制限されない (charon だけは RHEL 系の標準の方針が制限する)。Ubuntu の Squid 用の方針は標準で無効になっており、管理者が有効にすると、secure_gate のプロキシは設定を読めず起動しない。
-- **RHEL 系と Ubuntu**: プログラムは共通で、違いは 3 か所だけに置く。実行時の場所と名前は `secure_gate/distro.py`、設置するファイルは `packaging/install.sh` (RPM と deb の両方が使う)、導入時の違いは `secure_gate_setup`。
+- **SELinux と AppArmor**: RHEL と Ubuntu の標準の方針のまま、有効にした状態で動く。独自の方針は追加しないので、MonbanVPN のプロセスは個別には制限されない (charon だけは RHEL 系の標準の方針が制限する)。Ubuntu の Squid 用の方針は標準で無効になっており、管理者が有効にすると、MonbanVPN のプロキシは設定を読めず起動しない。
+- **RHEL 系と Ubuntu**: プログラムは共通で、違いは 3 か所だけに置く。実行時の場所と名前は `monban_vpn/distro.py`、設置するファイルは `packaging/install.sh` (RPM と deb の両方が使う)、導入時の違いは `monban_vpn_setup`。
 - **内部用のポート**: 570〜578 を使う。1024 未満なので、サーバーの一般ユーザーが先に開いて、偽の認証ページや認証サーバーを動かすことはできない。
 - **VPN 以外の転送**: `wan_iface` から来て VPN 以外へ抜ける通信は、宛先を変換した公開ポートと返事を除いて遮断する。`route_others` で変えられる。
 - **DB の更新**: 版を `PRAGMA user_version` で管理し、起動時に `db.py` の `MIGRATIONS` を順に適用する。

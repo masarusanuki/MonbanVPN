@@ -1,19 +1,19 @@
 #!/bin/sh
 set -e
 [ "$1" = configure ] || exit 0
-systemd-sysusers /usr/lib/sysusers.d/secure_gate.conf
-chown -h root:secure_gate_proxy /etc/secure_gate/proxy
+systemd-sysusers /usr/lib/sysusers.d/monban_vpn.conf
+chown -h root:monban_vpn_proxy /etc/monban_vpn/proxy
 # 手で変えた設定が残っていても、認証サーバーの新しいポートに合わせる
-sed -i 's/127\.0\.0\.1:1812$/127.0.0.1:572/; s/127\.0\.0\.1:1813$/127.0.0.1:573/' /etc/secure_gate/radius/radiusclient.conf
-[ ! -e /etc/secure_gate/proxy/ca.pem ] || chown -h root:secure_gate_proxy /etc/secure_gate/proxy/ca.pem    # 0.3.0 までは proxy
-# config.toml は secure_gate_setup が書き換える。更新のたびに尋ねられないよう、最初だけ置く
-[ -e /etc/secure_gate/config.toml ] || install -m644 /usr/share/secure_gate/config.toml /etc/secure_gate/config.toml
+sed -i 's/127\.0\.0\.1:1812$/127.0.0.1:572/; s/127\.0\.0\.1:1813$/127.0.0.1:573/' /etc/monban_vpn/radius/radiusclient.conf
+[ ! -e /etc/monban_vpn/proxy/ca.pem ] || chown -h root:monban_vpn_proxy /etc/monban_vpn/proxy/ca.pem    # 0.3.0 までは proxy
+# config.toml は monban_vpn_setup が書き換える。更新のたびに尋ねられないよう、最初だけ置く
+[ -e /etc/monban_vpn/config.toml ] || install -m644 /usr/share/monban_vpn/config.toml /etc/monban_vpn/config.toml
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     # 更新。L2TP は、接続中の人を切らないよう再起動しない
-    [ -z "$2" ] || systemctl try-restart secure_gate_core secure_gate_portal secure_gate_admin secure_gate_proxy
+    [ -z "$2" ] || systemctl try-restart monban_vpn_core monban_vpn_portal monban_vpn_admin monban_vpn_proxy
     # 標準の xl2tpd は入れただけで動き出し、IPsec なしの接続を UDP 1701 で待つ。初期設定を待たずに止める
     [ -n "$2" ] || systemctl disable -q --now xl2tpd 2>/dev/null || :
 fi
 @RENAME_POST@
-[ -n "$2$RENAMED" ] || echo "続けて secure_gate_setup --admin 名前 --email アドレス を実行してください"
+[ -n "$2$RENAMED" ] || echo "続けて monban_vpn_setup --admin 名前 --email アドレス を実行してください"

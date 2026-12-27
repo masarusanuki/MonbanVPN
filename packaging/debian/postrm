@@ -3,16 +3,16 @@ set -e
 if [ "$1" = remove ]; then
     [ ! -d /run/systemd/system ] || systemctl daemon-reload
     # 遮断ルールは、L2TP が確実に止まる削除のときだけ消す
-    nft delete table inet secure_gate 2>/dev/null || :
+    nft delete table inet monban_vpn 2>/dev/null || :
     # 転送を許したまま、ppp+ を全て通す許可を残さない
-    rm -f /etc/sysctl.d/90-secure_gate.conf
+    rm -f /etc/sysctl.d/90-monban_vpn.conf
     if command -v ufw >/dev/null; then
         ufw delete allow in on ppp+ >/dev/null 2>&1 || :
         ufw route delete allow in on ppp+ >/dev/null 2>&1 || :
     fi
 fi
 # 初期設定をしていなければ、残すものはない
-if [ "$1" = purge ] && [ ! -d /var/lib/secure_gate ]; then rm -rf /etc/secure_gate; fi
+if [ "$1" = purge ] && [ ! -d /var/lib/monban_vpn ]; then rm -rf /etc/monban_vpn; fi
 # 利用者、ログ、鍵は、purge でも消さない。監査ログを誤って失わないため
-[ "$1" != purge ] || [ ! -d /var/lib/secure_gate ] || \
-    echo "利用者、ログ、鍵は残しました: /etc/secure_gate /var/lib/secure_gate /var/log/secure_gate /etc/swanctl/conf.d/secure_gate_secrets.conf"
+[ "$1" != purge ] || [ ! -d /var/lib/monban_vpn ] || \
+    echo "利用者、ログ、鍵は残しました: /etc/monban_vpn /var/lib/monban_vpn /var/log/monban_vpn /etc/swanctl/conf.d/monban_vpn_secrets.conf"

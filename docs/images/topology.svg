@@ -18,7 +18,7 @@
 <path d="M582 145H756" stroke="#64748b" stroke-width="2" marker-end="url(#g)"/>
 
 <path d="M30 235H970" stroke="#cbd5e1"/>
-<text x="30" y="280" font-size="22" font-weight="700">切り替え後: RTX は転送だけを行い、secure_gate が VPN を受ける</text>
+<text x="30" y="280" font-size="22" font-weight="700">切り替え後: RTX は転送だけを行い、MonbanVPN が VPN を受ける</text>
 <rect x="364" y="310" width="616" height="460" rx="10" fill="none" stroke="#94a3b8" stroke-dasharray="6 5"/>
 <text x="960" y="338" text-anchor="end" font-size="15" fill="#64748b">社内ネットワーク</text>
 <g fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5">
@@ -27,7 +27,7 @@
 <g text-anchor="middle">
 <text x="120" y="395" font-weight="700">利用者の端末</text><text x="120" y="420" font-size="15">接続先も設定も</text><text x="120" y="441" font-size="15">前と同じ</text>
 <text x="485" y="395" font-weight="700">Yamaha RTX</text><text x="485" y="420" font-size="15">グローバル IP はそのまま</text><text x="485" y="441" font-size="15">NAT の設定だけを変更</text>
-<text x="485" y="595" font-weight="700" font-size="19">secure_gate</text><text x="485" y="620" font-size="15">標準的な Linux サーバー</text>
+<text x="485" y="595" font-weight="700" font-size="19">MonbanVPN</text><text x="485" y="620" font-size="15">標準的な Linux サーバー</text>
 <text x="485" y="655" font-size="15">共通フレーズ</text><text x="485" y="678" font-size="15">ユーザー名とパスワード</text><text x="485" y="701" font-size="15">メールの確認コード</text><text x="485" y="724" font-size="15">通信の記録</text>
 <text x="860" y="595" font-weight="700">社内のサーバー</text><text x="860" y="620" font-size="15">ファイル、業務システム</text>
 <text x="860" y="705" font-weight="700">管理者の端末</text><text x="860" y="730" font-size="15">管理画面を開く</text>
@@ -36,6 +36,6 @@
 <text x="675" y="590" font-size="15">確認後に通信</text><text x="675" y="700" font-size="15">TCP 8443</text><text x="280" y="700" font-size="15">確認コード</text></g>
 <path d="M212 407H376" stroke="#1d5fa8" stroke-width="5" marker-end="url(#a)"/>
 <path d="M485 457V555" stroke="#1d5fa8" stroke-width="5" marker-end="url(#a)"/>
-<text x="502" y="502" font-size="15" fill="#1d5fa8">UDP 500、4500、ESP を</text><text x="502" y="524" font-size="15" fill="#1d5fa8">そのまま secure_gate へ転送</text>
+<text x="502" y="502" font-size="15" fill="#1d5fa8">UDP 500、4500、ESP を</text><text x="502" y="524" font-size="15" fill="#1d5fa8">そのまま MonbanVPN へ転送</text>
 <g stroke="#64748b" stroke-width="2" fill="none"><path d="M592 600H756" marker-end="url(#g)"/><path d="M758 710H594" marker-end="url(#g)"/><path d="M378 710H214" marker-end="url(#g)"/></g>
 </svg>

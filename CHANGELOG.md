@@ -6,6 +6,31 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [0.6.0] - 2026-12-27
+
+### 変更 / Changed
+
+- 名前を **MonbanVPN** に変えました。日本語の「門番」からです。コマンド、サービス、設定の場所は `monban_vpn` か `monban_vpn_○○` になります。更新すると、設定、利用者、ログは自動で移ります。**更新中は接続中の利用者が切れます。**  
+  The project is now called **MonbanVPN**, after the Japanese word for gatekeeper. Commands, services and paths are named `monban_vpn` or `monban_vpn_*`. Settings, users and logs move automatically when you update. **Connected users are disconnected during the update.**
+- 前の名前のパッケージは、どの版からでも、新しいパッケージを入れると自動で入れ替わります。前の名前で作ったバックアップも復元できます。  
+  Installing the new package replaces the old one automatically, whichever version you have. Backups made under the previous names can still be restored.
+- 自作のスクリプトや監視、ダウンロードの自動化で古い名前を使っている場合は、書き換えてください。手引きのとおりに作った定期バックアップは、自動で `/etc/cron.d/monban_vpn_backup` に替えます。  
+  Update your own scripts, monitoring and automated downloads if they use the old names. The scheduled backup described in the guide is changed to `/etc/cron.d/monban_vpn_backup` automatically.
+- strongSwan などの設定ファイルを手で変えていた場合、変更は引き継がれません。元のファイルを `/etc/monban_vpn/old/` に残すので、必要な分を書き写してください。  
+  Manual changes to the strongSwan and similar files are not carried over. The previous files are kept in `/etc/monban_vpn/old/` for reference.
+- RHEL 系で更新すると、`remove failed` や `Unit ... not found` のような警告が出ます。古い名前のファイルがすでに移っているためで、問題はありません。  
+  On RHEL-family systems the update prints warnings such as `remove failed` and `Unit ... not found`. They only mean the old files have already moved, and are harmless.
+
+| 種類 / Kind | 0.5.0 | 0.6.0 から / From 0.6.0 |
+|---|---|---|
+| RPM / deb | `secure_gate` / `secure-gate` | `monban_vpn` / `monban-vpn` |
+| コマンド / Commands | `secure_gate_ctl`、`secure_gate_setup` | `monban_vpn_ctl`、`monban_vpn_setup` |
+| サービスと専用ユーザー / Services and system users | `secure_gate_○○` | `monban_vpn_○○` |
+| 設定、データ、ログ / Settings, data, logs | `/etc/secure_gate` など / and so on | `/etc/monban_vpn`、`/var/lib/monban_vpn`、`/var/log/monban_vpn` |
+
+これより下の説明に出てくる名前は、当時のものです。それより前の名前との対応は、0.5.0 の表にあります。
+The entries below use the names of their time. The table under 0.5.0 lists the earlier names.
+
 ## [0.5.0] - 2026-12-27
 
 ### 変更 / Changed
@@ -289,8 +314,10 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
-[0.4.0]: https://github.com/masarusanuki/secure_gate/compare/v0.3.1...v0.4.0
-[0.3.1]: https://github.com/masarusanuki/secure_gate/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/masarusanuki/secure_gate/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/masarusanuki/secure_gate/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/masarusanuki/secure_gate/releases/tag/v0.1.0
+[0.6.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/masarusanuki/MonbanVPN/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/masarusanuki/MonbanVPN/releases/tag/v0.1.0

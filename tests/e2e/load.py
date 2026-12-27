@@ -11,7 +11,7 @@ import time
 from lib import A, FLOWS, PSK, curl, finish, login, ok, post, sh, ui, verify
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 100
-UNITS = "strongswan secure_gate_core secure_gate_l2tp secure_gate_portal secure_gate_admin"
+UNITS = "strongswan monban_vpn_core monban_vpn_l2tp monban_vpn_portal monban_vpn_admin"
 names = [f"v{i}" for i in range(N)]
 mfa = {n for i, n in enumerate(names) if i % 2}
 env = "PATH=/usr/sbin:/usr/bin GATE=/run/gate PATIENCE=100 POLLS=250 taskset -c 2-$(($(nproc)-1))"
@@ -34,14 +34,14 @@ def total():
 def story(n):
     """失敗した端末について、端末側とサーバー側で何が起きていたか。"""
     return sh(f"date +%T; tail -1 /run/cl-{n}/init.log; grep -vE '^(Overr|PPPoL)' /run/cl-{n}/ppp.log | tail -6; tail -4 /run/cl-{n}/xl.log; "
-              f"journalctl -u secure_gate_core --since '-5min' --no-pager | grep '\"actor\": \"{n}\"' | grep -oE '^.{{15}}|kind[^,]*|reason[^,}}]*' | paste -sd' '; "
+              f"journalctl -u monban_vpn_core --since '-5min' --no-pager | grep '\"actor\": \"{n}\"' | grep -oE '^.{{15}}|kind[^,]*|reason[^,}}]*' | paste -sd' '; "
               f"P=$(swanctl --list-sas --raw | grep 'remote-id=10.0.0.{100 + int(n[1:])} ' | grep -o 'mark-in=[0-9a-f]*' | cut -d= -f2); echo mark $P; "
               "for m in $P; do " + FLOWS + " | grep mark=$((16#$m)); done; pgrep -c pppd")
 
 
 def twins():
     """xl2tpd が同じトンネル番号を割り当てた端末。xl2tpd の制約で、つなぎ直すと直る。"""
-    log = sh("journalctl -u secure_gate_l2tp --since '-6min' --no-pager | grep -oE 'Connection established.*Local: [0-9]+' | grep -oE '[0-9]+$' | sort | uniq -d").split()
+    log = sh("journalctl -u monban_vpn_l2tp --since '-6min' --no-pager | grep -oE 'Connection established.*Local: [0-9]+' | grep -oE '[0-9]+$' | sort | uniq -d").split()
     ids = {n: sh(f"grep -oE 'Remote: [0-9]+ .ref' /run/cl-{n}/xl.log | grep -oE '[0-9]+' | tail -1") for n in names}
     return {n for n, i in ids.items() if i and i in log}
 
@@ -86,7 +86,7 @@ def round_(title, limit):
     print(f"     中央値 {took[N // 2]:.0f} 秒、最後 {took[-1]:.0f} 秒、やり直し {sum(o[1] for o in out.values())} 人、サーバーの CPU {total()[1] - before:.0f} 秒", flush=True)
     if bad:         # 原因を調べるための記録
         print(sh(f"tail -3 /run/cl-{next(iter(bad))}/init.log; journalctl -t pppd --since '-5min' --no-pager | grep -c 'no reply from RADIUS'; "
-                 "journalctl -u secure_gate_core --since '-5min' --no-pager | grep -oE 'vpn.(rejected|locked|auth_failed).*reason[^,}]*' | cut -c1-20 | sort | uniq -c"), flush=True)
+                 "journalctl -u monban_vpn_core --since '-5min' --no-pager | grep -oE 'vpn.(rejected|locked|auth_failed).*reason[^,}]*' | cut -c1-20 | sort | uniq -c"), flush=True)
     return began
 
 
@@ -144,11 +144,11 @@ ok(f"{N} 人全員が社内へ届く", all("LAN-OK" in x for x in free.values())
 # --- 通信中 ---
 mem, _ = total(); print(f"     サーバーのサービスのメモリー {mem:.0f} MB", flush=True)
 ok("サービスのメモリーは 1.5 GB 未満", mem < 1536, mem)
-c0 = usage("secure_gate_core")[1]; time.sleep(30); print(f"     通信がないときの core の CPU {(usage('secure_gate_core')[1] - c0) / 30 * 100:.0f}% (1 コア比)", flush=True)
+c0 = usage("monban_vpn_core")[1]; time.sleep(30); print(f"     通信がないときの core の CPU {(usage('monban_vpn_core')[1] - c0) / 30 * 100:.0f}% (1 コア比)", flush=True)
 big = [n for n in names if n in ("v0", "v1", f"v{N - 1}")]
 got = each(lambda n: curl(n, "http://192.168.50.10/big", "-m 60 -o /dev/null -w '%{size_download}'"), big)
 ok("5 MB を受信", set(got.values()) == {"5000000"}, got)
-sh("systemctl kill -s KILL secure_gate_core", 20); time.sleep(12)
+sh("systemctl kill -s KILL monban_vpn_core", 20); time.sleep(12)
 free = each(lambda n: curl(n, "http://192.168.50.10/", "--retry 3 --retry-all-errors"), workers=20)
 ok("core が落ちても全員の通信が続く", all("LAN-OK" in x for x in free.values()), [n for n, x in free.items() if "LAN-OK" not in x])
 login(); time.sleep(8)
@@ -174,5 +174,5 @@ sh("rm -f /tmp/mail/*"); round_("一斉再接続", 180)
 free = reach([n for n in names if n not in mfa])
 ok("再接続後も通信できる", all("LAN-OK" in x for x in free.values()), [n for n, x in free.items() if "LAN-OK" not in x])
 log = sh("journalctl -k --no-pager | grep -ciE 'out of memory|table full'"); ok("メモリー不足と接続追跡のあふれなし", log == "0", log)
-log = sh(f"journalctl -u secure_gate_core --since '-20min' --no-pager | grep -c 'traffic.lost'"); ok("通信記録の取りこぼしなし", log == "0", log)
+log = sh(f"journalctl -u monban_vpn_core --since '-20min' --no-pager | grep -c 'traffic.lost'"); ok("通信記録の取りこぼしなし", log == "0", log)
 finish()

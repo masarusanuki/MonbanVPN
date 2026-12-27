@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -IS
 import sys
 
-sys.path.insert(0, "/usr/share/secure_gate/python")
-from secure_gate.ppp_hook import main  # noqa: E402
+sys.path.insert(0, "/usr/share/monban_vpn/python")
+from monban_vpn.ppp_hook import main  # noqa: E402
 
 sys.argv.insert(1, "up")
 main()

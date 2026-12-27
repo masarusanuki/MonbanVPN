@@ -6,6 +6,32 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.6.0 (2026-12-27)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 36 | 名前を MonbanVPN に変える | Rename the project to MonbanVPN |
+
+### 主な判断 / Key decisions
+
+**名前を変え直した理由 / Why it was renamed again**
+- 0.5.0 の `secure_gate` に近い「Secure Gate VPN Shield」という VPN アプリが、すでに提供されていた。0.5.0 の前の調査では見落とした。「門番」は、確認コードを確かめてから通す働きに合い、GitHub、PyPI、.com ドメイン、Web 検索で同じ名前の製品は見つからなかった。商標は調べていない。  
+  A VPN app called "Secure Gate VPN Shield", close to the 0.5.0 name `secure_gate`, already existed; the check before 0.5.0 missed it. "Monban" means gatekeeper, which fits checking a code before letting anyone in. No product with this name was found on GitHub, PyPI, .com domains or the web. Trademarks were not checked.
+
+**表示名と内部の名前 / Display name and internal names**
+- 文章と画面では MonbanVPN、コマンドや場所では `monban_vpn` とする。Linux のユーザー名やパッケージ名は、小文字にする決まりや慣習があるため。  
+  MonbanVPN is used in text and on screen, and `monban_vpn` in commands and paths, because Linux user and package names are lowercase by rule or convention.
+
+### 検証 / Verification
+
+- 公開済みの版を入れて利用者を作り、接続したまま更新した。Ubuntu 24.04 は 0.5.0 から、26.04 は 0.3.1 と 0.4.0 から (`apt`)、Rocky Linux 10 は 0.5.0 と 0.1.0 から (`rpm`)。利用者、履歴、鍵、共通フレーズ、監査ログ、IP 転送、ファイアウォールの許可、自動起動が引き継がれ、更新後も接続できた。  
+  Published versions were installed, given a user and updated while connected: Ubuntu 24.04 from 0.5.0, 26.04 from 0.3.1 and 0.4.0 (`apt`), and Rocky Linux 10 from 0.5.0 and 0.1.0 (`rpm`). Users, history, keys, the shared phrase, the audit log, IP forwarding, firewall permissions and autostart were carried over, and connecting still worked.
+- 0.5.0 で作ったバックアップの復元 (24.04) と、更新後の再起動での自動起動 (26.04) も確かめた。  
+  Restoring a backup made with 0.5.0 (24.04) and starting automatically after a reboot (26.04) were also checked.
+- 結合試験 203 件が、3 つの OS で全て通った。  
+  All 203 end-to-end checks pass on the three systems.
 ## 0.5.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived

@@ -3,7 +3,7 @@
 set -e
 modprobe nf_conntrack
 CT=$(sysctl -n net.netfilter.nf_conntrack_max)
-cat > /etc/sysctl.d/90-secure_gate.conf <<S
+cat > /etc/sysctl.d/90-monban_vpn.conf <<S
 net.ipv4.ip_forward = 1
 net.ipv4.conf.all.send_redirects = 0
 net.ipv4.conf.default.send_redirects = 0
@@ -17,4 +17,4 @@ net.core.rmem_default = 1048576
 net.netfilter.nf_conntrack_max = $((CT > 131072 ? CT : 131072))
 net.netfilter.nf_conntrack_tcp_timeout_established = 86400
 S
-sysctl -q -p /etc/sysctl.d/90-secure_gate.conf
+sysctl -q -p /etc/sysctl.d/90-monban_vpn.conf

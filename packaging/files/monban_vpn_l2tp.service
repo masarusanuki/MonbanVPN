@@ -1,0 +1,49 @@
+[Unit]
+Description=MonbanVPN L2TP daemon
+After=monban_vpn_core.service strongswan.service
+Wants=monban_vpn_core.service strongswan.service
+Conflicts=xl2tpd.service
+
+[Service]
+ExecStartPre=+/usr/sbin/modprobe l2tp_ppp
+# 遮断ルールが入っていない状態では絶対に起動しない
+ExecStartPre=+/usr/sbin/nft list chain inet monban_vpn forward_vpn
+# 接続追跡の上限は、モジュールが読み込まれた後 (ここでは遮断ルールの適用後) でないと設定できない
+ExecStartPre=-+/usr/sbin/sysctl -q -p /etc/sysctl.d/90-monban_vpn.conf
+# env を挟み、SELinux の追加ポリシーで l2tpd_t に移って /run/monban_vpn を読めなくなるのを防ぐ
+ExecStart=/usr/bin/env /usr/sbin/xl2tpd -D -c /run/monban_vpn/l2tp/xl2tpd.conf -p /run/monban_vpn/l2tp/xl2tpd.pid -C /run/monban_vpn/l2tp/control
+# xl2tpd は、普通に止めても 1 で終わる
+SuccessExitStatus=1
+Restart=always
+RestartSec=3
+LimitNOFILE=8192
+OOMScoreAdjust=-500
+ProtectHome=yes
+PrivateTmp=yes
+# 共通フレーズだけで届くプログラムなので、不具合を突かれても被害を広げない
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_KILL CAP_SETUID CAP_SETGID
+ProtectSystem=strict
+# root で動くので、/run をそのまま見せると systemd や D-Bus に頼んで囲いの外で命令を実行できる。
+# 要る場所だけを見せる
+TemporaryFileSystem=/run
+BindPaths=/run/monban_vpn/l2tp
+BindReadOnlyPaths=/run/monban_vpn/ppp /run/systemd/journal
+DevicePolicy=closed
+DeviceAllow=/dev/ppp rw
+DeviceAllow=char-pts rw
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectHostname=yes
+SystemCallFilter=~@mount @debug @module @reboot @swap @raw-io @obsolete @cpu-emulation
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

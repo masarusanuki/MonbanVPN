@@ -1,6 +1,6 @@
-/etc/secure_gate/radius/radiusclient.conf
-/etc/secure_gate/radius/dictionary
-/etc/secure_gate/radius/port-id-map
-/etc/swanctl/conf.d/secure_gate.conf
-/etc/strongswan.d/secure_gate.conf
-/etc/logrotate.d/secure_gate
+/etc/monban_vpn/radius/radiusclient.conf
+/etc/monban_vpn/radius/dictionary
+/etc/monban_vpn/radius/port-id-map
+/etc/swanctl/conf.d/monban_vpn.conf
+/etc/strongswan.d/monban_vpn.conf
+/etc/logrotate.d/monban_vpn

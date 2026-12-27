@@ -1,13 +1,13 @@
-Package: secure-gate
+Package: monban-vpn
 Version: @VERSION@
 Architecture: all
 Section: net
 Priority: optional
-Maintainer: secure_gate developers <noreply@github.com>
-Homepage: https://github.com/masarusanuki/secure_gate
+Maintainer: MonbanVPN developers <noreply@github.com>
+Homepage: https://github.com/masarusanuki/MonbanVPN
 Depends: python3 (>= 3.12), python3-flask, gunicorn, python3-argon2, python3-cryptography, charon-systemd, strongswan-swanctl, libstrongswan-standard-plugins, xl2tpd, ppp, nftables, iproute2, conntrack, openssl, logrotate, kmod, procps, squid-openssl, systemd
-Conflicts: strongswan-starter, vpngate-secure
-Replaces: vpngate-secure
+Conflicts: strongswan-starter, secure-gate, vpngate-secure
+Replaces: secure-gate, vpngate-secure
 Description: L2TP/IPsec remote access VPN with e-mail MFA and a web console
  Works with the VPN clients built into Windows and macOS (pre-shared key).
  Per-user e-mail MFA, address assignment and tamper-evident audit logs are

@@ -2,7 +2,7 @@
 set -e
 [ "$1" = remove ] || exit 0
 if [ -d /run/systemd/system ]; then
-    systemctl disable -q --now secure_gate_proxy secure_gate_l2tp secure_gate_admin secure_gate_portal secure_gate_core || :
+    systemctl disable -q --now monban_vpn_proxy monban_vpn_l2tp monban_vpn_admin monban_vpn_portal monban_vpn_core || :
 fi
 # 実行時に Python が作ったキャッシュを残さない
-find /usr/share/secure_gate -name __pycache__ -prune -exec rm -r {} +
+find /usr/share/monban_vpn -name __pycache__ -prune -exec rm -r {} +

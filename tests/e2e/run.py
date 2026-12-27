@@ -6,11 +6,11 @@ import time
 
 from lib import ADMIN, DEBIAN, PSK, PW, SWANCTL, curl, down, fails, finish, login, mail, ok, post, sh, ui, up, verify
 
-for unit in ("strongswan", "secure_gate_core", "secure_gate_l2tp", "secure_gate_portal", "secure_gate_admin", "ufw" if DEBIAN else "firewalld"):
+for unit in ("strongswan", "monban_vpn_core", "monban_vpn_l2tp", "monban_vpn_portal", "monban_vpn_admin", "ufw" if DEBIAN else "firewalld"):
     ok(f"service {unit}", sh(f"systemctl is-active {unit}") == "active")
 
 # --- 管理画面 (LAN から HTTPS で) ---
-code = sh("secure_gate_ctl admin-code boss")
+code = sh("monban_vpn_ctl admin-code boss")
 ui("/login", {"name": "boss", "password": ADMIN})
 ok("管理画面: コードなしでは入れない", "HTTP=302" in ui("/users"))
 ok("管理画面: ログイン", "HTTP=303" in post("/login/code", {"code": code}))
@@ -35,7 +35,7 @@ with cf.ThreadPoolExecutor() as ex:
     ok("弱い暗号 (3DES/DH2) は拒否", c.result().startswith("ipsec-failed"), c.result())
 down("c1", "c2", "c3")
 sh("ip netns exec c3 python3 -c \"import socket;s=socket.socket(2,2);s.sendto(bytes.fromhex('c802001400000000000000008008000000000001'),('203.0.113.1',1701))\"")
-rule = sh("nft list chain inet secure_gate input | grep 'udp dport 1701'")
+rule = sh("nft list chain inet monban_vpn input | grep 'udp dport 1701'")
 ok("IPsec なしの L2TP は遮断", re.search(r"counter packets [1-9]", rule), rule)
 
 # --- 同じ NAT の内側から 2 台同時 (Windows 風 / macOS 風) と、NAT なし 1 台 ---
@@ -48,7 +48,7 @@ ok("c1 接続・IP 自動割り当て", ip1.startswith("10.99.0."), ip1)
 ok("c2 同じ NAT から同時接続", ip2.startswith("10.99.0.") and ip1 != ip2, ip2)
 ok("c3 固定 IP", ip3.startswith("10.99.0.77"), ip3)
 if not all(x.startswith("10.99") for x in (ip1, ip2, ip3)):
-    print(sh("tail -15 /run/cl-c1/ppp.log /run/cl-c1/init.log /run/cl-c2/ppp.log; journalctl -b --no-pager -u 'secure_gate_*' -u strongswan --since -60s | cut -c1-220 | tail -60")); 
+    print(sh("tail -15 /run/cl-c1/ppp.log /run/cl-c1/init.log /run/cl-c2/ppp.log; journalctl -b --no-pager -u 'monban_vpn_*' -u strongswan --since -60s | cut -c1-220 | tail -60")); 
 ok("MFA 不要ユーザーはそのまま使える", any("LAN-OK 192.168.50.1" in curl("c3", "http://192.168.50.10/") or time.sleep(1) for _ in range(5)))
 ok("コード入力前: LAN に届かない", "LAN-OK" not in curl("c1", "http://192.168.50.10/"))
 ok("コード入力前: どの HTTP も認証ページへ", "302 http://10.99.0.1/" in curl("c1", "http://192.168.50.10/x", "-o /dev/null -w '%{http_code} %{redirect_url}'"))
@@ -66,7 +66,7 @@ ok("拒否した宛先は遮断", "LAN-OK" not in curl("c1", "http://192.168.50.
 ok("利用者どうしは遮断", sh(f"ip netns exec c1 ping -c1 -W1 {ip2.split('/')[0]} | grep '1 received'") == "")
 ok("解放後もサーバー自身の管理ポートは遮断", "HTTP=000" in curl("c1", "https://192.168.50.1:8443/", "-k -w HTTP=%{http_code}"))
 sh("ip netns exec c1 ip addr add 10.99.0.77/32 dev lo; ip netns exec c1 curl -s -m 2 --interface 10.99.0.77 http://192.168.50.10/")
-ok("送信元 IP の詐称を遮断", "secure_gate_blocked" in sh("dmesg | grep 'SRC=10.99.0.77'"))
+ok("送信元 IP の詐称を遮断", "monban_vpn_blocked" in sh("dmesg | grep 'SRC=10.99.0.77'"))
 
 # --- 速度の前提: カーネル内処理・断片化なし ---
 sh("ip netns exec lan bash -c 'head -c 20000000 /dev/zero > /tmp/big; cd /tmp; (python3 -m http.server 8000 >/dev/null 2>&1 & echo $! > /tmp/hs)'; sleep 1")
@@ -80,12 +80,12 @@ ok("データ転送で常駐プロセスを経由しない", cpu() - c0 <= 5, cp
 ok("パケットの分割なし", frag() == f0, frag() - f0)
 
 # --- 障害・運用 ---
-sh("systemctl kill -s KILL secure_gate_core"); time.sleep(8)
-ok("core 異常終了後も接続継続", sh("systemctl is-active secure_gate_core") == "active" and all("LAN-OK" in curl(n, "http://192.168.50.10/") for n in ("c1", "c2")))
-sh("nft delete table inet secure_gate"); time.sleep(1.5)
-ok("消えた遮断ルールを自動復旧", "authorized" in sh("nft list table inet secure_gate"))
+sh("systemctl kill -s KILL monban_vpn_core"); time.sleep(8)
+ok("core 異常終了後も接続継続", sh("systemctl is-active monban_vpn_core") == "active" and all("LAN-OK" in curl(n, "http://192.168.50.10/") for n in ("c1", "c2")))
+sh("nft delete table inet monban_vpn"); time.sleep(1.5)
+ok("消えた遮断ルールを自動復旧", "authorized" in sh("nft list table inet monban_vpn"))
 sh("ufw reload" if DEBIAN else "firewall-cmd --reload"); ok("ファイアウォールの再読み込み後も通信可", "LAN-OK" in curl("c2", "http://192.168.50.10/"))
-code = sh("secure_gate_ctl admin-code boss"); ui("/login", {"name": "boss", "password": ADMIN}); post("/login/code", {"code": code})
+code = sh("monban_vpn_ctl admin-code boss"); ui("/login", {"name": "boss", "password": ADMIN}); post("/login/code", {"code": code})
 dash = ui("/"); sid = re.search(r"/sessions/(\w+)/disconnect", dash[dash.index("alice"):])
 ok("接続元 IP を記録", "203.0.113.2" in dash and "203.0.113.3" in dash)
 rows = {u: re.search(rf"<tr><td>{u}<.*?</tr>", dash, re.S)[0] for u in ("alice", "bob", "carol")}
@@ -107,6 +107,6 @@ ok("通信先の IP とプロトコルを記録", re.search(r"carol<td>c3<td[^>]
 page = ui("/traffic?user=alice&proto=UDP"); ok("DNS も利用者ごとに記録", "53 (DNS)" in page and "carol" not in page and "TCP<td" not in page, page[-600:])
 ok("通信記録の取りこぼしなし", "通信記録の取りこぼし" not in ui("/logs?kind=traffic."))
 ok("syslog 転送", "vpn.auth_ok" in open("/tmp/syslog", errors="replace").read())
-ok("ログに秘密情報なし", not any(x in sh("cat /var/log/secure_gate/audit.jsonl; journalctl -b --no-pager") for x in (PW, ADMIN, PSK)))
-ok("初期設定の再実行で鍵が変わらない", sh(f"F='/etc/secure_gate/master.key {SWANCTL}/conf.d/secure_gate_secrets.conf'; a=$(cat $F|sha256sum); echo 'Admin-Battery-77' | secure_gate_setup --admin boss --email boss@example.jp --wan wan0 >/dev/null 2>&1; echo $?; [ \"$a\" = \"$(cat $F|sha256sum)\" ] && echo same") == "0\nsame")
+ok("ログに秘密情報なし", not any(x in sh("cat /var/log/monban_vpn/audit.jsonl; journalctl -b --no-pager") for x in (PW, ADMIN, PSK)))
+ok("初期設定の再実行で鍵が変わらない", sh(f"F='/etc/monban_vpn/master.key {SWANCTL}/conf.d/monban_vpn_secrets.conf'; a=$(cat $F|sha256sum); echo 'Admin-Battery-77' | monban_vpn_setup --admin boss --email boss@example.jp --wan wan0 >/dev/null 2>&1; echo $?; [ \"$a\" = \"$(cat $F|sha256sum)\" ] && echo same") == "0\nsame")
 finish()

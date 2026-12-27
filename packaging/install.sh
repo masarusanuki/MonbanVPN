@@ -11,28 +11,28 @@ case $OS in
 esac
 
 # Python のバージョンが違っても同じパッケージを使えるよう、共通の場所に置く
-S=$D/usr/share/secure_gate
+S=$D/usr/share/monban_vpn
 install -d "$S/python"
-cp -r secure_gate "$S/python/"
+cp -r monban_vpn "$S/python/"
 find "$S" -name __pycache__ -prune -exec rm -r {} +
 cd packaging/files
-install -d -m755 "$D/etc/secure_gate/tls"
-install -d -m700 "$D/etc/secure_gate/radius"
-install -d -m750 "$D/etc/secure_gate/proxy"
-install -pm644 config.toml "$D/etc/secure_gate/config.toml"
-install -pm600 radiusclient.conf "$D/etc/secure_gate/radius/radiusclient.conf"
-install -pm600 radius-dictionary "$D/etc/secure_gate/radius/dictionary"
-install -m600 /dev/null "$D/etc/secure_gate/radius/port-id-map"
-install -Dpm600 strongswan-secure_gate.conf "$D$SWAN/conf.d/secure_gate.conf"
-install -Dpm644 charon-secure_gate.conf "$D$SWAND/secure_gate.conf"
-for f in ip-up ip-down core kernel-settings; do install -Dpm755 $f "$D/usr/libexec/secure_gate/$f"; done
-for f in secure_gate_ctl secure_gate_setup; do install -Dpm755 $f "$D/usr/sbin/$f"; done
+install -d -m755 "$D/etc/monban_vpn/tls"
+install -d -m700 "$D/etc/monban_vpn/radius"
+install -d -m750 "$D/etc/monban_vpn/proxy"
+install -pm644 config.toml "$D/etc/monban_vpn/config.toml"
+install -pm600 radiusclient.conf "$D/etc/monban_vpn/radius/radiusclient.conf"
+install -pm600 radius-dictionary "$D/etc/monban_vpn/radius/dictionary"
+install -m600 /dev/null "$D/etc/monban_vpn/radius/port-id-map"
+install -Dpm600 strongswan-monban_vpn.conf "$D$SWAN/conf.d/monban_vpn.conf"
+install -Dpm644 charon-monban_vpn.conf "$D$SWAND/monban_vpn.conf"
+for f in ip-up ip-down core kernel-settings; do install -Dpm755 $f "$D/usr/libexec/monban_vpn/$f"; done
+for f in monban_vpn_ctl monban_vpn_setup; do install -Dpm755 $f "$D/usr/sbin/$f"; done
 for f in gunicorn-admin.py gunicorn-portal.py; do install -Dpm644 $f "$S/$f"; done
-install -Dpm644 secure_gate.sysusers "$D/usr/lib/sysusers.d/secure_gate.conf"
-install -Dpm644 secure_gate.logrotate "$D/etc/logrotate.d/secure_gate"
+install -Dpm644 monban_vpn.sysusers "$D/usr/lib/sysusers.d/monban_vpn.conf"
+install -Dpm644 monban_vpn.logrotate "$D/etc/logrotate.d/monban_vpn"
 install -d "$D/usr/lib/systemd/system"
 for u in core l2tp portal admin proxy; do
-    sed -e "s,@SWANCTL@,$SWAN,g; s,@SQUID_LIB@,$SQLIB,g" secure_gate_$u.service \
-        > "$D/usr/lib/systemd/system/secure_gate_$u.service"
-    chmod 644 "$D/usr/lib/systemd/system/secure_gate_$u.service"
+    sed -e "s,@SWANCTL@,$SWAN,g; s,@SQUID_LIB@,$SQLIB,g" monban_vpn_$u.service \
+        > "$D/usr/lib/systemd/system/monban_vpn_$u.service"
+    chmod 644 "$D/usr/lib/systemd/system/monban_vpn_$u.service"
 done
