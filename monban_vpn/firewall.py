@@ -39,7 +39,8 @@ def _source_rules(access: Access) -> str:
 
 
 def ruleset(cfg: Config, net: Network, authorized: Pairs = (), sessions: Pairs = (),
-            web: Mapping[str, Any] | None = None, squid_uid: int | None = None, access: Access | None = None) -> str:
+            web: Mapping[str, Any] | None = None, squid_uid: int | None = None, access: Access | None = None,
+            console: Pairs = ()) -> str:
     gw = net.gateway_ip
     portal = PORTAL_HTTP
 
@@ -113,6 +114,8 @@ delete table {TABLE}
 table {TABLE} {{
   set sessions {{ type ifname . ipv4_addr; {pairs(sessions)} }}
   set authorized {{ type ifname . ipv4_addr; {pairs(authorized)} }}
+  # 接続したまま管理画面を開ける利用者のうち、認証を終えた端末
+  set console {{ type ifname . ipv4_addr; {pairs(console)} }}
 
   # 1 つの IP アドレスから同時に開ける接続の数
   set portal_conns {{ type ipv4_addr; flags dynamic; size 65535; }}
@@ -195,6 +198,7 @@ table {TABLE} {{
     # L2TP の接続要求 (制御メッセージで、トンネル番号が 0) だけを core に渡し、端末名を読み取る
     udp dport 1701 @th,64,1 1 @th,96,16 0 {origin.RULE}
     {sources}
+    ip daddr {gw} tcp dport {cfg.admin_port} iifname . ip saddr @console jump input_console
     tcp dport {cfg.admin_port} iifname != "lo" ip saddr != {{ {_elements(admins)} }} drop
     tcp dport {cfg.admin_port} meta nfproto ipv6 iifname != "lo" drop
     tcp dport {cfg.admin_port} ct state new add @admin_conns {{ ip saddr ct count over 20 }} reject with tcp reset
@@ -204,6 +208,10 @@ table {TABLE} {{
     iifname != "lo" tcp dport {{ {PORTAL_HTTP}, {CAPTIVE_DNS} }} drop
     iifname != "lo" udp dport {CAPTIVE_DNS} drop
     iifname != "lo" ip daddr {gw} drop
+  }}
+  chain input_console {{
+    ct state new add @admin_conns {{ ip saddr ct count over 20 }} reject with tcp reset
+    accept
   }}
   chain input_vpn {{
     ip daddr {gw} tcp dport {portal} ct state new add @portal_conns {{ ip saddr ct count over 8 }} reject with tcp reset
@@ -275,9 +283,9 @@ class Firewall:
         return subprocess.run(["nft", "-f", "-"], input=script, text=True,
                               capture_output=True, check=check, timeout=10)
 
-    def apply(self, authorized: Pairs = (), sessions: Pairs = ()) -> None:
+    def apply(self, authorized: Pairs = (), sessions: Pairs = (), console: Pairs = ()) -> None:
         self._nft(ruleset(self.cfg, self.net, authorized, sessions, self.web, self.squid_uid,
-                          self.access))
+                          self.access, console))
         for _, ip in authorized:
             self._arp("replace", ip)
 
@@ -313,12 +321,13 @@ class Firewall:
             subprocess.run(["ip", "neigh", action, "proxy", ip, "dev", self.net.lan_iface],
                            capture_output=True, timeout=5, check=action == "replace")
 
-    def authorize(self, ifname: str, ip: str) -> None:
+    def authorize(self, ifname: str, ip: str, console: bool = False) -> None:
         self._arp("replace", ip)
-        self._nft(f'add element {TABLE} authorized {{ "{ifname}" . {ip} }}')
+        self._nft("\n".join(f'add element {TABLE} {name} {{ "{ifname}" . {ip} }}'
+                            for name in ("authorized", *(["console"] if console else []))))
 
     def remove(self, ifname: str, ip: str) -> None:
         self._arp("del", ip)
-        for name in ("authorized", "sessions"):
+        for name in ("console", "authorized", "sessions"):
             self._nft(f'add element {TABLE} {name} {{ "{ifname}" . {ip} }}\n'
                       f'delete element {TABLE} {name} {{ "{ifname}" . {ip} }}')

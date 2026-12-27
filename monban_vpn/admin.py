@@ -361,7 +361,7 @@ def create_app(call: Callable[..., Any] | None = None) -> Flask:
     def access() -> ResponseReturnValue:
         acc, error = api("get_access"), None
         if request.method == "POST":
-            values = {k: request.form.get(k, "") for k in ("vpn_allow", "vpn_deny", "admin_allow")}
+            values = {k: request.form.get(k, "") for k in ("vpn_allow", "vpn_deny", "admin_allow", "admin_vpn")}
             try:
                 api("save_access", values=values, password=request.form.get("password", ""))
                 flash("保存しました。許可しない接続元からの VPN 接続は切断しました", "ok")

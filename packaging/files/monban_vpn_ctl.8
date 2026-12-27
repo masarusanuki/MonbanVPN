@@ -243,6 +243,7 @@ smtp_password だけは値を付けない (入力か標準入力から読む)
 sudo monban_vpn_ctl set network server_address=203.0.113.1 public_ip=203.0.113.1
 sudo monban_vpn_ctl set network 'allowed_networks=192.168.10.0/24 192.168.20.5'
 sudo monban_vpn_ctl set settings smtp_host=mail.example.jp smtp_port=587 smtp_user=vpn smtp_from=vpn@example.jp smtp_password
+sudo monban_vpn_ctl set access admin_vpn=taro
 .RE
 .fi
 .SS mail\-test to
@@ -507,6 +508,9 @@ VPN への接続を拒否する接続元。許可より優先し、該当する�
 .TP
 .B admin_allow
 管理画面を開ける接続元。空なら config.toml の admin_networks
+.TP
+.B admin_vpn
+VPN で接続したまま管理画面を開ける利用者のユーザー名。空白で区切る。* なら全員 (初期値)、空なら誰も開けない。開く先は https://10.99.0.1:8443/ (gateway_ip の値)。どの場合も管理者のログインが要る
 .SS proxy (Web 通信の記録)
 .TP
 .B proxy_mode

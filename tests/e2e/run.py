@@ -65,6 +65,7 @@ ok("解放後の DNS は本物", sh("ip netns exec c1 dig +short +time=3 @192.16
 ok("拒否した宛先は遮断", "LAN-OK" not in curl("c1", "http://192.168.50.66/"))
 ok("利用者どうしは遮断", sh(f"ip netns exec c1 ping -c1 -W1 {ip2.split('/')[0]} | grep '1 received'") == "")
 ok("解放後もサーバー自身の管理ポートは遮断", "HTTP=000" in curl("c1", "https://192.168.50.1:8443/", "-k -w HTTP=%{http_code}"))
+ok("解放後は、VPN 側のアドレスで管理画面を開ける", "HTTP=200" in curl("c1", "https://10.99.0.1:8443/login", "-k -w HTTP=%{http_code}"))
 sh("ip netns exec c1 ip addr add 10.99.0.77/32 dev lo; ip netns exec c1 curl -s -m 2 --interface 10.99.0.77 http://192.168.50.10/")
 ok("送信元 IP の詐称を遮断", "monban_vpn_blocked" in sh("dmesg | grep 'SRC=10.99.0.77'"))
 

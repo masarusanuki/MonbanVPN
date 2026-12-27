@@ -40,7 +40,8 @@ DETAILS = {
     "set": ("指定した項目だけを変えます。複数の項目を 1 度に指定できます。値に空白を含むときは、項目ごと引用符で囲みます。「項目=」と書くと空になります。",
             "set network server_address=203.0.113.1 public_ip=203.0.113.1\n"
             "set network 'allowed_networks=192.168.10.0/24 192.168.20.5'\n"
-            "set settings smtp_host=mail.example.jp smtp_port=587 smtp_user=vpn smtp_from=vpn@example.jp smtp_password"),
+            "set settings smtp_host=mail.example.jp smtp_port=587 smtp_user=vpn smtp_from=vpn@example.jp smtp_password\n"
+            "set access admin_vpn=taro"),
     "mail-test": ("保存してある設定で、テストメールを送ります。", "mail-test admin@example.jp"),
     "psk-show": ("全員の端末に設定する共通フレーズ (事前共有キー) を表示します。", "psk-show"),
     "psk-set": ("共通フレーズを変えます。変えた後は、全員の端末で設定し直しが必要です。", "psk-set --generate\npsk-set"),
@@ -104,6 +105,7 @@ SETTINGS = {
         "vpn_allow": "VPN に接続できる接続元のグローバル IP。空白で区切る。空ならどこからでも接続できる",
         "vpn_deny": "VPN への接続を拒否する接続元。許可より優先し、該当する接続はすぐ切れる",
         "admin_allow": "管理画面を開ける接続元。空なら config.toml の admin_networks",
+        "admin_vpn": "VPN で接続したまま管理画面を開ける利用者のユーザー名。空白で区切る。* なら全員 (初期値)、空なら誰も開けない。開く先は https://10.99.0.1:8443/ (gateway_ip の値)。どの場合も管理者のログインが要る",
     },
     "proxy": {
         "proxy_mode": "off: 使わない、log: 接続先のホスト名を記録する (暗号は解かない)、inspect: 暗号を解いて URL まで記録する (端末に証明書が要る)",

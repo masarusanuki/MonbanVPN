@@ -103,6 +103,7 @@ Two kinds of origin can be limited on 「アクセス制限」.
 
 - **VPN connections**: lists of allowed and denied addresses. Denials take priority and apply before the shared phrase is checked.
 - **The console**: a list of allowed addresses. If it is empty, `admin_networks` in `config.toml` applies.
+- **Users who may open the console over the VPN**: `*`, the default, means everyone. List user names to allow only them, or leave it empty to allow no one.
 
 The console refuses a restriction that would shut out the address you are using. If your address changes and you can no longer open the console, run `sudo monban_vpn_ctl access-reset` on the server. This clears both restrictions.
 
@@ -132,7 +133,7 @@ Neither mode records contents, form input, passwords, cookies or the part of a U
 - Five wrong passwords from one address lock that user out from there for 15 minutes. Wrong codes count too.
 - A code is valid for 5 minutes, works once, and only for the connection it was issued for.
 - VPN passwords are stored as NT hashes encrypted with AES-256-GCM. The key is `/etc/monban_vpn/master.key`.
-- The console opens only from permitted networks and needs a password and an e-mail code. Changing users or settings asks for the password again.
+- The console opens only from permitted networks and from VPN devices that have finished signing in (which you can limit to certain users or turn off). It needs a password and an e-mail code. Changing users or settings asks for the password again.
 - The web pages and the proxy run as separate unprivileged users and can ask core only for specific operations.
 - Audit log entries are chained, so changes and deletions can be detected. Forward them to a syslog server as well, in case someone gains root.
 

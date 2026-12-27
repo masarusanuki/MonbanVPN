@@ -31,7 +31,7 @@ SECTIONS = {
     "proxy": ("Web 通信の記録", "get_proxy", "save_proxy"),
 }
 TITLES: dict[str, str] = {k: v[0] for k, v in SECTIONS.items()}
-HIDDEN = {"in_use", "interfaces", "error", "l2tp_ready", "capacity", "admin_default", "remote"}      # 設定ではなく状態
+HIDDEN = {"in_use", "interfaces", "error", "l2tp_ready", "capacity", "admin_default", "remote", "gateway", "port"}      # 設定ではなく状態
 CLIENT_FILES = ("windows", "mac-profile", "mac-script", "ca")
 
 

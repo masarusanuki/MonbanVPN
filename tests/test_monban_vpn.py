@@ -38,9 +38,10 @@ class FakeFW:
     net = access = None
 
     def __init__(self):
-        self.sessions, self.auth, self.applied = set(), set(), 0
+        self.sessions, self.auth, self.console, self.applied = set(), set(), set(), 0
 
-    def apply(self, authorized=(), sessions=()):
+    def apply(self, authorized=(), sessions=(), console=()):
+        self.console = set(console)
         self.auth, self.sessions, self.applied = set(authorized), set(sessions), self.applied + 1
 
     def present(self):
@@ -52,11 +53,14 @@ class FakeFW:
     def add_session(self, i, ip):
         self.sessions.add((i, ip))
 
-    def authorize(self, i, ip):
+    def authorize(self, i, ip, console=False):
         self.auth.add((i, ip))
+        if console:
+            self.console.add((i, ip))
 
     def remove(self, i, ip):
         self.auth.discard((i, ip))
+        self.console.discard((i, ip))
         self.sessions.discard((i, ip))
 
 
@@ -389,6 +393,29 @@ class AccessLimits(Base):
         self.assertFalse(self.e.admin_allowed("::1"))
         self.e.cli_access_reset()
         self.assertTrue(self.e.admin_allowed("192.168.1.11"))
+
+    def test_admin_over_vpn(self):
+        ip = self.up()
+        self.assertFalse(self.e.admin_allowed(ip), "初期値は全員だが、コードを入力するまでは開けない")
+        with self.assertRaisesRegex(UserError, "nobody"):
+            self.save(admin_vpn="alice nobody")
+        self.save(admin_vpn="Alice")
+        self.assertFalse(self.fw.console)
+        self.e.portal_verify(ip, self.code())
+        self.assertTrue(self.e.admin_allowed(ip))
+        self.assertEqual(self.fw.console, {("ppp0", ip)})
+        self.e.save_access("boss", ip, {"vpn_deny": "192.0.2.1"}, ADMIN_PW)
+        with self.assertRaisesRegex(UserError, "接続元"):
+            self.e.save_access("boss", ip, {"admin_vpn": ""}, ADMIN_PW)
+        self.save(admin_allow=f"{self.ME} 10.99.0.0/24", admin_vpn="")
+        self.assertFalse(self.fw.console, "外すとすぐに閉じる")
+        self.assertFalse(self.e.admin_allowed(ip), "VPN の端末は、アドレスの範囲では開けない")
+        self.save(admin_vpn="*")
+        self.assertEqual(self.fw.console, {("ppp0", ip)}, "* は全員")
+        self.save(admin_vpn="alice")
+        self.e.delete_user("boss", "", "alice")
+        self.assertFalse(self.fw.console)
+        self.assertEqual(self.e.get_access("boss", "")["admin_vpn"], "", "同じ名前で作り直した人に引き継がない")
 
     def test_rejects_bad_values(self):
         for bad in ("x", "10.0.0.1/8", "300.1.1.1", "::/0"):
@@ -2094,9 +2121,9 @@ class Generated(Base):
             web = proxy.parse({"proxy_mode": "log", "proxy_bypass": "192.168.5.0/24"} if raw else {})
             net = network.parse(raw, [{"ifname": "lan0", "address": "192.168.1.2/24"}])
             acc = access.parse({"vpn_allow": "203.0.113.0/24" if raw else "", "vpn_deny": "203.0.113.9 192.0.2.0/24",
-                                "admin_allow": ""}, self.cfg.admin_networks)
+                                "admin_allow": "", "admin_vpn": "alice"}, self.cfg.admin_networks)
             net = dataclasses.replace(net, public_ip=ipaddress.IPv4Address("198.51.100.1")) if raw else net
-            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23, acc)
+            text = firewall.ruleset(self.cfg, net, [("ppp0", "10.99.0.10")], (), web, 23, acc, [("ppp0", "10.99.0.10")])
             r = subprocess.run(["nft", "-c", "-f", "-"], input=text, text=True, capture_output=True)
             self.assertEqual(r.returncode, 0, r.stderr)
 

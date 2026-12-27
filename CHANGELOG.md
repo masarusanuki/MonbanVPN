@@ -6,6 +6,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [Unreleased]
+
+### 変更 / Changed
+
+- **VPN で接続した端末から、管理画面を開けるようになりました。更新すると、認証を終えた VPN の利用者全員が `https://10.99.0.1:8443/` のログイン画面まで開けます。** ログインには、これまでどおり管理者のパスワードと確認コードが必要です。管理する人だけに絞るには `sudo monban_vpn_ctl set access admin_vpn=ユーザー名`、これまでどおり閉じるには `sudo monban_vpn_ctl set access admin_vpn=` を実行します。「アクセス制限」画面でも変えられます。  
+  **The console can now be opened from devices on the VPN. After updating, every VPN user who has finished signing in can reach the login page at `https://10.99.0.1:8443/`.** Logging in still needs an administrator's password and code. To allow only certain people, run `sudo monban_vpn_ctl set access admin_vpn=NAME`; to keep it closed as before, run `sudo monban_vpn_ctl set access admin_vpn=`. The access page has the same setting.
+
 ## [0.8.0] - 2026-12-27
 
 ### セキュリティ / Security

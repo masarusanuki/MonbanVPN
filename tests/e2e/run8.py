@@ -3,7 +3,7 @@ import json
 import re
 import time
 
-from lib import curl, down, finish, mail, ok, sh, up, verify
+from lib import ADMIN, curl, down, finish, mail, ok, sh, up, verify
 
 CTL = "monban_vpn_ctl "
 r = sh(CTL + "set network server_address=203.0.113.1 address_mode=local pool=10.99.0.0/24 gateway_ip=10.99.0.1 range_start=10.99.0.10 "
@@ -26,17 +26,37 @@ sh(CTL + "session-drop " + rows[0]["sid"]); time.sleep(2)
 ok("切断", json.loads(sh(CTL + "session-list --json")) == []); down("c1")
 
 r = sh("echo Another-Horse-7 | " + CTL + "user-password cli1 --password; " + CTL + "user-set cli1 --mfa on"); ok("パスワードと確認コードの変更", "保存しました" in r, r)
-since = time.time(); ip = up("c1", "cli1", "Another-Horse-7"); r = curl("c1", "http://192.168.50.10/")
+GW = "https://10.99.0.1:8443"
+page = lambda n, url=GW: curl(n, url + "/login", "-k -o /dev/null -w '%{http_code}'")       # noqa: E731
+r = sh(CTL + "set access admin_vpn=nobody1"); ok("登録のない利用者には管理画面を許可できない", "nobody1" in r, r)
+ok("初期値では全員が開ける", "admin_vpn = *" in sh(CTL + "show access"))
+r = sh(CTL + "set access admin_vpn=cli1"); ok("VPN から管理画面を開ける利用者の設定", "保存しました" in r, r)
+since = time.time(); ip = up("c1", "cli1", "Another-Horse-7"); ok("確認コードの前は、許可した利用者も管理画面を開けない", page("c1") == "000"); r = curl("c1", "http://192.168.50.10/")
 ok("確認コードの前は通信できない", ip.startswith("10.99.") and "LAN-OK" not in r, (ip, r))
 code = mail("cli1", since)
 if not code:
     ok("確認コードのメール", False, sh("ls -l /tmp/mail"))
-verify("c1", code); r = curl("c1", "http://192.168.50.10/"); ok("確認コードの後は通信できる", "LAN-OK" in r, r); down("c1")
+verify("c1", code); r = curl("c1", "http://192.168.50.10/"); ok("確認コードの後は通信できる", "LAN-OK" in r, r)
+r = page("c1"); ok("許可した利用者は、VPN から管理画面を開ける", r == "200", r)
+form = f"-k -b /tmp/jarv -c /tmp/jarv -H 'Origin: {GW}'"
+code = sh(CTL + "admin-code boss"); curl("c1", GW + "/login", f"{form} -d name=boss -d password={ADMIN}")
+csrf = re.search(r'name="csrf" value="([^"]+)"', curl("c1", GW + "/login/code", form))
+curl("c1", GW + "/login/code", f"{form} --data-urlencode code={code} --data-urlencode csrf={csrf and csrf[1]}")
+r = curl("c1", GW + "/access", form); ok("VPN からログインして操作できる", "admin_vpn" in r and "cli1" in r, r[-300:])
+ok("LAN 側のアドレスでは開けない", page("c1", "https://192.168.50.1:8443") == "000")
+ok("管理画面のほかのポートは閉じたまま", sh("ip netns exec c1 timeout 3 bash -c '</dev/tcp/10.99.0.1/22' && echo open") != "open")
+other = re.search(r"パスワード: +(\S+)", sh(CTL + "user-add cli2 cli2@example.jp --mfa off")); up("c2", "cli2", other[1] if other else ""); time.sleep(2)
+ok("ほかの利用者は、VPN から管理画面を開けない", "LAN-OK" in curl("c2", "http://192.168.50.10/") and page("c2") == "000")
+sh(CTL + "set access 'admin_vpn=*'"); ok("* なら、接続中のほかの利用者も開ける", page("c2") == "200"); sh(CTL + "set access admin_vpn=cli1"); down("c2"); sh(CTL + "user-delete cli2 --yes")
+sh("systemctl restart monban_vpn_core"); time.sleep(4); r = page("c1"); ok("core の再起動後も開ける", r == "200", r)
+sh(CTL + "set access admin_vpn="); ok("許可を外すと、すぐに開けなくなる", page("c1") == "000" and "LAN-OK" in curl("c1", "http://192.168.50.10/")); down("c1")
+sh(CTL + "set access admin_vpn=cli1")       # この後、利用者を消すと外れることを見る
 
 ok("一般ユーザーは使えない", "root で" in sh("runuser -u nobody -- /usr/sbin/monban_vpn_ctl user-list"))
 r = sh(CTL + "client-file windows /tmp/w8.ps1; stat -c%a /tmp/w8.ps1; rm -f /tmp/w8.ps1"); ok("端末用のファイル", r.endswith("600"), r)
 r = sh(CTL + "user-delete cli1 < /dev/null"); ok("確認なしでは消さない", "--yes" in r, r)
 sh(CTL + "user-delete cli1 --yes"); ok("削除", "cli1" not in sh(CTL + "user-list"))
+r = sh(CTL + "show access"); ok("利用者を消すと、管理画面の許可も消える", "cli1" not in r, r)
 r = sh(CTL + "log -n 200"); ok("監査ログに root の操作が残る", any("user.deleted" in x and " root " in x for x in r.splitlines()), r[-300:])
 name = "taro.yamada_1234567890.abcdefghijklmnopqrs" + "@" + "s.example.ac.jp"      # ちょうど 64 文字の長い名前
 name = name.replace("@", "x" * (64 - len(name)) + "@")

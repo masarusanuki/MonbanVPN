@@ -6,4 +6,5 @@
 <label for="vd">拒否する接続元</label><textarea id="vd" name="vpn_deny" rows="4">{{ a.vpn_deny.split()|join("\n") }}</textarea><p class="hint">許可より優先します。保存すると、該当する接続はすぐ切断されます。</p>
 <h2>管理画面の接続元</h2>
 <label for="aa">許可する接続元</label><textarea id="aa" name="admin_allow" rows="4">{{ a.admin_allow.split()|join("\n") }}</textarea><p class="hint">空欄なら、サーバーの設定ファイルの値 {{ a.admin_default }} を使います。あなたの今の接続元は {{ a.remote }} です。これを含まない設定は保存できません。</p>
+<label for="av">VPN で接続したまま開ける利用者</label><textarea id="av" name="admin_vpn" rows="2" autocapitalize="none">{{ a.admin_vpn.split()|join("\n") }}</textarea><p class="hint">開く先は https://{{ a.gateway }}:{{ a.port }}/ です。* なら VPN に接続した全員、VPN のユーザー名を書くとその人だけ、空欄なら誰も開けません。どの場合も、管理者のログインが必要です。</p>
 <label for="ap">あなたの管理者パスワード</label><input id="ap" type="password" name="password" autocomplete="current-password" required><button>保存</button></form>{% endblock %}

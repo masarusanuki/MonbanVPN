@@ -715,7 +715,7 @@ class Engine:
 
     def _authorize(self, row: database.Row) -> None:
         self._make_room(self._need_user(row["user"]), "authorized")
-        self.fw.authorize(row["ifname"], row["ip"])
+        self.fw.authorize(row["ifname"], row["ip"], self.access.console_ok(row["user"]))
         now = self.clock()
         self.db.execute("UPDATE sessions SET state='authorized', authorized=? WHERE sid=?",
                         (now, row["sid"]))
@@ -1275,6 +1275,9 @@ class Engine:
             self._need_user(name)
             self._drop_user(name, "user_deleted")
             self.db.execute("DELETE FROM users WHERE name=?", (name,))
+            if name in self.access.admin_vpn:       # 後から同じ名前で作られた人に引き継がせない
+                self._store({"admin_vpn": " ".join(sorted(self.access.admin_vpn - {name}))})
+                self.access = self.fw.access = access.parse(self._load(access.DEFAULTS), self.cfg.admin_networks)
             self.event("user.deleted", actor, remote, user=name)
 
     def list_sessions(self, actor: str, remote: str) -> list[dict[str, Any]]:
@@ -1472,16 +1475,26 @@ class Engine:
     def _apply_firewall(self) -> None:
         rows = [r for r in self.db.execute("SELECT * FROM sessions").fetchall() if r["sid"] not in self.gone]
         self.fw.apply([(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized"],
-                      [(r["ifname"], r["ip"]) for r in rows])
+                      [(r["ifname"], r["ip"]) for r in rows],
+                      [(r["ifname"], r["ip"]) for r in rows if r["state"] == "authorized" and self.access.console_ok(r["user"])])
 
     # ---- IP アドレスによるアクセス制限 ----------------------------------------------
     def admin_allowed(self, remote: str) -> bool:
-        return access.contains(self.access.admin, remote)
+        with self.lock:
+            return self._admin_from(self.access, remote)
+
+    def _admin_from(self, acc: access.Access, remote: str) -> bool:
+        """VPN の端末は、アドレスではなく、認証を終えた利用者で決める。"""
+        row = self.db.execute("SELECT user,state FROM sessions WHERE ip=?", (remote,)).fetchone()
+        if row:
+            return row["state"] == "authorized" and acc.console_ok(row["user"])
+        return access.contains(acc.admin, remote)
 
     def get_access(self, actor: str, remote: str) -> dict[str, Any]:
         with self.lock:
             return self._load(access.DEFAULTS) | {
-                "admin_default": " ".join(map(str, self.cfg.admin_networks)), "remote": remote}
+                "admin_default": " ".join(map(str, self.cfg.admin_networks)), "remote": remote,
+                "gateway": str(self.net.gateway_ip), "port": self.cfg.admin_port}
 
     def save_access(self, actor: str, remote: str, values: dict[str, Any], password: str) -> None:
         self.confirm(actor, password, remote)
@@ -1493,8 +1506,11 @@ class Engine:
                 new = access.parse(self._load(access.DEFAULTS) | values, self.cfg.admin_networks)
             except ValueError as e:
                 raise UserError(str(e)) from None
-            if not isinstance(actor, Console) and not access.contains(new.admin, remote):
-                raise UserError(f"管理画面を開ける接続元に、あなたの今の接続元 {remote} を含めてください")
+            unknown = sorted(n for n in new.admin_vpn if n != "*" and not self._user(n))
+            if unknown:
+                raise UserError(f"VPN から管理画面を開ける利用者が登録されていません: {' '.join(unknown)}")
+            if not isinstance(actor, Console) and not self._admin_from(new, remote):
+                raise UserError(f"管理画面を開ける接続元か利用者に、あなたの今の接続元 {remote} を含めてください")
             self._store(values)
             self.event("access.updated", actor, remote, **{k: values[k] for k in sorted(values)})
             self._apply_access(new)
