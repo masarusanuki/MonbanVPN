@@ -10,10 +10,11 @@
 
 | プロセス | 権限 | 役割 |
 |---|---|---|
-| monban_vpn_core | root (systemd にサービスの起動を頼むので、実質的に完全な root) | 認証、セッション、アドレス割り当て、nftables、DB、ログ |
+| monban_vpn_core | root (SELinux / AppArmor の専用の囲いの中) | 認証、セッション、アドレス割り当て、nftables、DB、ログ |
 | monban_vpn_portal | 専用ユーザー | 認証ページ。DB にも管理操作にも触れない |
 | monban_vpn_admin | 専用ユーザー | 管理画面。操作ごとにログイントークンを core が検証する |
-| monban_vpn_l2tp | root (systemd などの口、デバイス、カーネルの設定は見えない) | xl2tpd と pppd |
+| monban_vpn_l2tp | root (同じく専用の囲いの中。systemd などの口、デバイス、カーネルの設定は見えない) | xl2tpd と pppd |
+| monban_vpn_ops | root (囲いの外。依頼ごとに起動し、すぐ終わる) | core に代わって、決まった 6 つの操作だけを行う |
 | monban_vpn_proxy | 専用ユーザー | 強制プロキシ (有効時だけ core が起動) |
 
 ## 設計上の要点
@@ -31,7 +32,10 @@
 - **カーネルへの依存**: IPsec、L2TP、PPP、nftables は OS 標準のカーネル機能を使い、独自のモジュールはない。`kernel-modules-extra` に入っているのは L2TP の部品だけで、カーネルと同じ版が必要。
 - **同じグローバル IP からの多人数接続**: 接続を 65,535 個の zone にハッシュで分ける。100 人が 1 つの IP を共有すると、約 7% の確率でどこかの 2 台が重なり、後の 1 台が接続に失敗し得る。つなぎ直せば別の zone になる。
 - **トンネル番号の重複**: xl2tpd は 16 ビットのトンネル番号を乱数で決め、使用中の番号と重なっても気付かない。重なった 2 台は通信できなくなり、つなぎ直すと直る。100 人が接続していると、新しい 1 接続あたり約 0.15%。xl2tpd の制約なので、このパッケージでは直せない。
-- **SELinux と AppArmor**: RHEL と Ubuntu の標準の方針のまま、有効にした状態で動く。独自の方針は追加しないので、MonbanVPN のプロセスは個別には制限されない (charon だけは RHEL 系の標準の方針が制限する)。Ubuntu の Squid 用の方針は標準で無効になっており、管理者が有効にすると、MonbanVPN のプロキシは設定を読めず起動しない。
+- **SELinux と AppArmor**: root で動く core と、xl2tpd / pppd を、それぞれ専用の囲いに入れる。方針は `packaging/files/monban_vpn.cil` (RHEL 系) と `packaging/files/apparmor` (Ubuntu)。起動できるプログラムは、core が `ip`、`nft`、`conntrack`、l2tp が pppd と通知用の 2 本だけで、どれも同じ囲いの中で動く。core が使うファイルやプログラムを増やすときは、両方の方針にも足す。足し忘れは結合テスト 9 (`run9.py`) が拒否の記録から見つける。
+- **囲いの抜け道をふさぐ**: systemd と strongSwan の口は、頼めば囲いの外で命令を実行できるので core には見せず、`monban_vpn_ops` に決まった操作だけを頼む。値を渡すのは共通フレーズだけで、代行の側でも書式を確かめて書く。pppd の設定は core が書き、プログラムの名前も書けるので、pppd の側も囲う。
+- **囲いで守れないもの**: core は利用者の情報、`master.key`、ファイアウォールを扱う。RHEL 系では、種類が `etc_t` の一般の設定ファイルも読める。Web 画面のプロセスと Squid は、専用の囲いではなく、権限のないユーザーで動かして制限する。
+- **Squid と AppArmor**: Ubuntu の Squid 用の方針は標準で無効になっており、管理者が有効にすると、MonbanVPN のプロキシは設定を読めず起動しない。
 - **RHEL 系と Ubuntu**: プログラムは共通で、違いは 3 か所だけに置く。実行時の場所と名前は `monban_vpn/distro.py`、設置するファイルは `packaging/install.sh` (RPM と deb の両方が使う)、導入時の違いは `monban_vpn_setup`。
 - **内部用のポート**: 570〜578 を使う。1024 未満なので、サーバーの一般ユーザーが先に開いて、偽の認証ページや認証サーバーを動かすことはできない。
 - **VPN 以外の転送**: `wan_iface` から来て VPN 以外へ抜ける通信は、宛先を変換した公開ポートと返事を除いて遮断する。`route_others` で変えられる。

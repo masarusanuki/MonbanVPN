@@ -6,6 +6,32 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [0.8.0] - 2026-12-27
+
+### セキュリティ / Security
+
+- **root で動く部分を、専用の囲いに入れました** (#94)。RHEL 系では SELinux、Ubuntu では AppArmor の方針が付き、更新するだけで有効になります。認証の中心 (core) と、VPN の接続を受ける部分 (xl2tpd と pppd) は、使うファイルと、決まった数個のプログラムにしか触れません。奪われても、シェルや別のプログラムを動かしたり、サーバーのパスワードや SSH の鍵を読んだりはできません。  
+  **The parts that run as root are now confined** (#94), by SELinux on RHEL-family systems and AppArmor on Ubuntu. Updating is enough to turn this on. The authentication core and the part that accepts VPN connections (xl2tpd and pppd) can reach only the files they use and a few fixed programs. If taken over, they cannot start a shell or other programs, or read the server's password file or SSH keys.
+- **core から systemd と strongSwan への口をなくしました**。どちらも、頼めば囲いの外で命令を実行できる口です。サービスの起動や共通フレーズの反映など、決まった 6 つの操作だけを行う小さな代行 (`monban_vpn_ops`) を通します。  
+  **Core can no longer talk to systemd or strongSwan directly.** Either could be asked to run commands outside the confinement. A small helper (`monban_vpn_ops`) now performs six fixed operations, such as starting services and loading the shared phrase.
+
+### 変更 / Changed
+
+- pppd は、`/etc/ppp/` の一般の設定とスクリプトを使わなくなりました。MonbanVPN の動作に要る設定は、全て自分で用意しています。  
+  pppd no longer uses the general settings and scripts in `/etc/ppp/`. MonbanVPN supplies every setting it needs.
+
+### 修正 / Fixed
+
+- Web プロキシを止めたときに、害のないエラー (Traceback) がログに出ていました。  
+  Stopping the web proxy no longer leaves a harmless error (traceback) in the log.
+
+### 既知の問題 / Known issues
+
+- **囲いがあっても、VPN の中身は守れません**: core は利用者の情報とファイアウォールを扱うので、奪われると、VPN の利用者になりすまされたり、通信の遮断を外されたりします。このサーバーは、引き続き VPN 専用にしてください。  
+  **Confinement does not protect the VPN itself**: Core handles user data and the firewall, so whoever takes it over can impersonate VPN users or lift the blocking. Keep the server dedicated to the VPN.
+- **0.7.0 以前から更新した直後は、接続を受ける部分だけ、まだ囲いの外で動いています**: 接続中の人を切らないためです。サーバーを再起動するか、`sudo systemctl restart monban_vpn_l2tp` を実行すると囲いに入ります。接続中の人は切れます。  
+  **Right after updating from 0.7.0 or earlier, the part that accepts connections is still unconfined**, so that connected users are not dropped. Reboot the server or run `sudo systemctl restart monban_vpn_l2tp` to confine it. This disconnects current users.
+
 ## [0.7.0] - 2026-12-27
 
 ### 追加 / Added
@@ -333,6 +359,7 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
+[0.8.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/masarusanuki/MonbanVPN/compare/v0.4.0...v0.5.0

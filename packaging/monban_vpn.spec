@@ -19,6 +19,8 @@ Obsoletes:      secure_gate < 0.6.0
 Obsoletes:      vpngate_secure < 0.5.0
 Obsoletes:      vpngate < 0.2.0
 Requires(pre):  systemd shadow-utils
+Requires(post): policycoreutils
+Requires(postun): policycoreutils
 %{?systemd_requires}
 
 %description
@@ -40,6 +42,18 @@ bash packaging/install.sh %{buildroot} rhel
 getent passwd monban_vpn_proxy >/dev/null || systemd-sysusers --inline 'u monban_vpn_proxy - "MonbanVPN web proxy" - -'
 
 %post
+# core の囲い。再起動より先に入れて、ファイルのラベルを付け直す
+. %{_sysconfdir}/selinux/config 2>/dev/null || :
+if [ "$SELINUXTYPE" = targeted ]; then
+    if semodule -n -X 200 -s targeted -i %{_datadir}/selinux/packages/monban_vpn.cil; then
+        if selinuxenabled; then
+            load_policy
+            restorecon -RF %{_libexecdir}/monban_vpn %{_sysconfdir}/monban_vpn %{_sharedstatedir}/monban_vpn %{_localstatedir}/log/monban_vpn /run/monban_vpn /run/monban_vpn_ops.sock 2>/dev/null || :
+        fi
+    else
+        echo "SELinux の方針を入れられませんでした。MonbanVPN は専用の囲いなしで動きます" >&2
+    fi
+fi
 # 手で変えた設定が残っていても、認証サーバーの新しいポートに合わせる
 sed -i 's/127\.0\.0\.1:1812$/127.0.0.1:572/; s/127\.0\.0\.1:1813$/127.0.0.1:573/' %{_sysconfdir}/monban_vpn/radius/radiusclient.conf
 [ ! -e %{_sysconfdir}/monban_vpn/proxy/ca.pem ] || chown -h root:monban_vpn_proxy %{_sysconfdir}/monban_vpn/proxy/ca.pem    # 0.3.0 までは squid
@@ -60,6 +74,14 @@ if [ $1 -eq 0 ]; then
     rm -f %{_sysconfdir}/sysctl.d/90-monban_vpn.conf
     if firewall-cmd -q --state 2>/dev/null && firewall-cmd -q --permanent --delete-zone=monban_vpn 2>/dev/null; then
         firewall-cmd -q --reload || :
+    fi
+fi
+# 残したデータのラベルを、標準のものへ戻す
+if [ $1 -eq 0 ] && semodule -l 2>/dev/null | grep -qx monban_vpn; then
+    semodule -n -X 200 -s targeted -r monban_vpn || :
+    if selinuxenabled; then
+        load_policy
+        restorecon -RF %{_sysconfdir}/monban_vpn %{_sharedstatedir}/monban_vpn %{_localstatedir}/log/monban_vpn /run/monban_vpn /run/monban_vpn_ops.sock 2>/dev/null || :
     fi
 fi
 # 実行時に Python が作ったキャッシュを残さない
@@ -84,6 +106,7 @@ fi
 %{_sysusersdir}/monban_vpn.conf
 %{_unitdir}/monban_vpn_*.service
 %{_unitdir}/monban_vpn_ops.socket
+%{_datadir}/selinux/packages/monban_vpn.cil
 
 %changelog
 * Sun Dec 27 2026 MonbanVPN developers <noreply@github.com> - 0.7.0-1

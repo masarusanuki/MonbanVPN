@@ -10,8 +10,10 @@ ExecStartPre=+/usr/sbin/modprobe l2tp_ppp
 ExecStartPre=+/usr/sbin/nft list chain inet monban_vpn forward_vpn
 # 接続追跡の上限は、モジュールが読み込まれた後 (ここでは遮断ルールの適用後) でないと設定できない
 ExecStartPre=-+/usr/sbin/sysctl -q -p /etc/sysctl.d/90-monban_vpn.conf
-# env を挟み、SELinux の追加ポリシーで l2tpd_t に移って /run/monban_vpn を読めなくなるのを防ぐ
-ExecStart=/usr/bin/env /usr/sbin/xl2tpd -D -c /run/monban_vpn/l2tp/xl2tpd.conf -p /run/monban_vpn/l2tp/xl2tpd.pid -C /run/monban_vpn/l2tp/control
+# 専用の囲い (packaging/files/monban_vpn.cil と apparmor)。ない環境では、そのまま動く
+SELinuxContext=-system_u:system_r:monban_vpn_l2tp_t:s0
+AppArmorProfile=-monban_vpn_l2tp
+ExecStart=/usr/sbin/xl2tpd -D -c /run/monban_vpn/l2tp/xl2tpd.conf -p /run/monban_vpn/l2tp/xl2tpd.pid -C /run/monban_vpn/l2tp/control
 # xl2tpd は、普通に止めても 1 で終わる
 SuccessExitStatus=1
 Restart=always
@@ -25,7 +27,9 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_KILL CA
 ProtectSystem=strict
 # root で動くので、/run をそのまま見せると systemd や D-Bus に頼んで囲いの外で命令を実行できる。
 # 要る場所だけを見せる
-TemporaryFileSystem=/run
+# /etc/ppp の一般の設定とスクリプトも使わない
+TemporaryFileSystem=/run /etc/ppp:ro
+InaccessiblePaths=-/etc/pki/tls/private -/etc/ssl/private -/etc/sudoers -/etc/sudoers.d
 BindPaths=/run/monban_vpn/l2tp
 BindReadOnlyPaths=/run/monban_vpn/ppp /run/systemd/journal
 DevicePolicy=closed

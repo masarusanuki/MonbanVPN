@@ -132,8 +132,11 @@ def _read(path: str) -> str:
 
 
 def _flows() -> list[str]:
-    """接続追跡のうち L2TP の行だけ。"""
-    return _run(*distro.L2TP_FLOWS).splitlines()
+    """接続追跡のうち L2TP の行だけ。表は数万件になり得るので、全体は抱えない。"""
+    if not distro.CONNTRACK:
+        return _run("conntrack", "-L", "-p", "udp", "--reply-port-src", "1701").splitlines()
+    with open(distro.CONNTRACK, "rb") as f:
+        return [line.decode() for line in f if b" sport=1701 " in line]
 
 
 def find_tunnel(text: str, ifname: str) -> int | None:

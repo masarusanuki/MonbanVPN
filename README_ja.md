@@ -10,7 +10,7 @@ RTX の標準機能だけでは手間のかかる多要素認証を、**RTX の�
 ![構成図](docs/images/topology.svg)
 
 - 方式: L2TP/IPsec (IKEv1、事前共有キー、MS-CHAPv2)
-- 対応 OS: Rocky Linux / AlmaLinux / RHEL などの 10 系 (EPEL が必要) と、Ubuntu Server 24.04 / 26.04 LTS。CPU の種類は問いません。SELinux や AppArmor は有効のまま使えます。Fedora は xl2tpd が配布されていないため対象外です
+- 対応 OS: Rocky Linux / AlmaLinux / RHEL などの 10 系 (EPEL が必要) と、Ubuntu Server 24.04 / 26.04 LTS。CPU の種類は問いません。SELinux や AppArmor は有効のまま使え、root で動く部分を専用の方針で制限します。Fedora は xl2tpd が配布されていないため対象外です
 - 使っている部品: strongSwan、xl2tpd、pppd、nftables、Squid
 
 ## 手引き
@@ -131,7 +131,7 @@ VPN を通って許可された通信を、宛先の IP アドレス、プロト
 
 共通フレーズは全員で共有するため、知っている人は偽サーバーを立てられます。その場合、MS-CHAPv2 のパスワードは総当たりで解読され得ます。長いパスワードを使い、退職者が出たら共通フレーズを変更してください。より強い方式は IKEv2 と証明書ですが、共通フレーズでの接続はできなくなります。
 
-core は実質的に完全な root で動きます。SELinux と AppArmor は有効のまま使えますが、MonbanVPN のプロセスを個別には制限しません。このサーバーは VPN 専用にし、管理者以外のアカウントを作らないことを勧めます。
+root で動く部分 (core、xl2tpd、pppd) は、SELinux か AppArmor の専用の方針で、使うファイルとプログラムだけに制限しています。奪われても、サーバーのほかの部分へは広がりにくくなっていますが、利用者の情報とファイアウォールは core が扱うため、VPN の中身までは守れません。このサーバーは VPN 専用にし、管理者以外のアカウントを作らないことを勧めます。SELinux や AppArmor を無効にすると、この制限はなくなります。
 
 IPv6 は VPN を通りません。端末側に IPv6 があると、その通信は VPN の外へ直接出ます。
 

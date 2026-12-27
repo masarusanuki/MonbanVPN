@@ -86,10 +86,7 @@ PSK=$SWANCTL/conf.d/monban_vpn_secrets.conf
 if [ ! -s $PSK ]; then
     vp - <<'P'
 from monban_vpn import config, crypto
-from monban_vpn.engine import Engine
-class E(Engine):
-    def __init__(self): self.cfg = config.load()
-E().write_psk(crypto.generate_secret(32))
+config.write_psk(config.load().psk_file, crypto.generate_secret(32))
 P
 fi
 

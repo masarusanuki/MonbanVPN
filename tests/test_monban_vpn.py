@@ -106,7 +106,8 @@ class Base(unittest.TestCase):
             interfaces=lambda: [{"ifname": "lan0", "address": "192.168.1.2/24"}],
             dhcp_client=lambda *a: self.dhcp, proxy_service=lambda a: self.services.append(a),
             public_ip=lambda net: setattr(self, "public_ip", net.public_ip),
-            counters=lambda ifname, ifindex: self.bytes.get(ifname), sleep=self.naps.append)
+            counters=lambda ifname, ifindex: self.bytes.get(ifname), sleep=self.naps.append,
+            set_psk=lambda psk: config.write_psk(self.cfg.psk_file, psk))
         self.e.cli_admin_set("boss", "boss@example.jp", ADMIN_PW)
         self.e.create_user("boss", "", "alice", "alice@example.jp", password=PW)
 
@@ -561,7 +562,7 @@ class Welcome(Base):
         self.assertEqual(to, "carol@example.jp")
         self.assertIn("vpn.example.jp", body)
         self.assertNotIn(PW, body)
-        self.e.write_psk("Psk-Never-In-Mail-123")
+        config.write_psk(self.e.cfg.psk_file, "Psk-Never-In-Mail-123")
         out = self.add("dave", "password")
         self.assertIn(out["password"], self.mails[-1][1])
         self.assertNotIn("Psk-Never", self.mails[-1][1])
@@ -861,7 +862,7 @@ class Console(Base):
         self.assertIn("server_address", out)
         self.assertNotIn("smtp_host", out)
         self.assertIn("smtp_host", self.good("user-add", "Eve", "eve@example.jp"), "確認コードを送れないことを知らせる")
-        self.e.write_psk("shared-Phrase-0123456789")
+        config.write_psk(self.e.cfg.psk_file, "shared-Phrase-0123456789")
         self.assertIn("shared-Phrase-0123456789", self.good("user-add", "dan", "dan@example.jp"))
         self.assertTrue(self.login("bob", pw))
         self.assertIn("経理", self.good("user-list"))
@@ -947,7 +948,7 @@ class Ops(unittest.TestCase):
                     return
                 with conn:
                     subprocess.run(["/bin/sh", self.FILES + "/ops"], stdin=conn, stdout=conn, stderr=subprocess.DEVNULL,
-                                   env={"PATH": self.dir + ":" + os.environ["PATH"]})
+                                   env={"PATH": self.dir + ":" + os.environ["PATH"], "SWANCTL": self.dir})
         threading.Thread(target=serve, daemon=True).start()
 
     def log(self):
@@ -958,20 +959,36 @@ class Ops(unittest.TestCase):
             return []
 
     def test_every_operation(self):
+        os.mkdir(self.dir + "/conf.d")
         for name in ops.NAMES:
-            out = ops.request(name, self.dir + "/s")
+            out = ops.request(name, "shared-Phrase-0123456789" if name == "psk-set" else "", path=self.dir + "/s")
             self.assertEqual(out.strip(), "list-sa event" if name == "sas" else "")
         self.assertEqual(self.log(), [
             "systemctl --no-block restart monban_vpn_l2tp.service",
             *[f"systemctl --no-block {a} monban_vpn_proxy.service" for a in ("start", "stop", "restart")],
             "swanctl --load-creds --clear --noprompt", "swanctl --list-sas --raw"])
 
+    def test_phrase_is_checked_and_written(self):
+        os.mkdir(self.dir + "/conf.d")
+        file = self.dir + "/conf.d/monban_vpn_secrets.conf"
+        for good in ("shared-Phrase-0123456789", "a!#$%&'()*+,-./:;<=>?@[]^_`|~z", "sixsix"):
+            ops.request("psk-set", good, path=self.dir + "/s")
+            with open(file) as f:
+                self.assertEqual(f.read(), config.psk_text(good))
+            self.assertEqual(os.stat(file).st_mode & 0o777, 0o600)
+        for evil in ('a"\nconnections {}', 'abcdef" }', "abcdef{", "abcdef}", "abc def", "abcdef\\", "0xabcdef", "0sabcdef", "short", "x" * 129, "ふれーずふれーず"):
+            with self.subTest(evil), self.assertRaises(OSError):
+                ops.request("psk-set", evil, path=self.dir + "/s")
+        with open(file) as f:
+            self.assertEqual(f.read(), config.psk_text("sixsix"))
+        self.assertEqual(os.listdir(self.dir + "/conf.d"), ["monban_vpn_secrets.conf"])
+
     def test_failure_is_reported(self):
         open(self.dir + "/broken", "w").close()
         with self.assertRaises(OSError):
-            ops.request("psk-load", self.dir + "/s")
+            ops.request("sas", path=self.dir + "/s")
         with self.assertRaises(OSError):
-            ops.request("psk-load", self.dir + "/none")
+            ops.request("sas", path=self.dir + "/none")
 
     def test_anything_else_is_refused(self):
         for evil in ("proxy-start sshd", "proxy-$(id)", "proxy-mask", "l2tp-restart;id", "-H x", "", "sas\0x"):
@@ -1826,7 +1843,7 @@ class AdminLogin(Base):
                 self.e.create_user("boss", "", "bobby", "b@example.jp", password=bad)
 
     def test_psk_file(self):
-        self.e.write_psk("A" * 10 + "bcdefghijk")
+        config.write_psk(self.e.cfg.psk_file, "A" * 10 + "bcdefghijk")
         self.assertEqual(os.stat(self.cfg.psk_file).st_mode & 0o777, 0o600)
         self.assertEqual(self.e.show_psk("boss", "", ADMIN_PW)["psk"], "A" * 10 + "bcdefghijk")
         for bad in ("short", 'x" } include /etc/shadow {"aaaa', "a" * 30):
@@ -2069,8 +2086,8 @@ class Generated(Base):
                     with open(out + name) as f:
                         self.assertNotRegex(f.read(), r"@[A-Z_]+@", name)
         only = {f: sorted(n for n in both[f] if n not in both["debian" if f == "rhel" else "rhel"]) for f in both}
-        self.assertEqual(only, {"rhel": ["/etc/strongswan/strongswan.d/monban_vpn.conf", "/etc/strongswan/swanctl/conf.d/monban_vpn.conf"],
-                                "debian": ["/etc/strongswan.d/monban_vpn.conf", "/etc/swanctl/conf.d/monban_vpn.conf"]})
+        self.assertEqual(only, {"rhel": ["/etc/strongswan/strongswan.d/monban_vpn.conf", "/etc/strongswan/swanctl/conf.d/monban_vpn.conf", "/usr/share/selinux/packages/monban_vpn.cil"],
+                                "debian": ["/etc/apparmor.d/monban_vpn", "/etc/strongswan.d/monban_vpn.conf", "/etc/swanctl/conf.d/monban_vpn.conf"]})
         with open(root + "/packaging/debian/conffiles") as f:
             listed = set(f.read().split())
         self.assertEqual(listed, {n for n in both["debian"] if n.startswith("/etc/")} - {"/etc/monban_vpn/config.toml"})

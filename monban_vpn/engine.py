@@ -182,6 +182,7 @@ class Engine:
                  dhcp_client: Callable[..., dhcp.Client] = dhcp.Client, web_path: str = ":memory:",
                  traffic_path: str = ":memory:", proxy_service: Callable[[str], object] = proxy.service,
                  public_ip: Callable[[Network], object] = network.apply_public_ip,
+                 set_psk: Callable[[str], object] = ops.set_psk,
                  counters: Callable[[str, int], tuple[int, int] | None] = network.counters,
                  sleep: Callable[[float], object] = time.sleep) -> None:
         self.cfg, self.db, self.vault, self.fw = cfg, db, vault, fw
@@ -196,7 +197,7 @@ class Engine:
         self.reserved: dict[str, Reservation] = {}      # 認証済みで接続完了待ちの IP
         self.restart_l2tp = restart_l2tp or self._restart_l2tp
         self.interfaces, self.probe, self.peer = interfaces, probe, peer
-        self.dhcp_client, self.proxy_service = dhcp_client, proxy_service
+        self.dhcp_client, self.proxy_service, self.set_psk = dhcp_client, proxy_service, set_psk
         self.renewing: set[str] = set()
         self.audit = Audit(db, self.lock, vault.key, audit_path, clock)
         self.alerted: dict[str, tuple[float, int]] = {}     # 種類 -> (最後に送った時刻, その後に省いた件数)
@@ -1641,14 +1642,6 @@ class Engine:
         self.event("psk.viewed", actor, remote)
         return {"psk": self._read_psk()}
 
-    def write_psk(self, psk: str) -> None:
-        tmp = self.cfg.psk_file + ".tmp"
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(config.psk_text(psk))
-        os.replace(tmp, self.cfg.psk_file)
-
     def rotate_psk(self, actor: str, remote: str, password: str, psk: str = "", legacy: bool = False) -> dict[str, Any]:
         self.confirm(actor, password, remote)
         psk = psk or crypto.generate_secret(32)
@@ -1657,13 +1650,17 @@ class Engine:
                 raise UserError('引き継ぐ共通フレーズは半角 6〜128 文字で、空白と " \\ { } を含まず、0x と 0s で始まらないものにしてください')
         elif not re.match(r"^[A-Za-z0-9._+=@%-]{20,64}\Z", psk) or len(set(psk)) < 8:
             raise UserError("共通フレーズは 20〜64 文字の英数字と . _ + = @ % - で、単純すぎないものにしてください")
-        self.write_psk(psk)
-        self.event("psk.rotated", actor, remote, **({"legacy": True} if legacy else {}))
         try:
-            ops.request("psk-load")
+            self.set_psk(psk)
+            loaded = True
         except OSError:
+            loaded = False
+        if not loaded and self._read_psk() != psk:
+            raise UserError("共通フレーズを保存できませんでした")
+        self.event("psk.rotated", actor, remote, **({"legacy": True} if legacy else {}))
+        if not loaded:
             self.event("psk.load_failed", actor, remote)
-            raise UserError("保存しましたが strongSwan への反映に失敗しました。strongswan を再起動してください") from None
+            raise UserError("保存しましたが strongSwan への反映に失敗しました。strongswan を再起動してください")
         return {"psk": psk}
 
     def create_backup(self, actor: str, remote: str, password: str, passphrase: str) -> dict[str, Any]:

@@ -80,7 +80,10 @@ ok("データ転送で常駐プロセスを経由しない", cpu() - c0 <= 5, cp
 ok("パケットの分割なし", frag() == f0, frag() - f0)
 
 # --- 障害・運用 ---
-sh("systemctl kill -s KILL monban_vpn_core"); time.sleep(8)
+sh("systemctl kill -s KILL monban_vpn_core"); time.sleep(1)
+for _ in range(40):         # 遅い VM では、起動し直すのに 8 秒ほどかかる
+    if sh("systemctl is-active monban_vpn_core") == "active": break
+    time.sleep(.5)
 ok("core 異常終了後も接続継続", sh("systemctl is-active monban_vpn_core") == "active" and all("LAN-OK" in curl(n, "http://192.168.50.10/") for n in ("c1", "c2")))
 sh("nft delete table inet monban_vpn"); time.sleep(1.5)
 ok("消えた遮断ルールを自動復旧", "authorized" in sh("nft list table inet monban_vpn"))

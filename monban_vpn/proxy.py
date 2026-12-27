@@ -296,8 +296,11 @@ class WebLog:
 
         class Handler(socketserver.StreamRequestHandler):
             def handle(self) -> None:
-                for line in self.rfile:
-                    outer.add(line.decode("utf-8", "replace"))
+                try:
+                    for line in self.rfile:
+                        outer.add(line.decode("utf-8", "replace"))
+                except ConnectionError:         # プロキシが止まった
+                    pass
 
         class Server(socketserver.ThreadingTCPServer):
             allow_reuse_address = True

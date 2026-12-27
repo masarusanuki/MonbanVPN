@@ -27,7 +27,8 @@ ProtectSystem=strict
 TemporaryFileSystem=/run:mode=0755
 BindPaths=/run/monban_vpn
 BindReadOnlyPaths=/run/systemd/notify /run/monban_vpn_ops.sock -/run/systemd/resolve -/run/resolvconf -/run/NetworkManager/resolv.conf
-ReadWritePaths=@SWANCTL@/conf.d /etc/monban_vpn/proxy
+ReadWritePaths=/etc/monban_vpn/proxy
+InaccessiblePaths=-/etc/pki/tls/private -/etc/ssl/private -/etc/sudoers -/etc/sudoers.d
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

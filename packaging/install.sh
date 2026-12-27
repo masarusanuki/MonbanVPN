@@ -31,9 +31,13 @@ for f in gunicorn-admin.py gunicorn-portal.py; do install -Dpm644 $f "$S/$f"; do
 install -Dpm644 monban_vpn.sysusers "$D/usr/lib/sysusers.d/monban_vpn.conf"
 install -Dpm644 monban_vpn.logrotate "$D/etc/logrotate.d/monban_vpn"
 install -d "$D/usr/lib/systemd/system"
-for u in core l2tp portal admin proxy; do
+for u in core l2tp portal admin proxy ops@; do
     sed -e "s,@SWANCTL@,$SWAN,g; s,@SQUID_LIB@,$SQLIB,g" monban_vpn_$u.service \
         > "$D/usr/lib/systemd/system/monban_vpn_$u.service"
     chmod 644 "$D/usr/lib/systemd/system/monban_vpn_$u.service"
 done
-install -pm644 monban_vpn_ops.socket monban_vpn_ops@.service "$D/usr/lib/systemd/system/"
+install -pm644 monban_vpn_ops.socket "$D/usr/lib/systemd/system/"
+case $OS in         # core の囲い
+    rhel)   install -Dpm644 monban_vpn.cil "$D/usr/share/selinux/packages/monban_vpn.cil";;
+    debian) install -Dpm644 apparmor "$D/etc/apparmor.d/monban_vpn";;
+esac

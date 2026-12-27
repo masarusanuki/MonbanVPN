@@ -2,6 +2,10 @@
 set -e
 if [ "$1" = remove ]; then
     [ ! -d /run/systemd/system ] || systemctl daemon-reload
+    # core の囲い。設定ファイルは purge まで残るが、読み込みは外す
+    if command -v aa-enabled >/dev/null && aa-enabled --quiet && [ -e /etc/apparmor.d/monban_vpn ]; then
+        apparmor_parser -R /etc/apparmor.d/monban_vpn 2>/dev/null || :
+    fi
     # 遮断ルールは、L2TP が確実に止まる削除のときだけ消す
     nft delete table inet monban_vpn 2>/dev/null || :
     # 転送を許したまま、ppp+ を全て通す許可を残さない

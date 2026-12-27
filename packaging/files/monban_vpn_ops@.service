@@ -4,6 +4,7 @@ CollectMode=inactive-or-failed
 
 [Service]
 ExecStart=/usr/libexec/monban_vpn/ops
+Environment=SWANCTL=@SWANCTL@
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal
@@ -14,6 +15,7 @@ LogLevelMax=notice
 CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
+ReadWritePaths=@SWANCTL@/conf.d
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

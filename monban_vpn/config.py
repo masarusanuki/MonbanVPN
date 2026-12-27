@@ -66,3 +66,12 @@ def psk_text(psk: str) -> str:
 def find_psk(text: str) -> str | None:
     found = re.search(r'^\s*secret = "([^"\n]+)', text, re.M)
     return found and found[1]
+
+
+def write_psk(path: str, psk: str) -> None:
+    """初期設定で使う。動いている間の変更は monban_vpn_ops が書く。"""
+    if os.path.exists(path + ".tmp"):
+        os.unlink(path + ".tmp")
+    with os.fdopen(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(psk_text(psk))
+    os.replace(path + ".tmp", path)

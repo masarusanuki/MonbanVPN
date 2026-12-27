@@ -4,3 +4,4 @@
 /etc/swanctl/conf.d/monban_vpn.conf
 /etc/strongswan.d/monban_vpn.conf
 /etc/logrotate.d/monban_vpn
+/etc/apparmor.d/monban_vpn

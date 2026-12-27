@@ -8,6 +8,10 @@ sed -i 's/127\.0\.0\.1:1812$/127.0.0.1:572/; s/127\.0\.0\.1:1813$/127.0.0.1:573/
 [ ! -e /etc/monban_vpn/proxy/ca.pem ] || chown -h root:monban_vpn_proxy /etc/monban_vpn/proxy/ca.pem    # 0.3.0 までは proxy
 # config.toml は monban_vpn_setup が書き換える。更新のたびに尋ねられないよう、最初だけ置く
 [ -e /etc/monban_vpn/config.toml ] || install -m644 /usr/share/monban_vpn/config.toml /etc/monban_vpn/config.toml
+# core の囲い。再起動より先に読み込む
+if command -v aa-enabled >/dev/null && aa-enabled --quiet; then
+    apparmor_parser -r -T -W /etc/apparmor.d/monban_vpn || echo "AppArmor の設定を読み込めませんでした。MonbanVPN は専用の囲いなしで動きます" >&2
+fi
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     # 更新。L2TP は、接続中の人を切らないよう再起動しない

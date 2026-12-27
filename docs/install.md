@@ -43,7 +43,7 @@ RTX がない環境でも、インターネットから届くサーバーがあ�
 
 | 項目 | 内容 |
 |---|---|
-| サーバー | Rocky Linux / AlmaLinux / RHEL などの **10 系**か、**Ubuntu Server 24.04 / 26.04 LTS**。物理でも仮想でもかまいません。SELinux と firewalld (Ubuntu では AppArmor と ufw) は有効のままで使えます |
+| サーバー | Rocky Linux / AlmaLinux / RHEL などの **10 系**か、**Ubuntu Server 24.04 / 26.04 LTS**。物理でも仮想でもかまいません。SELinux と firewalld (Ubuntu では AppArmor と ufw) は有効のままにしてください。root で動く部分を守る方針も一緒に入ります |
 | 性能の目安 | 同時 100 接続で、CPU 2 コア、メモリー 2 GB (Web プロキシを使わない場合)。詳しくは「[同時接続数](#同時接続数)」 |
 | 権限 | `sudo` を使えるアカウント |
 | 社内の IP アドレス | サーバーに固定で割り当てるもの 1 つ |

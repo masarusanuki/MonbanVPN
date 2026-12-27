@@ -1,0 +1,101 @@
+# root で動く monban_vpn_core と monban_vpn_l2tp が触れるものを、実際に使うものだけに限る (Ubuntu)。RHEL 系は monban_vpn.cil。
+# 手元の事情で足すものは /etc/apparmor.d/local/ の monban_vpn_core と monban_vpn_l2tp に書く
+abi <abi/4.0>,
+include <tunables/global>
+
+profile monban_vpn_core /usr/libexec/monban_vpn/core flags=(attach_disconnected) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/openssl>
+  include <abstractions/python>
+  include <abstractions/ssl_certs>
+
+  capability chown,
+  capability kill,
+  capability net_admin,
+  capability net_bind_service,
+  capability net_raw,
+
+  network inet stream,
+  network inet dgram,
+  network inet raw,
+  network inet6 stream,
+  network inet6 dgram,
+  network netlink raw,
+  network packet raw,
+
+  # pppd を終わらせる。0.7.0 から更新した直後は、pppd がまだ囲いの外で動いている
+  signal send set=term peer=monban_vpn_l2tp,
+  signal send set=term peer=unconfined,
+
+  /usr/libexec/monban_vpn/core r,
+  /usr/share/monban_vpn/python/{,**} r,
+
+  # 起動してよいのはこれだけ。どれも同じ囲いの中で動く。シェルやほかのプログラムは動かせない
+  /usr/bin/ip mrix,
+  /usr/sbin/nft mrix,
+  /usr/sbin/conntrack mrix,
+  /etc/iproute2/{,**} r,
+  /usr/share/iproute2/{,**} r,
+
+  /etc/monban_vpn/{config.toml,master.key,radius/secret} r,
+  /etc/monban_vpn/proxy/{,*} rw,
+  # 共通フレーズ。書き換えは monban_vpn_ops に頼む
+  /etc/swanctl/conf.d/monban_vpn_secrets.conf r,
+  /var/lib/monban_vpn/{,**} rwk,
+  /var/log/monban_vpn/{,**} rwk,
+  /run/monban_vpn/{,**} rwk,
+  /run/monban_vpn_ops.sock rw,
+  /run/systemd/notify w,
+
+  @{PROC}/@{pid}/net/pppol2tp r,
+  @{PROC}/@{pid}/comm r,
+  owner @{PROC}/@{pid}/cgroup r,
+  /sys/class/net/ r,
+  /sys/devices/**/net/** r,
+  /sys/module/l2tp_ppp/ r,
+
+  include if exists <local/monban_vpn_core>
+}
+
+# xl2tpd と pppd。設定は core が書き、pppd の設定にはプログラムや部品の名前も書けるので、
+# core が奪われたときの抜け道にならないよう、動かせるものを限る。unit の AppArmorProfile で指定する
+profile monban_vpn_l2tp flags=(attach_disconnected) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/python>
+
+  capability net_admin,
+  capability net_bind_service,
+  capability net_raw,
+  capability setgid,
+  capability setuid,
+
+  network inet dgram,
+  network netlink raw,
+  network pppox,
+
+  signal (send, receive) peer=monban_vpn_l2tp,
+  signal receive set=term peer=monban_vpn_core,
+
+  # 起動してよいのは pppd と、core へ知らせる 2 つだけ。pppd の部品は標準の場所からだけ読む
+  /usr/sbin/xl2tpd mr,
+  /usr/sbin/pppd mrix,
+  /usr/libexec/monban_vpn/ip-{up,down} rix,
+  /usr/share/monban_vpn/python/{,**} r,
+  /usr/lib/pppd/** mr,
+
+  /etc/monban_vpn/config.toml r,
+  /etc/monban_vpn/radius/* r,
+  /run/monban_vpn/l2tp/{,*} rwk,
+  /run/monban_vpn/ppp/hook.sock rw,
+  /run/pppd2.tdb rwk,
+  /run/ppp*.pid rw,
+  /dev/ppp rw,
+  /dev/ptmx rw,
+  /dev/pts/* rw,
+  /sys/devices/**/net/** r,
+  owner @{PROC}/@{pid}/loginuid r,
+
+  include if exists <local/monban_vpn_l2tp>
+}

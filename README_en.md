@@ -10,7 +10,7 @@ Multi-factor authentication is hard to do with an RTX alone, so **an ordinary Li
 ![Network diagram](docs/images/topology.svg)
 
 - Protocol: L2TP/IPsec (IKEv1, pre-shared key, MS-CHAPv2)
-- Supported systems: Rocky Linux, AlmaLinux, RHEL and other EL10 systems (with EPEL), and Ubuntu Server 24.04 and 26.04 LTS. The packages work on any CPU type, with SELinux or AppArmor left on. Fedora is not supported because it does not ship xl2tpd
+- Supported systems: Rocky Linux, AlmaLinux, RHEL and other EL10 systems (with EPEL), and Ubuntu Server 24.04 and 26.04 LTS. The packages work on any CPU type. SELinux or AppArmor stays on and confines the parts that run as root. Fedora is not supported because it does not ship xl2tpd
 - Built on strongSwan, xl2tpd, pppd, nftables and Squid
 
 **The web console, the sign-in page and the detailed guides are in Japanese only.** This page gives the Japanese names of the screens where you need them.
@@ -138,7 +138,7 @@ The shared phrase cannot differ per user. With the built-in clients, the server 
 
 Because everyone shares the phrase, anyone who knows it could set up a fake server and then try to crack MS-CHAPv2 passwords offline. Use long passwords, and change the phrase when someone leaves. IKEv2 with certificates is stronger but cannot be used with a shared phrase.
 
-Core is effectively full root. SELinux and AppArmor can stay on, but they do not confine the MonbanVPN processes. Keep the server dedicated to the VPN, with no accounts for anyone but administrators.
+The parts that run as root (core, xl2tpd and pppd) are confined by dedicated SELinux or AppArmor policies to the files and programs they use. This makes it harder for a takeover to spread to the rest of the server, but it does not protect the VPN itself, because core handles user data and the firewall. Turning SELinux or AppArmor off removes this protection. Keep the server dedicated to the VPN, with no accounts for anyone but administrators.
 
 IPv6 does not go through the VPN. If a device has IPv6, that traffic leaves directly, outside the VPN.
 

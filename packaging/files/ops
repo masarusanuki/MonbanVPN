@@ -5,7 +5,14 @@ IFS= read -r op
 case "$op" in
     l2tp-restart) systemctl --no-block restart monban_vpn_l2tp.service;;
     proxy-start | proxy-stop | proxy-restart) systemctl --no-block "${op#proxy-}" monban_vpn_proxy.service;;
-    psk-load) swanctl --load-creds --clear --noprompt >/dev/null;;
+    psk-set)
+        # strongSwan の設定には実行するコマンドも書ける。core には書かせず、値だけを受け取り、確かめてからここで書く
+        IFS= read -r psk
+        file=$SWANCTL/conf.d/monban_vpn_secrets.conf
+        case "$psk" in 0x* | 0s*) false;; *) printf '%s\n' "$psk" | LC_ALL=C grep -Eqx '[]!#-[^-z|~]{6,128}';; esac &&
+            new=$(mktemp "$file.XXXXXX") &&
+            printf '# monban_vpn が管理しています。手で編集しないでください\nsecrets {\n  ike-monban_vpn {\n    secret = "%s"\n  }\n}\n' "$psk" > "$new" &&
+            mv -f "$new" "$file" && swanctl --load-creds --clear --noprompt >/dev/null;;
     sas) swanctl --list-sas --raw;;
     *) echo "不明な操作です" >&2; false;;
 esac && printf '\nok\n' || printf '\nfailed\n'

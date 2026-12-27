@@ -6,6 +6,24 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.8.0 (2026-12-27)
+
+### 主な判断 / Key decisions
+
+**囲いを作る前に、core の権限の抜け道をなくした理由 / Why the ways out were closed before confining core**
+- SELinux や AppArmor でファイルを制限しても、systemd に頼めば囲いの外で命令を実行できる。strongSwan の制御用の口も、接続時に動かすコマンドを登録できる。先に両方を core から見えなくし、決まった操作だけを行う代行に分けた。  
+  Limiting files with SELinux or AppArmor means little while core can ask systemd to run a command outside. strongSwan's control socket can also register commands to run on connection. Both were hidden from core first, and a helper now does the fixed operations.
+- 共通フレーズの書き込みも代行へ移した。strongSwan の設定ファイルには実行するコマンドも書けるため、core が書けると抜け道になる。代行は値だけを受け取り、書式を確かめる。  
+  Writing the shared phrase also moved to the helper. A strongSwan configuration file can name commands to run, so being able to write it would be a way out. The helper takes only the value and checks its format.
+- pppd の設定は core が書き、実行するプログラムや読み込む部品も指定できる。core だけを囲うと、pppd を通して外へ出られるので、xl2tpd と pppd にも別の囲いを作った。  
+  Core writes pppd's settings, which can name programs to run and plugins to load. Confining only core would leave that way out, so xl2tpd and pppd have a confinement of their own.
+
+**必要なものだけを許す方針の作り方 / How the policies were built**
+- 最初は記録だけの状態で結合テストを流し、足りない許可を洗い出してから有効にした。SELinux では、一般のプログラムをそのまま起動する許可を与えず、`ip` と `nft` だけを許した。そのために、接続追跡の絞り込みに使っていた `sed` をやめ、Python で読むようにした。  
+  The policies first ran in record-only mode under the end-to-end tests to find missing permissions, and were then enforced. Under SELinux, core may not start ordinary programs, only `ip` and `nft`. The `sed` that filtered connection tracking was replaced with Python for this.
+- SELinux の方針は CIL で書き、パッケージのビルドに開発用のファイルを要らなくした。  
+  The SELinux policy is written in CIL, so building the package needs no policy development files.
+
 ## 0.7.0 (2026-12-27)
 
 ### 要件の追加 / Requirements as they arrived
