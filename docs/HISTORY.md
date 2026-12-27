@@ -29,8 +29,8 @@ The initial commits were split by component after the first version was complete
   168 unit tests, and nine end-to-end suites on Ubuntu 24.04, 26.04 and Rocky Linux 10 virtual machines (284 checks, 286 on Rocky). Updating from 0.9.1 was checked on all three.
 - Rocky の 6 組目は、最初の実行で 1 件失敗した。攻撃役が、接続の許可が反映される 0.05 秒前に送信し、正しく遮断されたため、検査が成り立っていなかった。通信できるのを待つように試験を直し (1 項目増)、やり直して成功した。  
   One check in suite 6 failed on the first run on Rocky. The attacking client sent its packets 0.05 seconds before its connection was allowed, so they were correctly blocked and the check had nothing to look at. The test now waits until the client can communicate (one more check), and it passed when run again.
-- 実機の Windows では、まだ確かめていない。  
-  Not yet checked on a real Windows PC.
+- 公開後に、利用者が実機の Windows で、メールのコードを入力して接続できることを確かめた (0.9.1 で直した切断が起きない)。コードを入力しない接続を繰り返したときの動きは、実機では確かめていない。  
+  After the release, a user confirmed on a real Windows PC that they can connect and enter the code from the e-mail, without the disconnection fixed in 0.9.1. The limit on repeated connections has not been tried on a real device.
 
 ## 0.9.1 (2026-12-27)
 
@@ -60,8 +60,8 @@ The initial commits were split by component after the first version was complete
   165 unit tests, and nine end-to-end suites on Ubuntu 24.04, 26.04 and Rocky Linux 10 virtual machines (276 checks, 278 on Rocky). Updating from 0.9.0 was checked on all three, and existing connections kept working.
 - 24.04 では、最初の実行で 1 件だけ失敗した。転送中の常駐プロセスの CPU 使用が、上限の 0.05 秒に対して 0.08 秒だった。5〜60 MB を送って測り直すと 0〜0.01 秒で、転送量に比例しなかったため、測定の揺れと判断した。1 組目をやり直して成功した。  
   One check failed on the first run on 24.04: the daemons used 0.08 s of CPU during a transfer, over the 0.05 s limit. Measured again with 5 to 60 MB, it was 0 to 0.01 s and did not grow with the amount sent, so it was judged to be measurement noise. The suite passed when run again.
-- 実機の Windows では、まだ確かめていない。  
-  Not yet checked on a real Windows PC.
+- 公開時は実機の Windows で確かめていなかった。その後、0.9.2 の公開後に、利用者が接続できることを確かめた。  
+  Not checked on a real Windows PC at release time. A user confirmed that it works after 0.9.2 was released.
 
 ## 0.9.0 (2026-12-27)
 
