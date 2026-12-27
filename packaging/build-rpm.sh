@@ -9,7 +9,9 @@ fi
 V=$(sed -n 's/^Version: *//p' packaging/vpngate_secure.spec)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/SOURCES" dist
-tar czf "$T/SOURCES/vpngate_secure-$V.tar.gz" --exclude=__pycache__ --transform "s,^,vpngate_secure-$V/," vpngate packaging README.md README_ja.md README_en.md CHANGELOG.md docs
-rpmbuild --quiet -bb --define "_topdir $T" packaging/vpngate_secure.spec
+tar czf "$T/SOURCES/vpngate_secure-$V.tar.gz" --exclude=__pycache__ --transform "s,^,vpngate_secure-$V/," vpngate_secure packaging README.md README_ja.md README_en.md CHANGELOG.md docs
+sed -e '/^@RENAME_PRE@$/{r packaging/files/rename-pre.sh' -e 'd}' -e '/^@RENAME_POST@$/{r packaging/files/rename-post.sh' -e 'd}' \
+    packaging/vpngate_secure.spec > "$T/vpngate_secure.spec"
+rpmbuild --quiet -bb --define "_topdir $T" "$T/vpngate_secure.spec"
 find "$T/RPMS" -name '*.rpm' -exec cp {} dist/ \;
 ls -l dist/*.rpm

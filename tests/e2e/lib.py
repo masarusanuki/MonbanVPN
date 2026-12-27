@@ -62,11 +62,11 @@ def verify(n, code, gw="10.99.0.1"):
 DEBIAN = os.path.exists("/etc/debian_version")
 SWANCTL = "/etc/swanctl" if DEBIAN else "/etc/strongswan/swanctl"
 FLOWS = "conntrack -L 2>/dev/null" if DEBIAN else "cat /proc/net/nf_conntrack"     # 接続追跡の一覧を出すコマンド
-PSK = re.search(r'secret = "(.*)"', open(SWANCTL + "/conf.d/vpngate-secrets.conf").read())[1]
+PSK = re.search(r'secret = "(.*)"', open(SWANCTL + "/conf.d/vpngate_secure_secrets.conf").read())[1]
 
 
 def login():
-    code = sh("vpngate-ctl admin-code boss")
+    code = sh("vpngate_secure_ctl admin-code boss")
     ui("/login", {"name": "boss", "password": ADMIN})
     return post("/login/code", {"code": code})
 

@@ -10,12 +10,15 @@ V=$(sed -n 's/^Version: *//p' packaging/vpngate_secure.spec)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 chmod 755 "$T"
 bash packaging/install.sh "$T" debian
-mv "$T/etc/vpngate/config.toml" "$T/usr/share/vpngate/config.toml"
+mv "$T/etc/vpngate_secure/config.toml" "$T/usr/share/vpngate_secure/config.toml"
 DOC=$T/usr/share/doc/vpngate-secure
 mkdir -p "$DOC" "$T/DEBIAN" dist
 cp -r README.md README_ja.md README_en.md CHANGELOG.md docs "$DOC/"
 install -m644 packaging/debian/conffiles "$T/DEBIAN/"
 install -m755 packaging/debian/{postinst,prerm,postrm} "$T/DEBIAN/"
+sed -i -e '/^@RENAME_POST@$/{r packaging/files/rename-post.sh' -e 'd}' "$T/DEBIAN/postinst"
+{ printf '#!/bin/sh\nset -e\n[ "$1" != abort-upgrade ] || exit 0\n'; cat packaging/files/rename-pre.sh; } > "$T/DEBIAN/preinst"
+chmod 755 "$T/DEBIAN/preinst"
 sed "s/@VERSION@/$V/" packaging/debian/control > "$T/DEBIAN/control"
 echo "Installed-Size: $(du -sk --exclude=DEBIAN "$T" | cut -f1)" >> "$T/DEBIAN/control"
 dpkg-deb --root-owner-group -Zxz --build "$T" "dist/vpngate-secure_${V}_all.deb"

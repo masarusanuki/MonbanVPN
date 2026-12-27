@@ -1,0 +1,10 @@
+/var/log/vpngate_secure/audit.jsonl {
+    weekly
+    rotate 60
+    compress
+    delaycompress
+    dateext
+    missingok
+    notifempty
+    create 0600 root root
+}

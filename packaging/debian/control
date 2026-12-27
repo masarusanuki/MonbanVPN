@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: all
 Section: net
 Priority: optional
-Maintainer: vpngate developers <noreply@github.com>
+Maintainer: vpngate_secure developers <noreply@github.com>
 Homepage: https://github.com/masarusanuki/vpngate_secure
 Depends: python3 (>= 3.12), python3-flask, gunicorn, python3-argon2, python3-cryptography, charon-systemd, strongswan-swanctl, libstrongswan-standard-plugins, xl2tpd, ppp, nftables, iproute2, conntrack, openssl, logrotate, kmod, procps, squid-openssl, systemd
 Conflicts: strongswan-starter

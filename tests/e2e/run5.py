@@ -52,7 +52,7 @@ pages = {n: ui(f"/web?user=multi&device={h}&format=csv") for n, h in names.items
 ok("Web 記録が端末ごとに分かれる", all([m for m in names if "/web-" + m in pages[n]] == [n] for n in names), pages)
 post("/web/settings", {"proxy_mode": "off", "proxy_notice": "この VPN の Web 通信は管理者が記録します。", "proxy_retention_days": "90", "password": ADMIN})
 
-sh("systemctl restart vpngate-core"); time.sleep(5); login()
+sh("systemctl restart vpngate_secure_core"); time.sleep(5); login()
 ok("core 再起動後も通信でき、端末名が残る", all(lan(n, "/again") for n in names) and all(h in ui("/") for h in names.values()))
 lan("c3", "/again"); time.sleep(7)
 ok("再起動後の記録にも端末名が付く", "TABLET-3" in ui("/traffic?user=multi&device=TABLET-3"))

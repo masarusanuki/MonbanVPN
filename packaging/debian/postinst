@@ -1,18 +1,19 @@
 #!/bin/sh
 set -e
 [ "$1" = configure ] || exit 0
-systemd-sysusers /usr/lib/sysusers.d/vpngate.conf
-chown -h root:vpngate_secure_proxy /etc/vpngate/proxy
+systemd-sysusers /usr/lib/sysusers.d/vpngate_secure.conf
+chown -h root:vpngate_secure_proxy /etc/vpngate_secure/proxy
 # 手で変えた設定が残っていても、認証サーバーの新しいポートに合わせる
-sed -i 's/127\.0\.0\.1:1812$/127.0.0.1:572/; s/127\.0\.0\.1:1813$/127.0.0.1:573/' /etc/vpngate/radius/radiusclient.conf
-[ ! -e /etc/vpngate/proxy/ca.pem ] || chown -h root:vpngate_secure_proxy /etc/vpngate/proxy/ca.pem    # 0.3.0 までは proxy
-# config.toml は vpngate-setup が書き換える。更新のたびに尋ねられないよう、最初だけ置く
-[ -e /etc/vpngate/config.toml ] || install -m644 /usr/share/vpngate/config.toml /etc/vpngate/config.toml
+sed -i 's/127\.0\.0\.1:1812$/127.0.0.1:572/; s/127\.0\.0\.1:1813$/127.0.0.1:573/' /etc/vpngate_secure/radius/radiusclient.conf
+[ ! -e /etc/vpngate_secure/proxy/ca.pem ] || chown -h root:vpngate_secure_proxy /etc/vpngate_secure/proxy/ca.pem    # 0.3.0 までは proxy
+# config.toml は vpngate_secure_setup が書き換える。更新のたびに尋ねられないよう、最初だけ置く
+[ -e /etc/vpngate_secure/config.toml ] || install -m644 /usr/share/vpngate_secure/config.toml /etc/vpngate_secure/config.toml
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     # 更新。L2TP は、接続中の人を切らないよう再起動しない
-    [ -z "$2" ] || systemctl try-restart vpngate-core vpngate-portal vpngate-admin vpngate-proxy
+    [ -z "$2" ] || systemctl try-restart vpngate_secure_core vpngate_secure_portal vpngate_secure_admin vpngate_secure_proxy
     # 標準の xl2tpd は入れただけで動き出し、IPsec なしの接続を UDP 1701 で待つ。初期設定を待たずに止める
     [ -n "$2" ] || systemctl disable -q --now xl2tpd 2>/dev/null || :
 fi
-[ -n "$2" ] || echo "続けて vpngate-setup --admin 名前 --email アドレス を実行してください"
+@RENAME_POST@
+[ -n "$2" ] || echo "続けて vpngate_secure_setup --admin 名前 --email アドレス を実行してください"

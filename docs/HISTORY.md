@@ -6,6 +6,26 @@ Design decisions and the defects found during verification. See the Git commits 
 コミットは、初版の完成後に部品ごとに分けて作成しました。順番は依存関係の順で、実際の作業時刻とは一致しません。
 The initial commits were split by component after the first version was complete. They are in dependency order, not in the order the work happened.
 
+## 0.4.0 (2026-12-27)
+
+### 要件の追加 / Requirements as they arrived
+
+| # | 日本語 | English |
+|---|---|---|
+| 32 | 名前を全て vpngate_secure に揃え、ほかのものと被らないようにする | Name everything vpngate_secure so it cannot clash or be mistaken for something else |
+
+### 主な判断 / Key decisions
+
+**既存のサーバーは、更新だけで引っ越す / Existing servers move by updating**
+- パッケージの更新中にサービスを止め、設定、データ、ログ、専用ユーザーの名前を変えてから、新しい名前で起動する。途中で失敗しても、やり直せば続きから進む。  
+  During the update the services stop, the settings, data, logs and system users are renamed, and everything starts under the new names. If it fails halfway, running the update again continues from there.
+- 古いコマンド名の別名は置かない。残すと、読み違いのもとが残る。  
+  No aliases for the old command names, since they would keep the confusion alive.
+
+**変えなかったもの / What was not changed**
+- 監査ログの検証鍵、DHCP サーバーへ名乗る端末の番号、バックアップの形式を決める内部の文字列。変えると、過去のログの検査が失敗し、端末の IP アドレスが変わり、古いバックアップを復元できなくなる。画面や設定には出ない。  
+  Internal strings that derive the audit log key, the device numbers sent to DHCP servers, and the backup format. Changing them would break verification of past logs, change device addresses and make old backups unreadable. They are not shown anywhere.
+
 ## 0.3.1 (2026-12-27)
 
 ### 0.3.0 の監査 / Audit of 0.3.0
@@ -81,8 +101,8 @@ Nine findings were gaps in earlier fixes, eight were new, and one known issue wa
 2. **端末の特定ができない / Devices could not be identified** — Ubuntu のカーネルには `/proc/net/nf_conntrack` がない。`conntrack` コマンドで同じ情報を読むようにした。 / Ubuntu kernels lack `/proc/net/nf_conntrack`. The same data is now read with the `conntrack` command.
 3. **24.04 でプログラムを読み込めない / The program failed to load on 24.04** — argon2 の古い版に、使っていた例外の名前がなかった。両方の版にある名前に変えた。 / The older argon2 lacks an exception name we used. We now use one that both versions have.
 4. **標準のサービスとポートを取り合う / Stock services competed for ports** — Ubuntu では、入れただけで xl2tpd と squid が動き出す。`vpngate-setup` が止める。設定を変えて使っている squid は止めない。 / On Ubuntu, xl2tpd and squid start as soon as they are installed. `vpngate-setup` stops them, except a squid whose configuration was changed.
-5. **同じ NAT の内側の 2 台目が接続できない / A second device behind the same NAT could not connect** — Ubuntu の strongSwan が標準で読み込む `connmark` プラグインが、vpngate と同じ印 (mark) を別の規則で書き換え、2 台目への返事を 1 台目へ送っていた。読み込まないようにした。 / Ubuntu's strongSwan loads the `connmark` plugin by default. It rewrote the marks vpngate relies on, so replies to the second device went to the first. It is now disabled.
-6. **Web プロキシが起動の途中で止まる / The web proxy hung while starting** — Ubuntu の Squid は、内部の補助プログラム (pinger) と通信できないと待ち続ける。vpngate の遮断ルールがその通信を止めていた。使わない機能なのでオフにした。 / Ubuntu's Squid waits forever for a helper (pinger) that our firewall rules block. The helper is not needed and is now off.
+5. **同じ NAT の内側の 2 台目が接続できない / A second device behind the same NAT could not connect** — Ubuntu の strongSwan が標準で読み込む `connmark` プラグインが、vpngate_secure と同じ印 (mark) を別の規則で書き換え、2 台目への返事を 1 台目へ送っていた。読み込まないようにした。 / Ubuntu's strongSwan loads the `connmark` plugin by default. It rewrote the marks vpngate_secure relies on, so replies to the second device went to the first. It is now disabled.
+6. **Web プロキシが起動の途中で止まる / The web proxy hung while starting** — Ubuntu の Squid は、内部の補助プログラム (pinger) と通信できないと待ち続ける。vpngate_secure の遮断ルールがその通信を止めていた。使わない機能なのでオフにした。 / Ubuntu's Squid waits forever for a helper (pinger) that our firewall rules block. The helper is not needed and is now off.
 7. **接続ごとに動くプログラムが、不要な部品まで読み込む / The per-connection program loaded modules it did not need** — 0.2.0 で入った無駄を除き、一斉接続のときの負荷を減らした。 / Something 0.2.0 introduced. Removing it lowers the load when many people connect at once.
 
 ### 検証したこと / What was verified
@@ -286,7 +306,7 @@ Three AI agents reviewed the console, authentication and sessions, and networkin
 19. **[軽] パスワードを変えても、接続の途中だった人は入れる / [Low] A sign-in in progress survived a password reset** — 利用者の変更や削除のときに、接続の途中のものも取り消すようにした。 / Changing or deleting a user now also cancels connections being set up.
 20. **[軽] 切断した人のアドレスが、すぐ別の人に割り当てられる / [Low] A freed address was given to someone else at once** — 前の人あての通信が届くおそれがあった。別の人には、2 時間は後回しにする。 / Packets meant for the previous user might have reached the next one. Such addresses are now used last for two hours.
 21. **[軽] 遮断の細かな漏れ (利用者どうしの通信、サーバー内からのプロキシ利用) / [Low] Small gaps in blocking (client-to-client, proxy use from the server itself)** — 利用者どうしの通信を許可しているとき、認証前の端末へ片方向で送れた。サーバーの一般ユーザーが VPN のアドレスを使ってプロキシを使えた。どちらも止めた。 / With client-to-client traffic allowed, packets could be sent one way to devices before MFA. Local users of the server could use the proxy through the VPN address. Both are blocked.
-22. **[軽] パッケージを削除しても、転送とファイアウォールの許可が残る / [Low] Removing the package left forwarding and firewall openings behind** — 削除のときに、転送の設定と vpngate のゾーンも消すようにした。残るものと消し方は、手引きに書いた。 / Removal now also deletes the forwarding settings and the vpngate zone. The guide lists what remains and how to remove it.
+22. **[軽] パッケージを削除しても、転送とファイアウォールの許可が残る / [Low] Removing the package left forwarding and firewall openings behind** — 削除のときに、転送の設定と vpngate_secure のゾーンも消すようにした。残るものと消し方は、手引きに書いた。 / Removal now also deletes the forwarding settings and the vpngate_secure zone. The guide lists what remains and how to remove it.
 23. **[軽] L2TP のサービスの権限が広い / [Low] The L2TP service had broad privileges** — 使える権限と書き込める場所を、必要なものだけに絞った。 / Its capabilities and writable paths are now limited to what it needs.
 24. **[軽] CSV とログの表示を乱す文字 / [Low] Characters that could disturb CSV files and log displays** — 表計算ソフトが式とみなす全角の記号を無害にし、表示の向きを変える文字などを記録から除いた。8 MB を超える CSV を出力できない不具合も直した。 / Full-width symbols that spreadsheets may treat as formulas are neutralized, and invisible formatting characters are removed from logs. CSV exports over 8 MB now work.
 

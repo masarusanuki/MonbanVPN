@@ -6,6 +6,32 @@ Versions follow [Semantic Versioning](https://semver.org/). Before 1.0.0, incomp
 判断の理由と、検証で見つけた不具合は [docs/HISTORY.md](docs/HISTORY.md) にあります。
 See [docs/HISTORY.md](docs/HISTORY.md) for the reasoning and the defects found in testing.
 
+## [0.4.0] - 2026-12-27
+
+### 変更 / Changed
+
+- 名前を全て `vpngate_secure` に揃えました。「VPN Gate」との読み違いを防ぐためです。更新すると、設定、利用者、ログは新しい場所へ自動で移ります。**更新中は接続中の利用者が切れます。**  
+  Everything is now named `vpngate_secure`, so it cannot be mistaken for "VPN Gate". Settings, users and logs move to the new places automatically when you update. **Connected users are disconnected during the update.**
+- 自作のスクリプトや監視で古い名前を使っている場合は、書き換えてください。手引きのとおりに作った `/etc/cron.d/vpngate-backup` は、自動で直します。  
+  Update your own scripts and monitoring if they use the old names. `/etc/cron.d/vpngate-backup`, if created as the guide describes, is fixed automatically.
+- strongSwan などの設定ファイルを手で変えていた場合、変更は引き継がれません。元のファイルを `/etc/vpngate_secure/old/` に残すので、必要な分を書き写してください。  
+  Manual changes to the strongSwan and similar files are not carried over. The previous files are kept in `/etc/vpngate_secure/old/` for reference.
+- deb の名前は `vpngate-secure` のままです。deb の名前には下線を使えないためです。  
+  The deb is still called `vpngate-secure`, because Debian package names cannot contain underscores.
+
+| 種類 / Kind | 0.3.1 まで / Up to 0.3.1 | 0.4.0 から / From 0.4.0 |
+|---|---|---|
+| コマンド / Commands | `vpngate-ctl`、`vpngate-setup` | `vpngate_secure_ctl`、`vpngate_secure_setup` |
+| サービス / Services | `vpngate-core` など 5 つ / and four more | `vpngate_secure_core` など / and so on |
+| システムのユーザー / System users | `vpngate-admin`、`vpngate-portal` | `vpngate_secure_admin`、`vpngate_secure_portal` |
+| 設定 / Settings | `/etc/vpngate` | `/etc/vpngate_secure` |
+| データ / Data | `/var/lib/vpngate` | `/var/lib/vpngate_secure` |
+| ログ / Logs | `/var/log/vpngate` | `/var/log/vpngate_secure` |
+| nftables、firewalld | `vpngate` | `vpngate_secure` |
+
+これより下の、0.3.1 までの説明に出てくるコマンドと場所は、当時の名前です。
+Commands and paths in the entries below, up to 0.3.1, use the names of that time.
+
 ## [0.3.1] - 2026-12-27
 
 セキュリティの修正版です。更新したあと、**`sudo systemctl restart vpngate-l2tp` を実行するか、サーバーを再起動してください**。L2TP のサービスの修正はそこで有効になります。接続中の利用者は切れます。
@@ -66,8 +92,8 @@ Version 0.3.0 was audited with Fable 5.2, and the problems below are fixed. None
 
 - **プロキシの記録には、抜け道がある**: プロキシを通るのは TCP 80 番と 443 番だけです。ほかのポートの Web サイトは、宛先の IP アドレスとポートが通信記録に残りますが、サイト名や URL は残りません。また、復号しない接続のサイト名は端末の自己申告なので、偽ることができます。実際の宛先は、通信記録の IP アドレスで確かめてください。  
   **Proxy records can be evaded**: Only TCP ports 80 and 443 go through the proxy. For sites on other ports the traffic log has the IP address and port, but no site name or URL. Site names of connections that are not decrypted are reported by the device and can be false. Check the real destination by the IP address in the traffic log.
-- **core は実質的に完全な root で、SELinux と AppArmor による制限もない**: core は systemd にサービスの起動を頼むため、奪われるとサーバー全体の root を取られます。SELinux と AppArmor は有効のまま使えますが、vpngate のプロセスを個別に制限する方針は入っていません。守りは、Web 画面を権限のないユーザーで動かし、core に渡せる操作を絞ることで行っています。  
-  **Core is effectively full root, with no SELinux or AppArmor confinement**: Core asks systemd to start services, so taking it over means root on the server. SELinux and AppArmor can stay on, but no policy confines the vpngate processes. Protection relies on running the web pages as unprivileged users and limiting what they can ask core to do.
+- **core は実質的に完全な root で、SELinux と AppArmor による制限もない**: core は systemd にサービスの起動を頼むため、奪われるとサーバー全体の root を取られます。SELinux と AppArmor は有効のまま使えますが、vpngate_secure のプロセスを個別に制限する方針は入っていません。守りは、Web 画面を権限のないユーザーで動かし、core に渡せる操作を絞ることで行っています。  
+  **Core is effectively full root, with no SELinux or AppArmor confinement**: Core asks systemd to start services, so taking it over means root on the server. SELinux and AppArmor can stay on, but no policy confines the vpngate_secure processes. Protection relies on running the web pages as unprivileged users and limiting what they can ask core to do.
 - 署名のないパッケージ (#70) と、確認コードのメールの上限 (#71) は、[0.2.0](#020---2026-12-27) に書いたままです。  
   Unsigned packages (#70) and the limit on code e-mails (#71) remain as described under [0.2.0](#020---2026-12-27).
 
@@ -208,13 +234,13 @@ Problems found in a review before this release are fixed. If you run 0.1.0, plea
 Settings, users and logs are kept. The VPN is down during the upgrade.
 
 ```bash
-sudo tar czpf /root/vpngate-backup.tar.gz /etc/vpngate /var/lib/vpngate /etc/strongswan/swanctl/conf.d
+sudo tar czpf /root/vpn-backup.tar.gz /etc/vpngate /var/lib/vpngate /etc/strongswan/swanctl/conf.d
 sudo dnf remove --noautoremove vpngate
-sudo dnf install ./vpngate_secure-0.2.0-1.el10.noarch.rpm
-[ ! -e /etc/vpngate/config.toml.rpmsave ] || sudo mv /etc/vpngate/config.toml.rpmsave /etc/vpngate/config.toml
-sudo vpngate-setup --admin 管理者名 --email 管理者のメールアドレス
+sudo dnf install ./vpngate_secure-latest.el10.noarch.rpm
+[ ! -e /etc/vpngate_secure/config.toml.rpmsave ] || sudo mv /etc/vpngate_secure/config.toml.rpmsave /etc/vpngate_secure/config.toml
+sudo vpngate_secure_setup --admin 管理者名 --email 管理者のメールアドレス
 # 鍵と全利用者の情報が入っているので、動作を確かめたら消す / Contains keys: delete it once everything works
-sudo rm /root/vpngate-backup.tar.gz
+sudo rm /root/vpn-backup.tar.gz
 ```
 
 最初の設定で `--wan` を指定していた場合は、最後のコマンドにも同じ指定を付けてください。省略すると、インターネット側のインターフェースは自動検出に戻ります。最後のコマンドで、管理者のパスワードを設定し直します。共通フレーズと鍵は、今のものがそのまま使われます。既存のユーザーの端末数の上限は変わらないので、必要なら「ユーザー」画面で増やしてください。
@@ -238,6 +264,7 @@ The first release. Main features:
 - Yamaha RTX の内側に置き、NAT の変更だけで切り替える構成  
   Can sit behind a Yamaha RTX and be switched in by changing only its NAT
 
+[0.4.0]: https://github.com/masarusanuki/vpngate_secure/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/masarusanuki/vpngate_secure/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/masarusanuki/vpngate_secure/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/masarusanuki/vpngate_secure/compare/v0.1.0...v0.2.0

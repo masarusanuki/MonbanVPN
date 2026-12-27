@@ -1,7 +1,7 @@
-# vpngate の基本設定。変更後: systemctl restart vpngate-core vpngate-admin vpngate-portal
+# vpngate_secure の基本設定。変更後: systemctl restart vpngate_secure_core vpngate_secure_admin vpngate_secure_portal
 # アドレス割り当て・メール・共通フレーズなどは管理画面で設定します。
 
-# インターネット側 (または LAN 側) のインターフェース。vpngate-setup が自動で書き換えます
+# インターネット側 (または LAN 側) のインターフェース。vpngate_secure_setup が自動で書き換えます
 wan_iface = "eth0"
 
 # 管理画面 (https://サーバー:8443/) と、接続を許可するネットワーク
