@@ -102,9 +102,13 @@ class Vault:
             with os.fdopen(fd, "wb") as f:
                 f.write(os.urandom(32))
         # リンクをたどらない。他人のファイルに差し替えられていたら使わない
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except OSError as e:
+            raise PermissionError(f"{path} を読めません ({e.strerror})。リンクではなく、本体のファイルを置いてください") from None
+        with os.fdopen(fd, "rb") as f:
             st = os.fstat(f.fileno())
-            if st.st_mode & 0o077 or st.st_uid != os.getuid():
+            if st.st_mode & 0o077 or st.st_uid != os.geteuid():
                 raise PermissionError(f"{path} の権限か持ち主が正しくありません (自分のものにして 0600 にしてください)")
             return cls(f.read())
 

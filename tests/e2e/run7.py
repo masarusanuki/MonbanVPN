@@ -55,6 +55,7 @@ ok("route_others を true にすると、VPN 以外の転送も通る", "LAN-OK"
 sh("sed -i 's/^route_others = true/route_others = false/' /etc/monban_vpn/config.toml; systemctl restart monban_vpn_core"); time.sleep(4)
 ok("false に戻すと、また遮断される", "LAN-OK" not in curl("c3", "http://192.168.50.10/"))
 ok("戻した後は、公開ポートの例外もまた入る", sh("nft list chain inet monban_vpn forward | grep -c 'ct status dnat accept'") == "1")
+login()                                         # core を再起動したので、管理画面に入り直す
 sh("ufw route delete allow in on wan0 to 192.168.50.10 port 80 proto tcp" if DEBIAN else
    "firewall-cmd -q --direct --remove-rule ipv4 filter FORWARD 0 -i wan0 -o lan0 -j ACCEPT")
 sh("ip -n c3 route del 192.168.50.0/24; ip -n lan route del 203.0.113.0/24")

@@ -83,7 +83,7 @@ This page (in Japanese) lists what MonbanVPN protects, the attacks it assumes, *
 
 | 想定する攻撃 | 防ぎ方 | 確かめる試験 | 残る危険 |
 |---|---|---|---|
-| core を乗っ取り、サーバー全体を取る | SELinux / AppArmor の専用の囲い。起動できるプログラムも限る | 結合 9 の全項目 (奪われた core のつもりで試み、全て拒まれることを確認) | 囲いの中でも、利用者の情報と鍵、ファイアウォールは扱える |
+| core を乗っ取り、サーバー全体を取る | SELinux / AppArmor の専用の囲い。起動できるプログラムも限る | 結合 9 の全項目 (奪われた core のつもりで試み、全て拒まれることを確認) | 囲いの中でも、利用者の情報と鍵、ファイアウォールは扱える。[#119](https://github.com/masarusanuki/MonbanVPN/issues/119) SELinux の方針には、要るものより広い許可が残っている (ほかのサービスの口は、unit の設定で見えないようにしている) |
 | systemd や D-Bus に頼んで、囲いの外で実行する | その口を見せない | 結合 7「systemd と D-Bus の口が見えない」「systemd に頼んで外で実行できない」「カーネルの設定を書き換えられない」「ディスクなどのデバイスを開けない」 | — |
 | 代行役 (ops) に、別の操作をさせる | 決まった操作だけ。渡す値は書式を確かめる | 単体 `Ops.test_anything_else_is_refused`、`Ops.test_phrase_is_checked_and_written`、`Ops.test_every_operation` | — |
 | 設定ファイルをリンクに差し替え、別のファイルを読ませる | リンクをたどらない | 単体 `Audit030.test_config_links_are_not_followed` | — |

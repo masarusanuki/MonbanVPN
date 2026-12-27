@@ -519,7 +519,10 @@ class Engine:
             hold.lease = self._timed(lease, now) | {"slot": slot}
             hold.expires = now + RESERVE_SECONDS
             with self.lock:
-                other = self.db.execute("SELECT 1 FROM sessions WHERE ip=? AND user<>?", (lease["ip"], name)).fetchone()
+                # ほかの人が使っていれば断る。自分の接続でも、引き継ぐと決めたもの以外は横取りしない
+                other = any(r["sid"] != (old["sid"] if old else None)
+                            and (r["user"] != name or self.alive(r["pid"], r["ifname"], r["ifindex"]))
+                            for r in self.db.execute("SELECT * FROM sessions WHERE ip=?", (lease["ip"],)))
                 held = self.reserved.get(lease["ip"])
                 if other or (held and held.user != name):
                     raise dhcp.DhcpError("DHCP サーバーが使用中のアドレスを返しました")
