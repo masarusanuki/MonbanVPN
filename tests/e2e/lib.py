@@ -54,7 +54,8 @@ def curl(n, url, extra=""):
 
 
 def mail(user, since):
-    for _ in range(40):
+    """確認コードのメールを待つ。接続をやり直した分も待てるように、長めに取る。"""
+    for _ in range(150):
         try:
             if os.path.getmtime(f"/tmp/mail/{user}") > since:
                 return re.search(r"^    (\S+)$", open(f"/tmp/mail/{user}").read(), re.M)[1]
