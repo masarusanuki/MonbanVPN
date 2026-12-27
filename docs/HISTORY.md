@@ -40,6 +40,10 @@ The initial commits were split by component after the first version was complete
 
 - コマンドだけでアドレスの設定と利用者の作成を行い、表示された値だけで接続できることを結合テストに加えた。  
   An end-to-end suite now sets the addresses and creates a user with commands only, then connects using nothing but the values printed.
+- 結合試験 8 組、217 件が、Ubuntu 24.04、26.04、Rocky Linux 10 の VM で通った。26.04 では 1 件が一度失敗した。確認コードが不要な利用者でも、端末が IP を受け取ってから通信が許可されるまでに 0.5 秒ほどの間があり、その間の Web 通信は認証ページへ転送される。試験がこの間を待っていなかったので、待つように直した。  
+  All 217 end-to-end checks in eight suites pass in Ubuntu 24.04, 26.04 and Rocky Linux 10 VMs. One check failed once on 26.04: even for users who need no code, there is a gap of about half a second between the device receiving its IP and traffic being allowed, and web requests in that gap are redirected to the sign-in page. The test did not wait for it and now does.
+- 公開済みの 0.6.0 から、接続したまま更新した。利用者、履歴、鍵、共通フレーズ、監査ログが引き継がれ、更新後も接続できた。  
+  The published 0.6.0 was updated while connected on all three systems. Users, history, keys, the shared phrase and the audit log were kept, and connecting still worked.
 
 ## 0.6.0 (2026-12-27)
 

@@ -15,7 +15,12 @@ ok("本人に渡すものがそろって出る", got.get("サーバーアドレ�
    and got.get("共通フレーズ") == sh(CTL + "psk-show"), r)
 ip = up("c1", got["ユーザー名"], got["パスワード"], got["共通フレーズ"])
 ok("表示されたものだけで接続できる", ip.startswith("10.99."), ip)
-r = curl("c1", "http://192.168.50.10/"); ok("通信できる", "LAN-OK" in r, r)
+for _ in range(10):         # 端末が IP を受け取ってから通信が許可されるまで、1 秒足らずの間がある
+    r = curl("c1", "http://192.168.50.10/")
+    if "LAN-OK" in r:
+        break
+    time.sleep(.3)
+ok("通信できる", "LAN-OK" in r, r)
 rows = json.loads(sh(CTL + "session-list --json")); ok("接続の一覧", [x["user"] for x in rows] == ["cli1"], rows)
 sh(CTL + "session-drop " + rows[0]["sid"]); time.sleep(2)
 ok("切断", json.loads(sh(CTL + "session-list --json")) == []); down("c1")
